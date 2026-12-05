@@ -27,7 +27,7 @@ def outerJump : FnBody :=
   .jdecl ⟨4⟩ #[param 5] (.jmp ⟨2⟩ #[.var ⟨5⟩]) <|
   .case .anonymous ⟨1⟩ .uint8 #[boolAlt 0 (.jmp ⟨4⟩ #[.var ⟨1⟩]), boolAlt 1 (.jmp ⟨4⟩ #[.var ⟨1⟩])]
 
-#guard match emitFn {} "f" `f #[param 1] outerJump with
+#guard match (emitFn {} "f" `f #[param 1] outerJump).run' [] with
   | .ok s => (s.splitOn "x_3 = x_5 = nil").length == 2
   | .error _ => false
 

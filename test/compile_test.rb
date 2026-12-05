@@ -20,6 +20,15 @@ class CompileTest < Minitest::Test
     refute File.exist?(File.join(OUT_DIR, "lydite"))
   end
 
+  def test_helpers_are_emitted_only_when_used
+    Dir.mktmpdir do |dir|
+      _, status = Open3.capture2e("lake", "exe", "lydite", "compile", "Fixture", "Fixture.add", "-o", dir, chdir: FIXTURE_DIR)
+      assert status.success?
+      refute_match "module Lydite", File.read(File.join(dir, "fixture.rb"))
+    end
+    assert_match "class Ctor", File.read(File.join(OUT_DIR, "fixture.rb"))
+  end
+
   def test_unsupported_extern_fails_with_its_name
     out, status = compile("Fixture.Unsupported.toU64")
     refute status.success?
@@ -27,9 +36,9 @@ class CompileTest < Minitest::Test
   end
 
   def test_unsupported_ir_names_the_function
-    out, status = compile("Fixture.Unsupported.pair")
+    out, status = compile("Fixture.Unsupported.applyTwice")
     refute status.success?
-    assert_match "`Fixture.Unsupported.pair` uses a constructor", out
+    assert_match "`Fixture.Unsupported.applyTwice` uses a closure", out
   end
 
   def test_initialize_constant_fails
