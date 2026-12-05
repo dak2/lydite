@@ -137,7 +137,17 @@ def cases : List Case := [
   ⟨``flaggedScore, [v 9, v true], v (flaggedScore 9 true)⟩,
   ⟨``flaggedScore, [v 9, v false], v (flaggedScore 9 false)⟩,
   ⟨``toggledScore, [v 9, v true], v (toggledScore 9 true)⟩,
-  ⟨``toggledScore, [v 9, v false], v (toggledScore 9 false)⟩
+  ⟨``toggledScore, [v 9, v false], v (toggledScore 9 false)⟩,
+  ⟨``addTwice, [v 5, v 1], v (addTwice 5 1)⟩,
+  ⟨``composed, [v 4], v (composed 4)⟩,
+  ⟨``partialCurried, [v 3], v (partialCurried 3)⟩,
+  ⟨``gcdTwice, [v 12, v 18], v (gcdTwice 12 18)⟩,
+  ⟨``doubleTree, [v ((Tree.leaf.insert 5).insert 2)], v (doubleTree ((Tree.leaf.insert 5).insert 2))⟩,
+  ⟨``boolClosure, [v true, v 4], v (boolClosure true 4)⟩,
+  ⟨``boolClosure, [v false, v 4], v (boolClosure false 4)⟩,
+  ⟨``closureLoop, [v 1000, v 1], v (closureLoop 1000 1)⟩,
+  ⟨``closureConst, [v 5], v (closureConst 5)⟩,
+  ⟨``opApply, [v 6], v (opApply 6)⟩
 ]
 
 def main : IO Unit := do
