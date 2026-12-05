@@ -1,0 +1,19 @@
+# Design
+
+## Principles
+
+- **Proved in Lean, run in Ruby.** Specifications and proofs stay in Lean. lydite turns the functions into Ruby that apps call directly.
+- **One executable.** `lydite` is a single native binary, installed with brew and the like.
+- **Generate only what Lean accepts.** `lydite` runs `lake build` first, so a module whose proofs fail produces nothing.
+- **Read Lean's IR, not its source.** The compiler is written in Lean, loads the built environment and reads `Lean.IR.Decl`, where types and proofs are already erased. It reuses Lean's compiler instead of reimplementing it. Since `.olean` files are tied to the Lean version that wrote them, each lydite release targets one Lean version: the latest stable.
+- **Native Lean is the reference.** Generated code must return what the compiled Lean function returns, including big `Nat`/`Int`, fixed-width overflow, `Float` and UTF-8 `String`. Differential tests compare both on the same inputs.
+- **Ruby and RBS together.** Every compiled module comes with RBS signatures derived from the Lean types, so Ruby type checkers see the same contract.
+- **Plain Ruby output.** Generated code and its runtime are Ruby only: no C extension, no link to Lean's runtime.
+- **Ruby-friendly at the edge.** Inside, values keep Lean's representation. At the public layer, structures and inductives become `Data` objects that work with `case/in`, methods are snake_case, values are immutable, and errors are Ruby exceptions. Decidable proof fields are checked when a value is built.
+- **Fail at compile time, not at runtime.** A function that needs an unsupported `extern` stops compilation and names it.
+
+## Non-goals
+
+- **Re-checking proofs in Ruby.** Lean checks them at compile time.
+- **FFI to Lean.** No linking to Lean's C runtime or calling compiled Lean from Ruby.
+- **Managing toolchains.** Installing Lean is elan's job.
