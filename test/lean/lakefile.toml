@@ -1,0 +1,14 @@
+name = "fixture"
+defaultTargets = ["Fixture", "cases"]
+
+[[require]]
+name = "lydite"
+path = "../.."
+
+[[lean_lib]]
+name = "Fixture"
+defaultFacets = ["leanArts"]
+
+[[lean_exe]]
+name = "cases"
+root = "Cases"
