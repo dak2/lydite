@@ -11,3 +11,24 @@ def extern (n : String) (args : List String) : Option String :=
 #guard extern "lean_nat_sub" ["a", "b"] == some "a > b ? a - b : 0"
 #guard extern "lean_nat_dec_eq" ["a", "b"] == some "a == b ? 1 : 0"
 #guard extern "lean_nat_nope" [] == none
+
+#guard rubyStr "a#{b}\"" == "\"a\\#{b}\\\"\""
+
+section JoinPoints
+open IR
+
+def param (i : Nat) : Param := { x := ⟨i⟩, borrow := false, ty := .tobject }
+def boolAlt (i : Nat) (b : FnBody) : Alt :=
+  .ctor { name := .anonymous, cidx := i, size := 0, usize := 0, ssize := 0 } b
+
+-- block_2 runs after block_4, its only jumper, so its param must exist before the loop.
+def outerJump : FnBody :=
+  .jdecl ⟨2⟩ #[param 3] (.ret (.var ⟨3⟩)) <|
+  .jdecl ⟨4⟩ #[param 5] (.jmp ⟨2⟩ #[.var ⟨5⟩]) <|
+  .case .anonymous ⟨1⟩ .uint8 #[boolAlt 0 (.jmp ⟨4⟩ #[.var ⟨1⟩]), boolAlt 1 (.jmp ⟨4⟩ #[.var ⟨1⟩])]
+
+#guard match emitFn {} `f #[param 1] outerJump with
+  | .ok s => (s.splitOn "x_3 = x_5 = nil").length == 2
+  | .error _ => false
+
+end JoinPoints

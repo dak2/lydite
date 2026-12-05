@@ -27,14 +27,19 @@ class CompileTest < Minitest::Test
   end
 
   def test_unsupported_ir_names_the_function
-    out, status = compile("Fixture.Unsupported.branch")
+    out, status = compile("Fixture.Unsupported.pair")
     refute status.success?
-    assert_match "`Fixture.Unsupported.branch` uses `case`", out
+    assert_match "`Fixture.Unsupported.pair` uses a constructor", out
   end
 
   def test_unknown_decl_fails
     out, status = compile("Fixture.nope")
     refute status.success?
     assert_match "no IR for `Fixture.nope`", out
+  end
+
+  def test_tail_call_runs_in_constant_stack
+    require File.join(OUT_DIR, "fixture.rb")
+    assert_equal 500_000_500_000, Fixture.l_Fixture_sumTo(1_000_000, 0)
   end
 end
