@@ -8,4 +8,14 @@ Design document: [design](docs/design.md).
 
 ## Status
 
-Under design; nothing is released yet.
+Early development; nothing is released yet. `lydite` compiles functions over `Nat` that need no branching.
+
+```sh
+lake exe lydite compile My.Module My.f My.g -o out
+```
+
+This writes `out/my/module.rb`. It is self-contained: no gem or runtime file to load.
+
+## Development
+
+Needs elan and Ruby 4.0+. `bundle exec rake` builds `test/lean`, runs the cases in `test/lean/Cases.lean` natively, compiles them with `lydite`, and checks that Ruby gives the same results.

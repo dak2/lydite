@@ -1,0 +1,13 @@
+name = "lydite"
+version = "0.1.0"
+defaultTargets = ["lydite"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "Lydite"
+
+[[lean_exe]]
+name = "lydite"
+root = "Main"
