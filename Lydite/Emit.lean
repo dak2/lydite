@@ -60,9 +60,7 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
     let ys := (ps.zip ys).filter (fun (p, _) => !p.ty.isErased) |>.map (·.2)
     let some tmpl := Prelude.externs.lookup (externName f ext) | throw s!"`{c}` was not collected"
     return expandExternPattern tmpl (ys.map argStr).toList
-  | some (.fdecl (xs := xs) ..) =>
-    if xs.isEmpty then unsupported s!"the constant `{c}`"
-    return s!"{methodName c}({argsStr ys})"
+  | some (.fdecl ..) => return s!"{methodName c}({argsStr ys})"
   | none => throw s!"`{c}` was not collected"
 
 def exprStr : IR.Expr → EmitM String
@@ -121,11 +119,12 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
 
 def paramList (xs : Array Param) : String := ", ".intercalate (xs.map (varName ·.x)).toList
 
-def emitFn (decls : Std.HashMap Name Decl) (f : Name) (xs : Array Param) (body : FnBody) : Except String String := do
+def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
+    Except String String := do
   let counts := jumpCounts body {}
   let jps := (joinPoints body #[]).filter (counts.contains ·.1.idx)
   let shared := jps.any (counts.getD ·.1.idx 0 ≥ 2)
-  let loop := shared || hasSelfTailCall f body
+  let loop := shared || (!xs.isEmpty && hasSelfTailCall f body)
   let mut inlined := {}
   let mut states := {}
   for (j, ps, v) in jps, k in [1:jps.size + 1] do
@@ -135,7 +134,7 @@ def emitFn (decls : Std.HashMap Name Decl) (f : Name) (xs : Array Param) (body :
     if shared then states := states.insert j.idx (k, ps) else inlined := inlined.insert j.idx (ps, v)
   let ctx : Ctx := { decls, self := f, params := xs, loop, inlined, states }
   let run (ind : Nat) (b : FnBody) := (emitBody ind b).run ctx
-  let header := s!"  def {methodName f}({paramList xs})\n"
+  let header := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
   if !loop then
     return header ++ (← run 4 body) ++ "  end\n"
   if !shared then
@@ -152,8 +151,10 @@ def emitFn (decls : Std.HashMap Name Decl) (f : Name) (xs : Array Param) (body :
 def emitDecl (decls : Std.HashMap Name Decl) : Decl → Except String String
   | .extern .. => return ""
   | .fdecl f xs _ body _ => do
-    if xs.isEmpty then throw s!"`{f}` is a constant, which Lydite does not compile yet"
-    emitFn decls f xs body
+    let m := methodName f
+    if !xs.isEmpty then return ← emitFn decls m f xs body
+    -- Not caching inside the init method: a `return` there would skip the store.
+    return s!"  def {m}\n    @{m} ||= init_{m}\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
 
 def checkExterns (decls : Array Decl) : Except String Unit := do
   let missing := decls.filterMap fun

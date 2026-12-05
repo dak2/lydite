@@ -61,10 +61,26 @@ def stepSum (n acc : Nat) : Nat :=
   | 0 => acc + x
   | n + 1 => stepSum n (acc + x)
 
+def big : Nat := 2 ^ 128 + 7
+def bigPlus (n : Nat) : Nat := big + n
+def fib25 : Nat := fib 25
+def fib25Plus (n : Nat) : Nat := fib25 + n
+def isBigEven : Bool := isEven big
+
+def joined : Nat :=
+  let a := fib 7
+  let b := if a > 10 then a + 1 else a + 2
+  let c := if b > 20 then b * 2 else if b > 15 then b * 3 else b
+  match c with
+  | 0 => 1
+  | k + 1 => if k > 3 then k else c + a
+
 namespace Unsupported
 
 def pair (n : Nat) : Nat × Nat := (n, n)
 def toU64 (n : Nat) : UInt64 := n.toUInt64
+initialize counter : Nat ← pure 5
+def useCounter (n : Nat) : Nat := counter + n
 
 end Unsupported
 

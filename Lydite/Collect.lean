@@ -27,6 +27,8 @@ def collect (env : Environment) (roots : Array Name) : Except String (Array Decl
       seen := seen.insert n
       let some d := findEnvDecl env n
         | throw s!"no IR for `{n}`: is it a computable def in a built module?"
+      -- Not compiling the IR body: Lean sets the value at module init and leaves the body unreachable.
+      if hasInitAttr env n then throw s!"`{n}` is set by `initialize`, which Lydite does not compile yet"
       out := out.push d
       if let .fdecl (body := b) .. := d then
         todo := (calleesOf b #[]).toList ++ todo
