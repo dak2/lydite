@@ -190,11 +190,15 @@ def pushTwice (n : Nat) : List Nat :=
   let a := singleton n
   (a.push 1).toList ++ (a.push 2).toList
 
+def method (n : Nat) : Nat := n
+def sum_squares (a b : Nat) : Nat := a + b
+
 namespace Unsupported
 
 def name : String := "lydite"
 def toU64 (n : Nat) : UInt64 := n.toUInt64
 initialize counter : Nat ← pure 5
+def add' (a b : Nat) : Nat := a + b
 def useCounter (n : Nat) : Nat := counter + n
 
 end Unsupported
