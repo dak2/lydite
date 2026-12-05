@@ -6,7 +6,7 @@ open Lean Lydite
 #guard (rubyModuleName `Fixture.sub).toOption == none
 
 def extern (n : String) (args : List String) : Option String :=
-  (Prelude.externs.lookup n).map (expandExternPattern · args)
+  (Prelude.find? n).map (expandExternPattern ·.ruby args)
 
 #guard extern "lean_nat_sub" ["a", "b"] == some "a > b ? a - b : 0"
 #guard extern "lean_nat_dec_eq" ["a", "b"] == some "a == b ? 1 : 0"

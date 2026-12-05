@@ -2,14 +2,15 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | closure | apply
+  | ctor | tag | listOf | closure | apply
   deriving BEq, Repr
 
 namespace Helper
 
-def all : List Helper := [.ctor, .tag, .closure, .apply]
+def all : List Helper := [.ctor, .tag, .listOf, .closure, .apply]
 
 def deps : Helper → List Helper
+  | .listOf => [.ctor]
   | .apply => [.closure]
   | .ctor | .tag | .closure => []
 
@@ -37,6 +38,8 @@ def code : Helper → String
     end
 "
   | .tag => "    def tag(x) = x.is_a?(Integer) ? x : x.tag
+"
+  | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor.new(1, [x, tail]) }
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
 "
