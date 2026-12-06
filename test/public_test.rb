@@ -29,16 +29,75 @@ class PublicTest < Minitest::Test
     assert_raises(ArgumentError) { Fixture.both(1, true) }
   end
 
+  def test_structures_are_data
+    p = Fixture::Point.new(x: 1, y: 2)
+    assert_equal Fixture::Point.new(4, 6), Fixture.point_add(p, Fixture::Point.new(x: 3, y: 4))
+    assert_equal({x: 1, y: 2}, p.to_h)
+    assert p.frozen?
+  end
+
+  def test_structures_with_bool_and_nested_fields
+    assert_equal Fixture::Flagged.new(n: 3, on: false), Fixture.flagged_toggle(Fixture::Flagged.new(n: 3, on: true))
+    seg = Fixture.segment_of_points(Fixture::Point.new(1, 0), Fixture::Point.new(5, 0))
+    assert_equal false, seg.closed
+    assert_equal true, Fixture.segment_close(seg).closed
+    assert_equal 4, Fixture.segment_width(seg)
+  end
+
+  def test_single_field_structure
+    assert_equal Fixture::Meters.new(val: 10), Fixture.meters_double(Fixture::Meters.new(val: 5))
+  end
+
+  def test_data_works_with_pattern_matching
+    case Fixture.segment_of_points(Fixture::Point.new(1, 2), Fixture::Point.new(3, 4))
+    in {start: {x:}, closed: false}
+      assert_equal 1, x
+    end
+  end
+
+  def test_data_checks_fields_when_built
+    error = assert_raises(ArgumentError) { Fixture::Point.new(x: -1, y: 0) }
+    assert_match "x must be a non-negative Integer (Nat), got -1", error.message
+    error = assert_raises(ArgumentError) { Fixture::Segment.new(start: 1, stop: Fixture::Point.new(0, 0), closed: true) }
+    assert_match "start must be a Fixture::Point, got 1", error.message
+    assert_raises(ArgumentError) { Fixture.point_add({x: 1, y: 2}, Fixture::Point.new(0, 0)) }
+  end
+
   def test_functions_over_other_types_get_no_public_method
-    refute_respond_to Fixture, :point_add
+    refute_respond_to Fixture, :shape_area
+    refute_respond_to Fixture, :pos_get
+    refute Fixture.const_defined?(:Pos)
+  end
+
+  def test_internal_conversions_are_private
+    refute_respond_to Fixture, :encode_Point
   end
 
   def test_rbs_declares_public_methods
     rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
     _, _, decls = RBS::Parser.parse_signature(rbs)
-    methods = decls.first.members.to_h { [_1.name, _1.overloads.first.method_type.to_s] }
+    members = decls.first.members
+    methods = members.grep(RBS::AST::Members::MethodDefinition).to_h { [_1.name, _1.overloads.first.method_type.to_s] }
     assert_equal "(Integer a, Integer b) -> Integer", methods[:add]
     assert_equal "(bool a, bool b) -> bool", methods[:both]
-    assert_nil methods[:point_add]
+    assert_equal "(Point p, Point q) -> Point", methods[:point_add]
+    assert_nil methods[:shape_area]
+  end
+
+  def test_rbs_declares_data_classes
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    _, _, decls = RBS::Parser.parse_signature(rbs)
+    seg = decls.first.members.grep(RBS::AST::Declarations::Class).find { _1.name.name == :Segment }
+    assert_equal :Data, seg.super_class.name.name
+    attrs = seg.members.grep(RBS::AST::Members::AttrReader).to_h { [_1.name, _1.type.to_s] }
+    assert_equal({start: "Point", stop: "Point", closed: "bool"}, attrs)
+    new = seg.members.grep(RBS::AST::Members::MethodDefinition).find { _1.name == :new }
+    assert_equal ["(Point start, Point stop, bool closed) -> instance", "(start: Point, stop: Point, closed: bool) -> instance"],
+      new.overloads.map { _1.method_type.to_s }
+  end
+
+  def test_rbs_validates
+    out, status = Open3.capture2e("rbs", "-I", OUT_DIR, "validate")
+    assert status.success?, out
   end
 end
