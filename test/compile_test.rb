@@ -46,9 +46,9 @@ class CompileTest < Minitest::Test
   end
 
   def test_unsupported_extern_fails_with_its_name
-    out, status = compile("Fixture.Unsupported.toU64")
+    out, status = compile("Fixture.Unsupported.square")
     refute status.success?
-    assert_match "unsupported externs: lean_uint64_of_nat", out
+    assert_match "unsupported externs: lean_float_mul", out
   end
 
   def test_unsupported_ir_names_the_function

@@ -10,13 +10,13 @@ Design document: [design](docs/design.md).
 
 ## Status
 
-Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Int`, `Bool`, `List`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
+Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Int`, `UInt8`–`UInt64`, `USize`, `Bool`, `List`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
 
 ```sh
 lydite compile My.Module My.f My.g -o out
 ```
 
-Run it in the Lake project that builds `My.Module`: it runs `lake build`, then reads the module from the build. This writes `out/my/module.rb` and its signatures `out/my/module.rbs`. The Ruby file needs Ruby 4.0+ and is self-contained: no gem or runtime file to load. Functions over `Nat`, `Int`, `Bool` and structures of them get snake_case methods that take Ruby values and check them; for any other function `lydite` prints a warning naming the type that keeps it internal. Structures become `Data` classes:
+Run it in the Lake project that builds `My.Module`: it runs `lake build`, then reads the module from the build. This writes `out/my/module.rb` and its signatures `out/my/module.rbs`. The Ruby file needs Ruby 4.0+ and is self-contained: no gem or runtime file to load. Functions over `Nat`, `Int`, the fixed-width unsigned integers, `Bool` and structures of them get snake_case methods that take Ruby values and check them; for any other function `lydite` prints a warning naming the type that keeps it internal. Structures become `Data` classes:
 
 ```ruby
 require_relative "out/my/module"
