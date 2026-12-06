@@ -13,9 +13,57 @@ def eq (a b : Nat) : Bool := a == b
 @[noinline] def square (n : Nat) : Nat := n * n
 def sumSquares (a b : Nat) : Nat := square a + square b
 
+def branch (n : Nat) : Nat := if n = 0 then 1 else n
+def isEven (n : Nat) : Bool := n % 2 == 0
+def both (a b : Bool) : Bool := a && b
+def either (a b : Bool) : Bool := a || b
+def choose (b : Bool) (x y : Nat) : Nat := if b then x else y
+def cmp (a b : Nat) : Bool := a < b || (a == b && !isEven a)
+def clamp (lo hi n : Nat) : Nat := max lo (min hi n)
+
+def fib : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | n + 2 => fib n + fib (n + 1)
+
+def sumTo (n : Nat) (acc : Nat := 0) : Nat :=
+  match n with
+  | 0 => acc
+  | n + 1 => sumTo n (acc + n + 1)
+
+def fibFast (n : Nat) : Nat := go n 0 1
+where
+  go : Nat → Nat → Nat → Nat
+    | 0, a, _ => a
+    | n + 1, a, b => go n b (a + b)
+
+def collatzSteps (n : Nat) (fuel : Nat := 1000) : Nat :=
+  match fuel with
+  | 0 => 0
+  | fuel + 1 =>
+    if n ≤ 1 then 0
+    else
+      let next := if n % 2 == 0 then n / 2 else 3 * n + 1
+      1 + collatzSteps next fuel
+
+def ackermann : Nat → Nat → Nat
+  | 0, n => n + 1
+  | m + 1, 0 => ackermann m 1
+  | m + 1, n + 1 => ackermann m (ackermann (m + 1) n)
+
+def chain (a b : Nat) : Nat :=
+  let y := (let x := if a = 0 then 1 else 2; if b = 0 then x else x + b)
+  if y = 3 then y else y * 2
+
+def stepSum (n acc : Nat) : Nat :=
+  let x := if n % 2 = 0 then n else n + 1
+  match n with
+  | 0 => acc + x
+  | n + 1 => stepSum n (acc + x)
+
 namespace Unsupported
 
-def branch (n : Nat) : Nat := if n = 0 then 1 else n
+def pair (n : Nat) : Nat × Nat := (n, n)
 def toU64 (n : Nat) : UInt64 := n.toUInt64
 
 end Unsupported
