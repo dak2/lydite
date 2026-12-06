@@ -32,3 +32,6 @@ def outerJump : FnBody :=
   | .error _ => false
 
 end JoinPoints
+
+#guard isMethodName "sum_squares" && isMethodName "valid?" && isMethodName "reset!"
+#guard !isMethodName "add'" && !isMethodName "x₁" && !isMethodName "a?b" && !isMethodName "?"

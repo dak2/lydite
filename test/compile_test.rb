@@ -57,6 +57,24 @@ class CompileTest < Minitest::Test
     assert_equal 12, l.apply(curried, 3, 4)
   end
 
+  def test_unparsable_method_name_fails
+    out, status = compile("Fixture.Unsupported.add'")
+    refute status.success?
+    assert_match "`Fixture.Unsupported.add'` cannot be a Ruby method name", out
+  end
+
+  def test_method_name_shadowing_a_module_method_fails
+    out, status = compile("Fixture.method")
+    refute status.success?
+    assert_match "`Fixture.method` would replace the module's `method` method", out
+  end
+
+  def test_method_name_clash_fails
+    out, status = compile("Fixture.sumSquares", "Fixture.sum_squares")
+    refute status.success?
+    assert_match "both become the Ruby method `sum_squares`", out
+  end
+
   def test_initialize_constant_fails
     out, status = compile("Fixture.Unsupported.useCounter")
     refute status.success?

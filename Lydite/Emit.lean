@@ -1,6 +1,7 @@
 import Lean.Compiler.IR
 import Lydite.Prelude
 import Lydite.Helpers
+import Lydite.Public
 
 open Lean IR
 
@@ -207,7 +208,8 @@ def rubyModuleName (mod : Name) : Except String String := do
       throw s!"module `{mod}`: `{p}` must start with an uppercase letter to name a Ruby module"
   return "::".intercalate parts
 
-def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) : Except String String := do
+def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (pub : Array PubFn) :
+    Except String String := do
   checkExterns decls
   let table := decls.foldl (fun m d => m.insert d.name d) ({} : Std.HashMap Name Decl)
   let irHash := hash (decls.map (toString <| format ·)).toList
@@ -216,6 +218,8 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) : Except S
   out := out ++ "# Requires Ruby 4.0+.\n# frozen_string_literal: true\n\n"
   out := out ++ s!"module {← rubyModuleName mod}\n  extend self\n\n"
   out := out ++ "  ENTRYPOINTS = {\n" ++ String.join entries ++ "  }.freeze\n"
+  for f in pub do
+    out := out ++ "\n" ++ f.ruby
   let mut fns := ""
   let mut helpers : List Helper := []
   for d in decls do

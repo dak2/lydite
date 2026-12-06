@@ -16,7 +16,14 @@ Early development; nothing is released yet. `lydite` compiles functions over `Na
 lake exe lydite compile My.Module My.f My.g -o out
 ```
 
-This writes `out/my/module.rb`. It needs Ruby 4.0+ and is self-contained: no gem or runtime file to load.
+This writes `out/my/module.rb` and its signatures `out/my/module.rbs`. The Ruby file needs Ruby 4.0+ and is self-contained: no gem or runtime file to load. Functions over `Nat` and `Bool` get snake_case methods that take Ruby values and check them:
+
+```ruby
+require_relative "out/my/module"
+
+My::Module.sum_squares(2, 3) # => 13
+My::Module.sum_squares(-1, 3) # ArgumentError
+```
 
 Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists.
 

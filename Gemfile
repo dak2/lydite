@@ -6,3 +6,4 @@ ruby ">= 4.0"
 
 gem "minitest"
 gem "rake"
+gem "rbs"

@@ -9,12 +9,17 @@ def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UI
   let env ← importModules #[{ module := mod }] {}
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
-  match Lydite.collect env roots >>= Lydite.emitModule mod roots with
+  let result := do
+    let pub ← Lydite.publicFns env mod roots
+    let src ← Lydite.collect env roots >>= (Lydite.emitModule mod roots · pub)
+    return (src, Lydite.emitRbs mod pub)
+  match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
-  | .ok src =>
+  | .ok (src, rbs) =>
     if let some dir := file.parent then IO.FS.createDirAll dir
     IO.FS.writeFile file src
-    IO.println s!"wrote {file}"
+    IO.FS.writeFile (file.withExtension "rbs") rbs
+    IO.println s!"wrote {file} and {file.withExtension "rbs"}"
     return 0
 
 def main : List String → IO UInt32
