@@ -1,3 +1,5 @@
+import Fixture.Nested
+
 namespace Fixture
 
 def add (a b : Nat) : Nat := a + b
