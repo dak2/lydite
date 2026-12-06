@@ -2,15 +2,16 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag
+  | ctor | tag | closure | apply
   deriving BEq, Repr
 
 namespace Helper
 
-def all : List Helper := [.ctor, .tag]
+def all : List Helper := [.ctor, .tag, .closure, .apply]
 
 def deps : Helper → List Helper
-  | .ctor | .tag => []
+  | .apply => [.closure]
+  | .ctor | .tag | .closure => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -36,6 +37,16 @@ def code : Helper → String
     end
 "
   | .tag => "    def tag(x) = x.is_a?(Integer) ? x : x.tag
+"
+  | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
+"
+  | .apply => "    def apply(f, *args)
+      all = f.fixed + args
+      return Closure.new(f.fn, f.arity, all) if all.size < f.arity
+      return f.fn.call(*all) if all.size == f.arity
+
+      apply(f.fn.call(*all.first(f.arity)), *all.drop(f.arity))
+    end
 "
 
 -- Not `partial`: `all.length` rounds always reach the fixpoint.

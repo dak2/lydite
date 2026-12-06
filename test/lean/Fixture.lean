@@ -141,9 +141,36 @@ def flaggedScore (n : Nat) (on : Bool) : Nat := (Flagged.mk' n on).score
 @[noinline] def Flagged.toggle (f : Flagged) : Flagged := { f with on := !f.on }
 def toggledScore (n : Nat) (on : Bool) : Nat := (Flagged.mk' n on).toggle.score
 
+def applyTwice (f : Nat → Nat) (x : Nat) : Nat := f (f x)
+@[noinline] def adder (k : Nat) : Nat → Nat := fun n => n + k
+def addTwice (k x : Nat) : Nat := applyTwice (adder k) x
+def compose (f g : Nat → Nat) : Nat → Nat := fun x => f (g x)
+def composed (x : Nat) : Nat := compose (· * 3) (adder 10) x
+@[noinline] def curried : Nat → Nat → Nat → Nat := fun a b c => a * 100 + b * 10 + c
+def partialCurried (x : Nat) : Nat := applyTwice (curried 1 2) x
+def gcdTwice (k x : Nat) : Nat := applyTwice (Nat.gcd k) x
+def mapTree (f : Nat → Nat) : Tree → Tree
+  | .leaf => .leaf
+  | .node l v r => .node (mapTree f l) (f v) (mapTree f r)
+def doubleTree (t : Tree) : Tree := mapTree (· * 2) t
+def applyBool (f : Bool → Nat → Nat) (b : Bool) (n : Nat) : Nat := f b n
+def boolClosure (b : Bool) (n : Nat) : Nat := applyBool (fun b n => if b then n else n + 1) b n
+def applyN (f : Nat → Nat) : Nat → Nat → Nat
+  | 0, x => x
+  | n + 1, x => applyN f n (f x)
+def closureLoop (n x : Nat) : Nat := applyN (adder 3) n x
+def addOne : Nat → Nat := adder 1
+def addOnePair : (Nat → Nat) × Nat := (adder 7, 3)
+def closureConst (x : Nat) : Nat := addOne (addOnePair.1 (x + addOnePair.2))
+structure Op where
+  f : Nat → Nat
+  k : Nat
+@[noinline] def mkOp (k : Nat) : Op := ⟨(· * k), k⟩
+def opApply (k : Nat) : Nat := (mkOp k).f (mkOp k).k
+
 namespace Unsupported
 
-def applyTwice (f : Nat → Nat) (x : Nat) : Nat := f (f x)
+def name : String := "lydite"
 def toU64 (n : Nat) : UInt64 := n.toUInt64
 initialize counter : Nat ← pure 5
 def useCounter (n : Nat) : Nat := counter + n

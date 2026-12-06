@@ -36,9 +36,21 @@ class CompileTest < Minitest::Test
   end
 
   def test_unsupported_ir_names_the_function
-    out, status = compile("Fixture.Unsupported.applyTwice")
+    out, status = compile("Fixture.Unsupported.name")
     refute status.success?
-    assert_match "`Fixture.Unsupported.applyTwice` uses a closure", out
+    assert_match "`Fixture.Unsupported.name._closed_0` uses a String literal", out
+  end
+
+  def test_apply_under_exact_and_over
+    require File.join(OUT_DIR, "fixture.rb")
+    l = Fixture::Lydite
+    add3 = l::Closure.new(->(a, b, c) { a + b + c }, 3, [])
+    partial = l.apply(add3, 1)
+    assert_instance_of l::Closure, partial
+    assert_equal 6, l.apply(partial, 2, 3)
+
+    curried = l::Closure.new(->(a) { l::Closure.new(->(b) { a * b }, 1, []) }, 1, [])
+    assert_equal 12, l.apply(curried, 3, 4)
   end
 
   def test_initialize_constant_fails

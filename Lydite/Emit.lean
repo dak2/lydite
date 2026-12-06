@@ -89,7 +89,15 @@ def exprStr : IR.Expr → EmitM String
   | .proj i x => return s!"{varName x}.objs[{i}]"
   | .uproj i x => return s!"{varName x}.scalars[{scalarKey i 0}]"
   | .sproj n o x => return s!"{varName x}.scalars[{scalarKey n o}]"
-  | .pap .. | .ap .. => unsupported "a closure"
+  | .pap c ys => do
+    let some d := (← read).decls.get? c | throw s!"`{c}` was not collected"
+    -- Not handling extern targets: IR always partially applies an extern's `_boxed` wrapper.
+    if d matches .extern .. then throw s!"partial application of extern `{c}`"
+    need .closure
+    return s!"Lydite::Closure.new(method(:{methodName c}), {d.params.size}, [{argsStr ys}])"
+  | .ap x ys => do
+    need .apply
+    return s!"Lydite.apply({varName x}, {argsStr ys})"
   -- Not tracking reference counts: every value counts as shared.
   | .isShared _ => return "1"
 
