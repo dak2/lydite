@@ -30,6 +30,21 @@ class PublicTest < Minitest::Test
     assert_match "balance must be an Integer (Int), got 1.5", error.message
   end
 
+  def test_fixed_width_integers_are_range_checked
+    assert_equal 84, Fixture.uint_ops_arith8(200, 60)
+    assert_equal (2**64) - 1, Fixture.uint_ops_of_nat64((2**64) - 1)
+    error = assert_raises(ArgumentError) { Fixture.uint_ops_arith8(256, 0) }
+    assert_match "a must be an Integer in 0...2**8 (UInt8), got 256", error.message
+    assert_raises(ArgumentError) { Fixture.uint_ops_arith64(-1, 0) }
+    assert_raises(ArgumentError) { Fixture.uint_ops_arith_size(2**64, 0) }
+  end
+
+  def test_structure_with_fixed_width_fields
+    p = Fixture::Pixel.new(r: 1, g: 2, wide: (2**64) - 1, id: 7, half: 65_535, n: 9)
+    assert_equal Fixture::Pixel.new(r: 2, g: 1, wide: 0, id: 8, half: 0, n: 9), Fixture.pixel_swap(p)
+    assert_raises(ArgumentError) { Fixture::Pixel.new(r: 256, g: 2, wide: 0, id: 7, half: 0, n: 9) }
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)
