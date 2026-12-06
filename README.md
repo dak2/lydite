@@ -10,7 +10,7 @@ Design document: [design](docs/design.md).
 
 ## Status
 
-Early development; nothing is released yet. `lydite` compiles functions over `Nat` and `Bool`, including branches and recursion; self tail calls run as loops.
+Early development; nothing is released yet. `lydite` compiles functions over `Nat` and `Bool`, including branches and recursion; self tail calls run as loops, and constants are computed once.
 
 ```sh
 lake exe lydite compile My.Module My.f My.g -o out

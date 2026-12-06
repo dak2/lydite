@@ -73,7 +73,12 @@ def cases : List Case := [
   ⟨``chain, [v 0, v 0], v (chain 0 0)⟩,
   ⟨``chain, [v 0, v 2], v (chain 0 2)⟩,
   ⟨``chain, [v 1, v 1], v (chain 1 1)⟩,
-  ⟨``stepSum, [v 100000, v 0], v (stepSum 100000 0)⟩
+  ⟨``stepSum, [v 100000, v 0], v (stepSum 100000 0)⟩,
+  ⟨``bigPlus, [v 1], v (bigPlus 1)⟩,
+  ⟨``fib25Plus, [v 1], v (fib25Plus 1)⟩,
+  ⟨``big, [], v big⟩,
+  ⟨``isBigEven, [], v isBigEven⟩,
+  ⟨``joined, [], v joined⟩
 ]
 
 def main : IO Unit := do

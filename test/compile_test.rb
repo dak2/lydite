@@ -32,6 +32,12 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Unsupported.pair` uses a constructor", out
   end
 
+  def test_initialize_constant_fails
+    out, status = compile("Fixture.Unsupported.useCounter")
+    refute status.success?
+    assert_match "`Fixture.Unsupported.counter` is set by `initialize`", out
+  end
+
   def test_unknown_decl_fails
     out, status = compile("Fixture.nope")
     refute status.success?
@@ -41,5 +47,11 @@ class CompileTest < Minitest::Test
   def test_tail_call_runs_in_constant_stack
     require File.join(OUT_DIR, "fixture.rb")
     assert_equal 500_000_500_000, Fixture.l_Fixture_sumTo(1_000_000, 0)
+  end
+
+  def test_constant_is_evaluated_once
+    require File.join(OUT_DIR, "fixture.rb")
+    assert_same Fixture.l_Fixture_big, Fixture.l_Fixture_big
+    assert_equal (2**128) + 7, Fixture.l_Fixture_big
   end
 end
