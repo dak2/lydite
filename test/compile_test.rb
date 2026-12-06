@@ -75,6 +75,36 @@ class CompileTest < Minitest::Test
     assert_match "both become the Ruby method `sum_squares`", out
   end
 
+  def test_field_name_clash_fails
+    out, status = compile("Fixture.Clash.sum")
+    refute status.success?
+    assert_match "fields `fooBar` and `foo_bar` both become the Ruby field `foo_bar`", out
+  end
+
+  def test_field_shadowing_a_data_method_fails
+    out, status = compile("Fixture.Shadow.get")
+    refute status.success?
+    assert_match "field `to_h` would replace Data's `to_h` method", out
+  end
+
+  def test_unusable_structure_name_fails
+    out, status = compile("Fixture.incPt")
+    refute status.success?
+    assert_match "`Fixture.Pt'` cannot be a Ruby constant name", out
+  end
+
+  def test_structure_named_like_a_generated_constant_fails
+    out, status = compile("Fixture.lyditeN")
+    refute status.success?
+    assert_match "`Fixture.Lydite` would clash with the generated `Lydite` constant", out
+  end
+
+  def test_unusable_field_name_fails
+    out, status = compile("Fixture.Primed.get")
+    refute status.success?
+    assert_match "`Fixture.Primed`: field `x'` cannot be a Ruby name", out
+  end
+
   def test_initialize_constant_fails
     out, status = compile("Fixture.Unsupported.useCounter")
     refute status.success?

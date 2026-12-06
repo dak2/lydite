@@ -171,6 +171,10 @@ def cases : List Case := [
   ⟨``zipSum, [v (List.range 3000), v (List.range 3000)], v (zipSum (List.range 3000) (List.range 3000))⟩
 ]
 
+-- Not differential: these test the public layer, in public_test.rb.
+def publicRoots : List Name :=
+  [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area]
+
 def main : IO Unit := do
-  let roots := (cases.map (·.fn)).eraseDups
+  let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
