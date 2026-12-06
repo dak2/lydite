@@ -16,7 +16,7 @@ Early development; nothing is released yet. `lydite` compiles functions over `Na
 lake exe lydite compile My.Module My.f My.g -o out
 ```
 
-This writes `out/my/module.rb`. It is self-contained: no gem or runtime file to load.
+This writes `out/my/module.rb`. It needs Ruby 4.0+ and is self-contained: no gem or runtime file to load.
 
 ## Development
 
