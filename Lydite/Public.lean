@@ -34,10 +34,15 @@ structure PubStruct where
   -- Not a Ctor when trivial: Lean represents a structure with one relevant field as that field.
   trivial : Bool
 
+structure PubParam where
+  name : String
+  ty : PubType
+  default : Option String := none
+
 structure PubFn where
   decl : Name
   name : String
-  params : Array (String × PubType)
+  params : Array PubParam
   result : PubType
 
 structure Api where
@@ -164,25 +169,61 @@ end
 def notPublic (what : String) (ty : Expr) : PubM String :=
   return s!"{what} `{← (Meta.ppExpr ty).run'}` is not a public type yet"
 
-partial def signature (ty : Expr) (acc : Array (String × PubType) := #[]) :
-    PubM (Except String (Array (String × PubType) × PubType)) := do
+-- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
+def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
+  let natLit (e : Expr) : MetaM (Option Nat) := do
+    if let .lit (.natVal n) ← Meta.whnf e then return some n
+    -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
+    Meta.evalNat e
+  -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
+  try
+    match pt with
+    | .nat => return (← natLit e).map toString
+    | .uint l _ => return (← natLit (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
+    | .int =>
+      match_expr ← Meta.whnf e with
+      | Int.ofNat a => return (← natLit a).map toString
+      | Int.negSucc a => return (← natLit a).map fun n => s!"-{n + 1}"
+      | _ => return none
+    | .bool =>
+      let e ← Meta.whnf e
+      return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
+    | .struct _ => return none
+  catch _ => return none
+
+-- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
+def trailingDefaults (ps : Array PubParam) : Array PubParam :=
+  let keep := (ps.reverse.takeWhile (·.default.isSome)).size
+  ps.mapIdx fun i p => if i + keep < ps.size then { p with default := none } else p
+
+-- Not keeping a default that mentions an earlier parameter (`(b : Nat := a)`): it has no literal
+-- value, and left in place it would make the whole type look dependent.
+def dropDependentDefaults (ty : Expr) : Expr :=
+  ty.replace fun e =>
+    if e.isAppOfArity ``optParam 2 && e.appArg!.hasLooseBVars then some e.appFn!.appArg! else none
+
+partial def signature (ty : Expr) (params : Array PubParam := #[]) :
+    PubM (Except String (Array PubParam × PubType)) := do
   match ty with
   | .forallE n t b bi =>
     let n' := n.eraseMacroScopes
     unless bi.isExplicit do return .error s!"parameter `{n'}` is implicit"
     if b.hasLooseBVars then return .error s!"its type depends on parameter `{n'}`"
     let some pt ← pubType t | return .error (← notPublic s!"parameter `{n'}` of type" t)
-    signature b (acc.push (paramName n acc.size (acc.map (·.1)), pt))
+    let default ← match t with
+      | .app (.app (.const ``optParam _) _) v => (rubyLiteral pt v).run'
+      | _ => pure none
+    signature b (params.push { name := paramName n params.size (params.map (·.name)), ty := pt, default })
   | t =>
-    let some pt ← pubType t | return .error (← notPublic "result type" t)
-    return .ok (acc, pt)
+    let some result ← pubType t | return .error (← notPublic "result type" t)
+    return .ok (trailingDefaults params, result)
 
 def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
   let run : PubM Unit := do
     for r in roots do
       let some info := (← getEnv).find? r | continue
       let saved ← get
-      let (params, result) ← match ← signature info.type with
+      let (params, result) ← match ← signature (dropDependentDefaults info.type) with
         | .ok sig => pure sig
         | .error why =>
           set { saved with skipped := saved.skipped.push (r, why) }
@@ -255,9 +296,10 @@ def Api.helpers (a : Api) : List Helper :=
   if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
-  let checks := String.join (f.params.map fun (n, t) => t.check mod n "    ").toList
-  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map fun (n, t) => t.toLean n).toList})"
-  s!"  def {f.name}({", ".intercalate (f.params.map (·.1)).toList})\n{checks}    {f.result.ofLean call}\n  end\n"
+  let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
+  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map fun p => p.ty.toLean p.name).toList})"
+  let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
+  s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}    {f.result.ofLean call}\n  end\n"
 
 def Api.ruby (a : Api) : String :=
   String.join (a.structs.map (fun s => "\n" ++ s.ruby' a.mod)).toList ++
@@ -275,7 +317,7 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   return out ++ s!"{ind}end\n"
 
 def PubFn.rbs (f : PubFn) (ind : String) : String :=
-  let ps := ", ".intercalate (f.params.map fun (n, t) => s!"{t.rbs} {n}").toList
+  let ps := ", ".intercalate (f.params.map fun p => s!"{if p.default.isSome then "?" else ""}{p.ty.rbs} {p.name}").toList
   s!"{ind}def self.{f.name}: ({ps}) -> {f.result.rbs}\n"
 
 def emitRbs (api : Api) : String := Id.run do

@@ -16,7 +16,7 @@ Early development; nothing is released yet. `lydite` compiles functions over `Na
 lydite compile My.Module My.f My.g -o out
 ```
 
-Run it in the Lake project that builds `My.Module`: it runs `lake build`, then reads the module from the build. This writes `out/my/module.rb` and its signatures `out/my/module.rbs`. The Ruby file needs Ruby 4.0+ and is self-contained: no gem or runtime file to load. Functions over `Nat`, `Int`, the fixed-width unsigned integers, `Bool` and structures of them get snake_case methods that take Ruby values and check them; for any other function `lydite` prints a warning naming the type that keeps it internal. Structures become `Data` classes:
+Run it in the Lake project that builds `My.Module`: it runs `lake build`, then reads the module from the build. This writes `out/my/module.rb` and its signatures `out/my/module.rbs`. The Ruby file needs Ruby 4.0+ and is self-contained: no gem or runtime file to load. Functions over `Nat`, `Int`, the fixed-width unsigned integers, `Bool` and structures of them get snake_case methods that take Ruby values and check them; for any other function `lydite` prints a warning naming the type that keeps it internal. A trailing Lean default argument with a literal value (`(fuel : Nat := 1000)`) can be omitted in Ruby. Structures become `Data` classes:
 
 ```ruby
 require_relative "out/my/module"
