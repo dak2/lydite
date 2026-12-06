@@ -4,7 +4,7 @@ module Shape
   module_function
 
   def encode(value, shape, named = {})
-    return value if shape == "nat"
+    return value if shape == "nat" || shape == "int"
     return value ? 1 : 0 if shape == "bool"
     return encode(value, named.fetch(shape), named) if shape.is_a?(String)
     return value.reverse.inject(0) { |tail, x| Fixture::Lydite::Ctor.new(1, [encode(x, shape["list"], named), tail]) } if shape.key?("list")
@@ -17,7 +17,7 @@ module Shape
   end
 
   def decode(value, shape, named = {})
-    return value if shape == "nat"
+    return value if shape == "nat" || shape == "int"
     return value == 1 if shape == "bool"
     return decode(value, named.fetch(shape), named) if shape.is_a?(String)
     return list_to_a(value).map { decode(_1, shape["list"], named) } if shape.key?("list")

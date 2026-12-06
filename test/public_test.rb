@@ -13,6 +13,23 @@ class PublicTest < Minitest::Test
     assert_equal 2, Fixture.choose(false, 1, 2)
   end
 
+  def test_int_round_trip
+    assert_equal(-4, Fixture.int_ops_ediv(-7, 2))
+    assert_equal 1, Fixture.int_ops_emod(-7, 2)
+    assert_equal(-(2**101), Fixture.int_ops_pow(-2, 101))
+    assert_equal true, Fixture.int_ops_lt(-1, 0)
+    assert_equal(-42, Fixture.int_ops_minus_forty_two)
+    error = assert_raises(ArgumentError) { Fixture.int_ops_abs(1.0) }
+    assert_match "a must be an Integer (Int), got 1.0", error.message
+  end
+
+  def test_int_field_round_trip
+    account = Fixture::Account.new(owner: 1, balance: 5)
+    assert_equal Fixture::Account.new(owner: 1, balance: -2**70), Fixture.account_charge(account, 2**70 + 5)
+    error = assert_raises(ArgumentError) { Fixture::Account.new(owner: 1, balance: 1.5) }
+    assert_match "balance must be an Integer (Int), got 1.5", error.message
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)

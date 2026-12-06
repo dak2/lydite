@@ -6,12 +6,12 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | bool
+  | nat | int | bool
   | struct (ruby : String)
   deriving BEq, Inhabited
 
 def PubType.rbs : PubType → String
-  | .nat => "Integer"
+  | .nat | .int => "Integer"
   | .bool => "bool"
   | .struct r => r
 
@@ -107,6 +107,7 @@ mutual
 partial def pubType (ty : Expr) : PubM (Option PubType) := do
   match ty with
   | .const ``Nat [] => return some .nat
+  | .const ``Int [] => return some .int
   | .const ``Bool [] => return some .bool
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .const n [] => return (← pubStruct n).map (.struct ·.ruby)
@@ -194,17 +195,18 @@ def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.t
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) : String :=
   let (cond, what) := match t with
     | .nat => (s!"{v}.is_a?(Integer) && {v} >= 0", "a non-negative Integer (Nat)")
+    | .int => (s!"{v}.is_a?(Integer)", "an Integer (Int)")
     | .bool => (s!"{v} == true || {v} == false", "true or false (Bool)")
     | .struct r => (s!"{v}.is_a?({r})", s!"a {rubyPath mod}::{r}")
   s!"{ind}raise ArgumentError, \"{v} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
 
 def PubType.toLean : PubType → String → String
-  | .nat, v => v
+  | .nat, v | .int, v => v
   | .bool, v => s!"{v} ? 1 : 0"
   | .struct r, v => s!"encode_{r}({v})"
 
 def PubType.ofLean : PubType → String → String
-  | .nat, v => v
+  | .nat, v | .int, v => v
   | .bool, v => s!"{v} == 1"
   | .struct r, v => s!"decode_{r}({v})"
 
