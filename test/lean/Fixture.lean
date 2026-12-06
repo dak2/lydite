@@ -324,6 +324,32 @@ def succ (a : Nat) (b : Nat := Nat.succ 4) : Nat := a + b
 
 end Defaults
 
+namespace Shop
+
+structure Account where
+  owner : Nat
+  balance : Int
+def Account.deposit (a : Account) (n : Nat) : Account := { a with balance := a.balance + n }
+
+namespace inner
+structure Tag where
+  id : Nat
+def Tag.next (t : Tag) : Tag := ⟨t.id + 1⟩
+end inner
+
+end Shop
+
+structure Order.Line where
+  qty : Nat
+structure Order where
+  first : Order.Line
+  count : Nat
+def Order.total (o : Order) : Nat := o.first.qty * o.count
+
+structure Shop_Account where
+  n : Nat
+def bothAccounts (a : Shop.Account) (b : Shop_Account) : Nat := a.owner + b.n
+
 namespace Unsupported
 
 def name : String := "lydite"

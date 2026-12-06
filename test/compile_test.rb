@@ -127,6 +127,12 @@ class CompileTest < Minitest::Test
     refute_includes out, "`Fixture.add`"
   end
 
+  def test_structure_helper_name_clash_fails
+    out, status = compile("Fixture.bothAccounts")
+    refute status.success?
+    assert_match "`Fixture.Shop_Account` and `Fixture.Shop.Account` both need the Ruby helper `encode_Shop_Account`", out
+  end
+
   def test_initialize_constant_fails
     out, status = compile("Fixture.Unsupported.useCounter")
     refute status.success?
