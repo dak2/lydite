@@ -1,4 +1,5 @@
 import Lean
+import Lydite.Helpers
 
 open Lean
 
@@ -6,22 +7,42 @@ namespace Lydite
 
 inductive PubType where
   | nat | bool
-
-def PubType.ofExpr : Expr → Option PubType
-  | .const ``Nat [] => some .nat
-  | .const ``Bool [] => some .bool
-  | .app (.app (.const ``optParam _) t) _ => ofExpr t
-  | _ => none
+  | struct (ruby : String)
+  deriving BEq, Inhabited
 
 def PubType.rbs : PubType → String
   | .nat => "Integer"
   | .bool => "bool"
+  | .struct r => r
+
+inductive Slot where
+  | obj (i : Nat)
+  | scalar (key : Nat)
+  deriving Inhabited
+
+structure PubField where
+  name : String
+  ty : PubType
+  slot : Slot
+  deriving Inhabited
+
+structure PubStruct where
+  decl : Name
+  ruby : String
+  fields : Array PubField
+  -- Not a Ctor when trivial: Lean represents a structure with one relevant field as that field.
+  trivial : Bool
 
 structure PubFn where
   decl : Name
   name : String
   params : Array (String × PubType)
   result : PubType
+
+structure Api where
+  mod : Name
+  fns : Array PubFn := #[]
+  structs : Array PubStruct := #[]
 
 def snakeCase (s : String) : String := Id.run do
   let mut out := ""
@@ -43,6 +64,16 @@ def paramName (n : Name) (i : Nat) (taken : Array String) : String :=
     s.all (fun c => c.isAlphanum || c == '_') && !taken.contains s
   if !ok then s!"arg{i}" else if rubyKeywords.contains s then s ++ "_" else s
 
+def isIdent (s : String) : Bool :=
+  !s.isEmpty && (s.front.isLower || s.front == '_') && s.all (fun c => c.isAlphanum || c == '_') &&
+    !rubyKeywords.contains s
+
+-- Not allowing these as field names: the Data reader would replace the method callers rely on.
+def dataMethods : List String :=
+  ["clone", "deconstruct", "deconstruct_keys", "display", "dup", "freeze", "hash", "initialize",
+   "inspect", "instance_variables", "itself", "members", "method", "object_id", "public_send", "send",
+   "tap", "to_h", "to_s", "with"]
+
 -- Not accepting every Ruby identifier: RBS rejects non-ASCII method names such as `x₁`.
 def isMethodName (s : String) : Bool :=
   let body := if s.endsWith "?" || s.endsWith "!" then (s.dropEnd 1).toString else s
@@ -57,54 +88,185 @@ def moduleMethods : List String :=
    "is_a?", "method", "methods", "name", "object_id", "public_send", "respond_to?", "send", "tap",
    "then", "to_s"]
 
-partial def signature (ty : Expr) (acc : Array (String × PubType) := #[]) :
-    Option (Array (String × PubType) × PubType) :=
+-- Not accepting every Ruby constant: RBS rejects non-ASCII names such as `Pπ`.
+def isConstName (s : String) : Bool :=
+  !s.isEmpty && s.front.isUpper && s.all (fun c => c.isAlphanum || c == '_')
+
+-- Not allowing these as structure names: generated code defines them in the same module.
+def generatedConsts : List String := ["ENTRYPOINTS", "Lydite"]
+
+abbrev PubM := StateT Api CoreM
+
+def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Option Slot
+  | .object i _ => some (.obj i)
+  | .scalar 1 off _ => some (.scalar ((info.size + info.usize) * 8 + off))
+  | _ => none
+
+mutual
+partial def pubType (ty : Expr) : PubM (Option PubType) := do
   match ty with
-  | .forallE n t b bi => do
-    unless bi.isExplicit && !b.hasLooseBVars do none
-    signature b (acc.push (paramName n acc.size (acc.map (·.1)), ← PubType.ofExpr t))
-  | t => return (acc, ← PubType.ofExpr t)
+  | .const ``Nat [] => return some .nat
+  | .const ``Bool [] => return some .bool
+  | .app (.app (.const ``optParam _) t) _ => pubType t
+  | .const n [] => return (← pubStruct n).map (.struct ·.ruby)
+  | _ => return none
 
-def publicFns (env : Environment) (mod : Name) (roots : Array Name) : Except String (Array PubFn) := do
-  let mut out := #[]
-  for r in roots do
-    let some info := env.find? r | continue
-    let some (params, result) := signature info.type | continue
-    let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
-    let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
-    unless isMethodName name do throw s!"`{r}` cannot be a Ruby method name (`{name}`); rename it"
-    if moduleMethods.contains name then
-      throw s!"`{r}` would replace the module's `{name}` method in Ruby; rename it"
-    if let some other := out.find? (·.name == name) then
-      throw s!"`{r}` and `{other.decl}` both become the Ruby method `{name}`"
-    out := out.push { decl := r, name, params, result }
-  return out
+-- Not exposing parameterized, proof-carrying or nested structures yet: each needs its own Ruby mapping.
+partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
+  if let some s := (← get).structs.find? (·.decl == n) then return some s
+  let env ← getEnv
+  let some (.inductInfo i) := env.find? n | return none
+  let [c] := i.ctors | return none
+  unless i.numParams == 0 && i.numIndices == 0 && !i.isRec && isStructure env n do return none
+  let rel := n.replacePrefix (← get).mod .anonymous
+  let .str .anonymous ruby := rel | return none
+  unless (← get).mod.isPrefixOf n && ruby.front.isUpper do return none
+  let some (.ctorInfo ci) := env.find? c | return none
+  let layout ← Compiler.LCNF.getCtorLayout c
+  let trivial := (← Compiler.LCNF.hasTrivialImpureStructure? n).isSome
+  let mut fields := #[]
+  let mut leanNames : Array (String × Name) := #[]
+  let mut ty := ci.type
+  for f in layout.fieldInfo do
+    let .forallE b t body _ := ty | return none
+    ty := body
+    unless !b.hasMacroScopes && !t.hasLooseBVars do return none
+    let some fty ← pubType t | return none
+    let name := snakeCase b.toString
+    unless isIdent name do throwError "`{n}`: field `{b}` cannot be a Ruby name (`{name}`); rename it"
+    if let some (_, other) := leanNames.find? (·.1 == name) then
+      throwError "`{n}`: fields `{other}` and `{b}` both become the Ruby field `{name}`"
+    if dataMethods.contains name then
+      throwError "`{n}`: field `{b}` would replace Data's `{name}` method in Ruby; rename it"
+    leanNames := leanNames.push (name, b)
+    let slot ← if trivial then pure (.obj 0) else
+      match slotOf layout.ctorInfo f with
+      | some s => pure s
+      | none => return none
+    fields := fields.push { name, ty := fty, slot }
+  unless isConstName ruby do throwError "`{n}` cannot be a Ruby constant name (`{ruby}`); rename it"
+  if generatedConsts.contains ruby then
+    throwError "`{n}` would clash with the generated `{ruby}` constant in Ruby; rename it"
+  let s : PubStruct := { decl := n, ruby, fields, trivial }
+  modify fun a => { a with structs := a.structs.push s }
+  return some s
+end
 
-def PubFn.ruby (f : PubFn) : String :=
-  let check (p : String × PubType) := match p.2 with
-    | .nat => s!"    raise ArgumentError, \"{p.1} must be a non-negative Integer (Nat), got #\{{p.1}.inspect}\" unless {p.1}.is_a?(Integer) && {p.1} >= 0\n"
-    | .bool => s!"    raise ArgumentError, \"{p.1} must be true or false (Bool), got #\{{p.1}.inspect}\" unless {p.1} == true || {p.1} == false\n"
-  let arg (p : String × PubType) := match p.2 with
-    | .nat => p.1
-    | .bool => s!"{p.1} ? 1 : 0"
-  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map arg).toList})"
-  let body := match f.result with
-    | .nat => call
-    | .bool => s!"{call} == 1"
-  s!"  def {f.name}({", ".intercalate (f.params.map (·.1)).toList})\n{String.join (f.params.map check).toList}    {body}\n  end\n"
+partial def signature (ty : Expr) (acc : Array (String × PubType) := #[]) :
+    PubM (Option (Array (String × PubType) × PubType)) := do
+  match ty with
+  | .forallE n t b bi =>
+    unless bi.isExplicit && !b.hasLooseBVars do return none
+    let some pt ← pubType t | return none
+    signature b (acc.push (paramName n acc.size (acc.map (·.1)), pt))
+  | t => return (← pubType t).map (acc, ·)
+
+def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
+  let run : PubM Unit := do
+    for r in roots do
+      let some info := (← getEnv).find? r | continue
+      let saved ← get
+      let some (params, result) ← signature info.type | set saved; continue
+      let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
+      let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
+      unless isMethodName name do throwError "`{r}` cannot be a Ruby method name (`{name}`); rename it"
+      if moduleMethods.contains name then
+        throwError "`{r}` would replace the module's `{name}` method in Ruby; rename it"
+      if let some other := (← get).fns.find? (·.name == name) then
+        throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
+      modify fun a => { a with fns := a.fns.push { decl := r, name, params, result } }
+  return (← run.run { mod }).2
+
+def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
+
+def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) : String :=
+  let (cond, what) := match t with
+    | .nat => (s!"{v}.is_a?(Integer) && {v} >= 0", "a non-negative Integer (Nat)")
+    | .bool => (s!"{v} == true || {v} == false", "true or false (Bool)")
+    | .struct r => (s!"{v}.is_a?({r})", s!"a {rubyPath mod}::{r}")
+  s!"{ind}raise ArgumentError, \"{v} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
+
+def PubType.toLean : PubType → String → String
+  | .nat, v => v
+  | .bool, v => s!"{v} ? 1 : 0"
+  | .struct r, v => s!"encode_{r}({v})"
+
+def PubType.ofLean : PubType → String → String
+  | .nat, v => v
+  | .bool, v => s!"{v} == 1"
+  | .struct r, v => s!"decode_{r}({v})"
+
+def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
+  let r := s.ruby
+  let names := s.fields.map (·.name)
+  let mut out := ""
+  if names.isEmpty then
+    out := s!"  {r} = Data.define\n"
+  else
+    out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n"
+    out := out ++ s!"    def initialize({", ".intercalate (names.map (· ++ ":")).toList})\n"
+    for f in s.fields do
+      out := out ++ f.ty.check mod f.name "      "
+    out := out ++ "      super\n    end\n  end\n"
+  let read (f : PubField) : String := match f.slot with
+    | .obj i => if s.trivial then "c" else s!"c.objs[{i}]"
+    | .scalar k => s!"c.scalars[{k}]"
+  let decodeArgs := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {f.ty.ofLean (read f)}").toList
+  out := out ++ s!"\n  private def decode_{r}(c) = {r}.new({decodeArgs})\n"
+  let field (f : PubField) := f.ty.toLean s!"v.{f.name}"
+  if s.trivial then
+    return out ++ s!"\n  private def encode_{r}(v) = {field s.fields[0]!}\n"
+  let objs := s.fields.filterMap fun f => match f.slot with | .obj i => some (i, field f) | _ => none
+  let objs := objs.qsort (·.1 < ·.1) |>.map (·.2)
+  let scalars := s.fields.filterMap fun f => match f.slot with | .scalar k => some (k, field f) | _ => none
+  if objs.isEmpty && scalars.isEmpty then
+    return out ++ s!"\n  private def encode_{r}(_v) = 0\n"
+  let ctor := s!"Lydite::Ctor.new(0, [{", ".intercalate objs.toList}])"
+  if scalars.isEmpty then
+    return out ++ s!"\n  private def encode_{r}(v) = {ctor}\n"
+  out := out ++ s!"\n  private def encode_{r}(v)\n    c = {ctor}\n"
+  for (k, e) in scalars do
+    out := out ++ s!"    c.scalars[{k}] = {e}\n"
+  return out ++ "    c\n  end\n"
+
+def Api.helpers (a : Api) : List Helper :=
+  if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []
+
+def PubFn.ruby (f : PubFn) (mod : Name) : String :=
+  let checks := String.join (f.params.map fun (n, t) => t.check mod n "    ").toList
+  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map fun (n, t) => t.toLean n).toList})"
+  s!"  def {f.name}({", ".intercalate (f.params.map (·.1)).toList})\n{checks}    {f.result.ofLean call}\n  end\n"
+
+def Api.ruby (a : Api) : String :=
+  String.join (a.structs.map (fun s => "\n" ++ s.ruby' a.mod)).toList ++
+    String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
+
+def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
+  let mut out := s!"{ind}class {s.ruby} < Data\n"
+  for f in s.fields do
+    out := out ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
+  let pos := ", ".intercalate (s.fields.map fun f => s!"{f.ty.rbs} {f.name}").toList
+  let kw := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {f.ty.rbs}").toList
+  out := out ++ s!"{ind}  def self.new: ({pos}) -> instance\n"
+  unless s.fields.isEmpty do
+    out := out ++ s!"{ind}              | ({kw}) -> instance\n"
+  return out ++ s!"{ind}end\n"
 
 def PubFn.rbs (f : PubFn) (ind : String) : String :=
   let ps := ", ".intercalate (f.params.map fun (n, t) => s!"{t.rbs} {n}").toList
   s!"{ind}def self.{f.name}: ({ps}) -> {f.result.rbs}\n"
 
-def emitRbs (mod : Name) (fns : Array PubFn) : String := Id.run do
+def emitRbs (api : Api) : String := Id.run do
+  let mod := api.mod
   let parts := mod.components.map (·.toString)
   let mut out := s!"# Generated by Lydite from {mod}. Do not edit.\n\n"
   let mut ind := ""
   for p in parts do
     out := out ++ s!"{ind}module {p}\n"
     ind := ind ++ "  "
-  for f in fns do
+  for s in api.structs do
+    out := out ++ s.rbs ind
+  for f in api.fns do
     out := out ++ f.rbs ind
   for _ in parts do
     ind := ind.drop 2 |>.toString

@@ -193,6 +193,43 @@ def pushTwice (n : Nat) : List Nat :=
 def method (n : Nat) : Nat := n
 def sum_squares (a b : Nat) : Nat := a + b
 
+structure Meters where
+  val : Nat
+
+def Meters.double (m : Meters) : Meters := ⟨m.val * 2⟩
+
+structure Segment where
+  start : Point
+  stop : Point
+  closed : Bool
+
+def Segment.ofPoints (a b : Point) : Segment := ⟨a, b, false⟩
+def Segment.close (s : Segment) : Segment := { s with closed := true }
+def Segment.width (s : Segment) : Nat := s.stop.x - s.start.x
+
+structure Pos where
+  n : Nat
+  pos : n > 0
+
+def Pos.get (p : Pos) : Nat := p.n
+
+structure Clash where
+  fooBar : Nat
+  foo_bar : Nat
+def Clash.sum (c : Clash) : Nat := c.fooBar + c.foo_bar
+structure Shadow where
+  to_h : Nat
+def Shadow.get (s : Shadow) : Nat := s.to_h
+structure Pt' where
+  x : Nat
+def incPt (p : Pt') : Pt' := ⟨p.x + 1⟩
+structure Primed where
+  x' : Nat
+def Primed.get (p : Primed) : Nat := p.x'
+structure Lydite where
+  n : Nat
+def lyditeN (l : Lydite) : Nat := l.n
+
 namespace Unsupported
 
 def name : String := "lydite"
