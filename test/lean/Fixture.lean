@@ -234,6 +234,37 @@ structure Lydite where
   n : Nat
 def lyditeN (l : Lydite) : Nat := l.n
 
+structure Account where
+  owner : Nat
+  balance : Int
+def Account.charge (a : Account) (amount : Int) : Account := { a with balance := a.balance - amount }
+
+namespace IntOps
+
+def arith (a b : Int) : Int := a * b - a + -b
+def ediv (a b : Int) : Int := a / b
+def emod (a b : Int) : Int := a % b
+def tdiv (a b : Int) : Int := a.tdiv b
+def tmod (a b : Int) : Int := a.tmod b
+def fdiv (a b : Int) : Int := a.fdiv b
+def fmod (a b : Int) : Int := a.fmod b
+def lt (a b : Int) : Bool := a < b
+def le (a b : Int) : Bool := a ≤ b
+def eq (a b : Int) : Bool := a == b
+def abs (a : Int) : Nat := a.natAbs
+def toNat (a : Int) : Nat := a.toNat
+def ofNat (n : Nat) : Int := n - 5
+def sign (a : Int) : Int := a.sign
+def pow (a : Int) (n : Nat) : Int := a ^ n
+def split : Int → Nat
+  | .ofNat n => n
+  | .negSucc n => n + 1000
+def minusFortyTwo : Int := -42
+def shiftRight (a : Int) (n : Nat) : Int := a >>> n
+def clamp (lo hi x : Int) : Int := max lo (min hi x)
+
+end IntOps
+
 namespace Unsupported
 
 def name : String := "lydite"
