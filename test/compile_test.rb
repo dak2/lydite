@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "fileutils"
 
 class CompileTest < Minitest::Test
   def compile(*decls)
     Dir.mktmpdir do |dir|
-      out, status = Open3.capture2e("lake", "exe", "lydite", "compile", "Fixture", *decls, "-o", dir, chdir: FIXTURE_DIR)
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture", *decls, "-o", dir, chdir: FIXTURE_DIR)
       [out, status]
     end
   end
@@ -26,7 +27,7 @@ class CompileTest < Minitest::Test
 
   def test_helpers_are_emitted_only_when_used
     Dir.mktmpdir do |dir|
-      _, status = Open3.capture2e("lake", "exe", "lydite", "compile", "Fixture", "Fixture.add", "-o", dir, chdir: FIXTURE_DIR)
+      _, status = Open3.capture2e(LYDITE, "compile", "Fixture", "Fixture.add", "-o", dir, chdir: FIXTURE_DIR)
       assert status.success?
       refute_match "module Lydite", File.read(File.join(dir, "fixture.rb"))
     end
@@ -126,5 +127,33 @@ class CompileTest < Minitest::Test
     require File.join(OUT_DIR, "fixture.rb")
     assert_same Fixture.l_Fixture_big, Fixture.l_Fixture_big
     assert_equal (2**128) + 7, Fixture.l_Fixture_big
+  end
+
+  def test_outside_lake_project_fails
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture", "Fixture.add", chdir: dir)
+      refute status.success?
+      assert_match "lydite: no lakefile.toml or lakefile.lean here", out
+    end
+  end
+
+  def test_unknown_module_fails
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2e(LYDITE, "compile", "Nope", "Nope.f", "-o", dir, chdir: FIXTURE_DIR)
+      refute status.success?
+      assert_match "lydite: `lake build Nope` failed", out
+    end
+  end
+
+  def test_build_failure_of_the_module_fails
+    Dir.mktmpdir do |dir|
+      # Not a default target: a bare `lake build` would skip it.
+      File.write(File.join(dir, "lakefile.toml"), "name = \"broken\"\ndefaultTargets = []\n\n[[lean_lib]]\nname = \"Broken\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Broken.lean"), "def g : Nat := \"x\"\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Broken", "Broken.g", "-o", dir, chdir: dir)
+      refute status.success?
+      assert_match "lydite: `lake build Broken` failed", out.scrub # Not raw: lake prints non-ASCII marks.
+    end
   end
 end

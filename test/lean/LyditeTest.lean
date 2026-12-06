@@ -35,3 +35,8 @@ end JoinPoints
 
 #guard isMethodName "sum_squares" && isMethodName "valid?" && isMethodName "reset!"
 #guard !isMethodName "add'" && !isMethodName "x₁" && !isMethodName "a?b" && !isMethodName "?"
+
+#guard leanVersionOf "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117, Release)" == some "4.36.0"
+#guard leanVersionOf "nope" == none
+#guard (checkLeanVersion s!"Lean (version {Lean.versionString}, x)").toOption.isSome
+#guard (checkLeanVersion "Lean (version 4.0.0, x)").toOption.isNone
