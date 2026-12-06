@@ -45,6 +45,8 @@ def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UI
     IO.FS.writeFile file src
     IO.FS.writeFile (file.withExtension "rbs") rbs
     IO.println s!"wrote {file} and {file.withExtension "rbs"}"
+    for (r, why) in api.skipped do
+      IO.eprintln s!"lydite: warning: `{r}` gets no public method: {why}"
     return 0
 
 def main : List String → IO UInt32
