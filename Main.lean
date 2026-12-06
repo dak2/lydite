@@ -4,9 +4,33 @@ open Lean
 
 def usage := "usage: lydite compile <Module> <decl>... [-o DIR]"
 
+def lake (args : Array String) : IO String := do
+  let cmd := s!"lake {" ".intercalate args.toList}"
+  let out ← try IO.Process.output { cmd := "lake", args }
+    catch _ => throw <| .userError "`lake` not found: install Lean with elan"
+  if out.exitCode != 0 then
+    if out.stderr.startsWith "could not execute external process" then
+      throw <| .userError "`lake` not found: install Lean with elan"
+    throw <| .userError s!"`{cmd}` failed:\n{out.stdout}{out.stderr}"
+  return out.stdout.trimAsciiEnd.toString
+
+-- Not findSysroot: it needs `lean` on PATH; lake reports the sysroot and search path it builds with.
+def initProjectSearchPath (mod : Name) : IO Unit := do
+  unless (← System.FilePath.pathExists "lakefile.toml") || (← System.FilePath.pathExists "lakefile.lean") do
+    throw <| .userError "no lakefile.toml or lakefile.lean here: run lydite in the Lake project of <Module>"
+  let sysroot ← lake #["env", "printenv", "LEAN_SYSROOT"]
+  let lean := (sysroot : System.FilePath) / "bin" / "lean"
+  let out ← IO.Process.output { cmd := lean.toString, args := #["--version"] }
+  IO.ofExcept <| (Lydite.checkLeanVersion out.stdout).mapError IO.userError
+  -- Not a bare `lake build`: it builds only default targets, leaving `mod` stale or unchecked.
+  discard <| lake #["build", mod.toString]
+  let path ← lake #["env", "printenv", "LEAN_PATH"]
+  initSearchPath sysroot (System.SearchPath.parse path)
+
 def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UInt32 := do
-  initSearchPath (← findSysroot)
-  let env ← importModules #[{ module := mod }] {}
+  try initProjectSearchPath mod catch e => IO.eprintln s!"lydite: {e}"; return 1
+  let env ← try importModules #[{ module := mod }] {}
+    catch e => IO.eprintln s!"lydite: cannot load `{mod}`: {e}"; return 1
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
   let api ← try (Lydite.publicApi mod roots).toIO' { fileName := "", fileMap := default } { env }
