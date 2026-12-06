@@ -15,6 +15,43 @@ def jsonStr (s : String) : String := "\"" ++ s ++ "\""
 instance : Observe Nat := ⟨jsonStr "nat", toString⟩
 instance : Observe Bool := ⟨jsonStr "bool", fun b => if b then "true" else "false"⟩
 
+-- Not covering scalar constructor fields (Bool, UInt*): the Ruby decoder reads object fields only.
+def indShape (ctors : List (String × List String)) (name := "") : String :=
+  s!"\{\"name\":{jsonStr name},\"ind\":{jsonList (ctors.map fun (n, fs) => jsonList [jsonStr n, jsonList fs])}}"
+def ctorJson (name : String) (fields : List String := []) : String :=
+  s!"\{\"ctor\":{jsonStr name},\"fields\":{jsonList fields}}"
+
+instance {α : Type} [Observe α] : Observe (Option α) where
+  shape := indShape [("none", []), ("some", [shape α])]
+  json | none => ctorJson "none" | some a => ctorJson "some" [json a]
+
+instance {α β : Type} [Observe α] [Observe β] : Observe (α × β) where
+  shape := indShape [("mk", [shape α, shape β])]
+  json p := ctorJson "mk" [json p.1, json p.2]
+
+instance : Observe Color where
+  shape := indShape [("red", []), ("green", []), ("blue", [])]
+  json | .red => ctorJson "red" | .green => ctorJson "green" | .blue => ctorJson "blue"
+
+instance : Observe Point where
+  shape := indShape [("mk", [shape Nat, shape Nat])]
+  json p := ctorJson "mk" [json p.x, json p.y]
+
+instance : Observe Shape where
+  shape := indShape [("circle", [shape Nat]), ("rect", [shape Nat, shape Nat]), ("dot", [])]
+  json
+    | .circle r => ctorJson "circle" [json r]
+    | .rect w h => ctorJson "rect" [json w, json h]
+    | .dot => ctorJson "dot"
+
+partial def treeJson : Tree → String
+  | .leaf => ctorJson "leaf"
+  | .node l v r => ctorJson "node" [treeJson l, json v, treeJson r]
+
+instance : Observe Tree where
+  shape := indShape [("leaf", []), ("node", [jsonStr "Tree", shape Nat, jsonStr "Tree"])] "Tree"
+  json := treeJson
+
 structure Val where
   shape : String
   json : String
@@ -78,7 +115,29 @@ def cases : List Case := [
   ⟨``fib25Plus, [v 1], v (fib25Plus 1)⟩,
   ⟨``big, [], v big⟩,
   ⟨``isBigEven, [], v isBigEven⟩,
-  ⟨``joined, [], v joined⟩
+  ⟨``joined, [], v joined⟩,
+  ⟨``Color.next, [v Color.blue], v (Color.next .blue)⟩,
+  ⟨``Color.next, [v Color.red], v (Color.next .red)⟩,
+  ⟨``Color.code, [v Color.green], v (Color.code .green)⟩,
+  ⟨``Point.add, [v (Point.mk 1 2), v (Point.mk 30 40)], v (Point.add ⟨1, 2⟩ ⟨30, 40⟩)⟩,
+  ⟨``Point.norm1, [v (Point.mk huge 2)], v (Point.norm1 ⟨huge, 2⟩)⟩,
+  ⟨``Point.scale, [v 3, v (Point.mk 1 2)], v (Point.scale 3 ⟨1, 2⟩)⟩,
+  ⟨``pair, [v 7], v (pair 7)⟩,
+  ⟨``Shape.area, [v (Shape.rect 3 4)], v (Shape.area (.rect 3 4))⟩,
+  ⟨``Shape.area, [v (Shape.circle 2)], v (Shape.area (.circle 2))⟩,
+  ⟨``Shape.area, [v Shape.dot], v (Shape.area .dot)⟩,
+  ⟨``Shape.grow, [v Shape.dot], v (Shape.grow .dot)⟩,
+  ⟨``Shape.grow, [v (Shape.rect 1 1)], v (Shape.grow (.rect 1 1))⟩,
+  ⟨``Tree.insert, [v Tree.leaf, v 5], v (Tree.insert .leaf 5)⟩,
+  ⟨``Tree.insert, [v ((Tree.leaf.insert 5).insert 2), v 9], v (((Tree.leaf.insert 5).insert 2).insert 9)⟩,
+  ⟨``Tree.sum, [v ((Tree.leaf.insert 5).insert 2)], v ((Tree.leaf.insert 5).insert 2).sum⟩,
+  ⟨``Tree.depth, [v (((Tree.leaf.insert 1).insert 2).insert 3)], v (((Tree.leaf.insert 1).insert 2).insert 3).depth⟩,
+  ⟨``firstAbove, [v 5], v (firstAbove 5)⟩,
+  ⟨``firstAbove, [v 500], v (firstAbove 500)⟩,
+  ⟨``flaggedScore, [v 9, v true], v (flaggedScore 9 true)⟩,
+  ⟨``flaggedScore, [v 9, v false], v (flaggedScore 9 false)⟩,
+  ⟨``toggledScore, [v 9, v true], v (toggledScore 9 true)⟩,
+  ⟨``toggledScore, [v 9, v false], v (toggledScore 9 false)⟩
 ]
 
 def main : IO Unit := do

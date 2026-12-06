@@ -1,5 +1,6 @@
 import Lean.Compiler.IR
 import Lydite.Prelude
+import Lydite.Helpers
 
 open Lean IR
 
@@ -48,7 +49,12 @@ structure Ctx where
   inlined : Std.HashMap Nat (Array Param × FnBody)
   states : Std.HashMap Nat (Nat × Array Param)
 
-abbrev EmitM := ReaderT Ctx (Except String)
+abbrev FnM := StateT (List Helper) (Except String)
+
+abbrev EmitM := ReaderT Ctx FnM
+
+def need (h : Helper) : EmitM Unit :=
+  modify fun hs => if hs.contains h then hs else h :: hs
 
 def unsupported {α : Type} (what : String) : EmitM α := do
   throw s!"`{(← read).self}` uses {what}, which Lydite does not compile yet"
@@ -63,15 +69,29 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   | some (.fdecl ..) => return s!"{methodName c}({argsStr ys})"
   | none => throw s!"`{c}` was not collected"
 
+def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
+
+def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
+  need .ctor
+  return s!"Lydite::Ctor.new({i.cidx}, [{argsStr ys}])"
+
 def exprStr : IR.Expr → EmitM String
   | .fap c ys => callStr c ys
   | .box _ x | .unbox x => return varName x
   | .lit (.num n) => return toString n
   | .lit (.str _) => unsupported "a String literal"
-  | .ctor .. | .reset .. | .reuse .. => unsupported "a constructor"
-  | .proj .. | .uproj .. | .sproj .. => unsupported "a field projection"
+  | .ctor i ys =>
+    if i.isScalar && ys.isEmpty then return toString i.cidx
+    else ctorStr i ys
+  -- Not reusing cells: `isShared` is always 1, so reset/reuse just allocates.
+  | .reset _ _ => return "nil"
+  | .reuse _ i _ ys => ctorStr i ys
+  | .proj i x => return s!"{varName x}.objs[{i}]"
+  | .uproj i x => return s!"{varName x}.scalars[{scalarKey i 0}]"
+  | .sproj n o x => return s!"{varName x}.scalars[{scalarKey n o}]"
   | .pap .. | .ap .. => unsupported "a closure"
-  | .isShared _ => unsupported "`isShared`"
+  -- Not tracking reference counts: every value counts as shared.
+  | .isShared _ => return "1"
 
 def pad (ind : Nat) : String := "".pushn ' ' ind
 
@@ -99,8 +119,8 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
   -- Not tracking reference counts: Ruby's GC frees, and nothing is updated in place yet.
   | .inc _ _ _ _ b | .dec _ _ _ _ b | .del _ b => emitBody ind b
   | .case _ x ty alts => do
-    unless ty.isScalar do unsupported "`case` on a constructor"
-    let mut out := s!"{pad ind}case {varName x}\n"
+    let scrut ← if ty.isScalar then pure (varName x) else do need .tag; pure s!"Lydite.tag({varName x})"
+    let mut out := s!"{pad ind}case {scrut}\n"
     for alt in alts do
       match alt with
       | .ctor i b => out := out ++ s!"{pad ind}when {i.cidx}\n" ++ (← emitBody (ind + 2) b)
@@ -113,14 +133,17 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
       return assignParams ind xs ys ++ s!"{pad ind}state = {k}\n{pad ind}next\n"
     let some (xs, v) := ctx.inlined.get? j.idx | throw s!"unknown join point block_{j.idx}"
     return assignParams ind xs ys ++ (← emitBody ind v)
-  | .set .. | .setTag .. | .uset .. | .sset .. => unsupported "a constructor update"
+  | .set x i y b => return s!"{pad ind}{varName x}.objs[{i}] = {argStr y}\n" ++ (← emitBody ind b)
+  | .setTag x c b => return s!"{pad ind}{varName x}.tag = {c}\n" ++ (← emitBody ind b)
+  | .uset x i y b => return s!"{pad ind}{varName x}.scalars[{scalarKey i 0}] = {varName y}\n" ++ (← emitBody ind b)
+  | .sset x i o y _ b => return s!"{pad ind}{varName x}.scalars[{scalarKey i o}] = {varName y}\n" ++ (← emitBody ind b)
   | .unreachable => do
     return s!"{pad ind}raise {rubyStr s!"lydite: unreachable code in {(← read).self}"}\n"
 
 def paramList (xs : Array Param) : String := ", ".intercalate (xs.map (varName ·.x)).toList
 
 def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
-    Except String String := do
+    FnM String := do
   let counts := jumpCounts body {}
   let jps := (joinPoints body #[]).filter (counts.contains ·.1.idx)
   let shared := jps.any (counts.getD ·.1.idx 0 ≥ 2)
@@ -133,7 +156,7 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
     -- a `when` block that reads its variables, and Ruby resolves locals in text order.
     if shared then states := states.insert j.idx (k, ps) else inlined := inlined.insert j.idx (ps, v)
   let ctx : Ctx := { decls, self := f, params := xs, loop, inlined, states }
-  let run (ind : Nat) (b : FnBody) := (emitBody ind b).run ctx
+  let run (ind : Nat) (b : FnBody) : FnM String := (emitBody ind b).run ctx
   let header := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
   if !loop then
     return header ++ (← run 4 body) ++ "  end\n"
@@ -148,7 +171,7 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
     out := out ++ s!"      when {k}\n" ++ (← run 8 v)
   return out ++ "      end\n    end\n  end\n"
 
-def emitDecl (decls : Std.HashMap Name Decl) : Decl → Except String String
+def emitDecl (decls : Std.HashMap Name Decl) : Decl → FnM String
   | .extern .. => return ""
   | .fdecl f xs _ body _ => do
     let m := methodName f
@@ -181,9 +204,14 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) : Except S
   out := out ++ "# frozen_string_literal: true\n\n"
   out := out ++ s!"module {← rubyModuleName mod}\n  extend self\n\n"
   out := out ++ "  ENTRYPOINTS = {\n" ++ String.join entries ++ "  }.freeze\n"
+  let mut fns := ""
+  let mut helpers : List Helper := []
   for d in decls do
-    let s ← emitDecl table d
-    if !s.isEmpty then out := out ++ "\n" ++ s
-  return out ++ "end\n"
+    let (s, hs) ← (emitDecl table d).run helpers
+    helpers := hs
+    if !s.isEmpty then fns := fns ++ "\n" ++ s
+  let lib := Helper.emit helpers
+  if !lib.isEmpty then out := out ++ "\n" ++ lib
+  return out ++ fns ++ "end\n"
 
 end Lydite
