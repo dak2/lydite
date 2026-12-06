@@ -34,3 +34,7 @@ Recursion other than a self tail call uses Ruby's stack, which overflows (`Syste
 ## Development
 
 Needs elan and Ruby 4.0+. `bundle exec rake` builds `test/lean`, runs the cases in `test/lean/Cases.lean` natively, compiles them with `lydite`, and checks that Ruby gives the same results.
+
+## License
+
+[MIT](LICENSE.txt)
