@@ -208,7 +208,7 @@ def rubyModuleName (mod : Name) : Except String String := do
       throw s!"module `{mod}`: `{p}` must start with an uppercase letter to name a Ruby module"
   return "::".intercalate parts
 
-def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (pub : Array PubFn) :
+def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api) :
     Except String String := do
   checkExterns decls
   let table := decls.foldl (fun m d => m.insert d.name d) ({} : Std.HashMap Name Decl)
@@ -218,10 +218,9 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (pub : Arr
   out := out ++ "# Requires Ruby 4.0+.\n# frozen_string_literal: true\n\n"
   out := out ++ s!"module {← rubyModuleName mod}\n  extend self\n\n"
   out := out ++ "  ENTRYPOINTS = {\n" ++ String.join entries ++ "  }.freeze\n"
-  for f in pub do
-    out := out ++ "\n" ++ f.ruby
+  out := out ++ api.ruby
   let mut fns := ""
-  let mut helpers : List Helper := []
+  let mut helpers := api.helpers
   for d in decls do
     let (s, hs) ← (emitDecl table d).run helpers
     helpers := hs

@@ -9,10 +9,11 @@ def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UI
   let env ← importModules #[{ module := mod }] {}
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
+  let api ← try (Lydite.publicApi mod roots).toIO' { fileName := "", fileMap := default } { env }
+    catch e => IO.eprintln s!"lydite: {e}"; return 1
   let result := do
-    let pub ← Lydite.publicFns env mod roots
-    let src ← Lydite.collect env roots >>= (Lydite.emitModule mod roots · pub)
-    return (src, Lydite.emitRbs mod pub)
+    let src ← Lydite.collect env roots >>= (Lydite.emitModule mod roots · api)
+    return (src, Lydite.emitRbs api)
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
   | .ok (src, rbs) =>
