@@ -43,6 +43,7 @@ structure Api where
   mod : Name
   fns : Array PubFn := #[]
   structs : Array PubStruct := #[]
+  skipped : Array (Name × String) := #[]
 
 def snakeCase (s : String) : String := Id.run do
   let mut out := ""
@@ -152,21 +153,32 @@ partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
   return some s
 end
 
+def notPublic (what : String) (ty : Expr) : PubM String :=
+  return s!"{what} `{← (Meta.ppExpr ty).run'}` is not a public type yet"
+
 partial def signature (ty : Expr) (acc : Array (String × PubType) := #[]) :
-    PubM (Option (Array (String × PubType) × PubType)) := do
+    PubM (Except String (Array (String × PubType) × PubType)) := do
   match ty with
   | .forallE n t b bi =>
-    unless bi.isExplicit && !b.hasLooseBVars do return none
-    let some pt ← pubType t | return none
+    let n' := n.eraseMacroScopes
+    unless bi.isExplicit do return .error s!"parameter `{n'}` is implicit"
+    if b.hasLooseBVars then return .error s!"its type depends on parameter `{n'}`"
+    let some pt ← pubType t | return .error (← notPublic s!"parameter `{n'}` of type" t)
     signature b (acc.push (paramName n acc.size (acc.map (·.1)), pt))
-  | t => return (← pubType t).map (acc, ·)
+  | t =>
+    let some pt ← pubType t | return .error (← notPublic "result type" t)
+    return .ok (acc, pt)
 
 def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
   let run : PubM Unit := do
     for r in roots do
       let some info := (← getEnv).find? r | continue
       let saved ← get
-      let some (params, result) ← signature info.type | set saved; continue
+      let (params, result) ← match ← signature info.type with
+        | .ok sig => pure sig
+        | .error why =>
+          set { saved with skipped := saved.skipped.push (r, why) }
+          continue
       let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
       let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
       unless isMethodName name do throwError "`{r}` cannot be a Ruby method name (`{name}`); rename it"

@@ -144,6 +144,8 @@ def flaggedScore (n : Nat) (on : Bool) : Nat := (Flagged.mk' n on).score
 def toggledScore (n : Nat) (on : Bool) : Nat := (Flagged.mk' n on).toggle.score
 
 def applyTwice (f : Nat → Nat) (x : Nat) : Nat := f (f x)
+def idv {α : Type} (a : α) : α := a
+def finVal (n : Nat) (i : Fin n) : Nat := i.val
 @[noinline] def adder (k : Nat) : Nat → Nat := fun n => n + k
 def addTwice (k x : Nat) : Nat := applyTwice (adder k) x
 def compose (f g : Nat → Nat) : Nat → Nat := fun x => f (g x)

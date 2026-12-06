@@ -7,7 +7,8 @@ class CompileTest < Minitest::Test
   def compile(*decls)
     Dir.mktmpdir do |dir|
       out, status = Open3.capture2e(LYDITE, "compile", "Fixture", *decls, "-o", dir, chdir: FIXTURE_DIR)
-      [out, status]
+      # Not the locale encoding: Lydite always prints UTF-8, and CI runs under a POSIX locale.
+      [out.force_encoding(Encoding::UTF_8), status]
     end
   end
 
@@ -114,6 +115,16 @@ class CompileTest < Minitest::Test
     out, status = compile("Fixture.Primed.get")
     refute status.success?
     assert_match "`Fixture.Primed`: field `x'` cannot be a Ruby name", out
+  end
+
+  def test_root_without_public_method_warns_with_the_reason
+    out, status = compile("Fixture.add", "Fixture.pair", "Fixture.applyTwice", "Fixture.idv", "Fixture.finVal")
+    assert status.success?
+    assert_includes out, "warning: `Fixture.pair` gets no public method: result type `Prod Nat Nat` is not a public type yet"
+    assert_includes out, "warning: `Fixture.applyTwice` gets no public method: parameter `f` of type `Nat"
+    assert_includes out, "warning: `Fixture.idv` gets no public method: parameter `α` is implicit"
+    assert_includes out, "warning: `Fixture.finVal` gets no public method: its type depends on parameter `n`"
+    refute_includes out, "`Fixture.add`"
   end
 
   def test_initialize_constant_fails
