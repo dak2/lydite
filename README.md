@@ -10,13 +10,15 @@ Design document: [design](docs/design.md).
 
 ## Status
 
-Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Bool`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
+Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Bool`, `List`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
 
 ```sh
 lake exe lydite compile My.Module My.f My.g -o out
 ```
 
 This writes `out/my/module.rb`. It needs Ruby 4.0+ and is self-contained: no gem or runtime file to load.
+
+Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists.
 
 ## Development
 

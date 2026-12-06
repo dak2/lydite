@@ -21,6 +21,10 @@ def indShape (ctors : List (String × List String)) (name := "") : String :=
 def ctorJson (name : String) (fields : List String := []) : String :=
   s!"\{\"ctor\":{jsonStr name},\"fields\":{jsonList fields}}"
 
+instance {α : Type} [Observe α] : Observe (List α) where
+  shape := s!"\{\"list\":{shape α}}"
+  json xs := jsonList (xs.map json)
+
 instance {α : Type} [Observe α] : Observe (Option α) where
   shape := indShape [("none", []), ("some", [shape α])]
   json | none => ctorJson "none" | some a => ctorJson "some" [json a]
@@ -147,7 +151,24 @@ def cases : List Case := [
   ⟨``boolClosure, [v false, v 4], v (boolClosure false 4)⟩,
   ⟨``closureLoop, [v 1000, v 1], v (closureLoop 1000 1)⟩,
   ⟨``closureConst, [v 5], v (closureConst 5)⟩,
-  ⟨``opApply, [v 6], v (opApply 6)⟩
+  ⟨``opApply, [v 6], v (opApply 6)⟩,
+  ⟨``doubleAll, [v [1, 2, 3]], v (doubleAll [1, 2, 3])⟩,
+  ⟨``evens, [v [1, 2, 3, 4, 5, 6]], v (evens [1, 2, 3, 4, 5, 6])⟩,
+  ⟨``sumList, [v (List.range 1000)], v (sumList (List.range 1000))⟩,
+  ⟨``rev, [v [3, 1, 2]], v (rev [3, 1, 2])⟩,
+  ⟨``rev, [v ([] : List Nat)], v (rev [])⟩,
+  ⟨``range, [v 5], v (range 5)⟩,
+  ⟨``zipSum, [v [1, 2, 3], v [10, 20]], v (zipSum [1, 2, 3] [10, 20])⟩,
+  ⟨``lengths, [v [[1], [], [1, 2, 3]]], v (lengths [[1], [], [1, 2, 3]])⟩,
+  ⟨``maxOf, [v [3, 9, 2]], v (maxOf [3, 9, 2])⟩,
+  ⟨``firstBig, [v [3, 11, 20]], v (firstBig [3, 11, 20])⟩,
+  ⟨``firstBig, [v [3]], v (firstBig [3])⟩,
+  ⟨``appendAll, [v [1, 2], v [3]], v (appendAll [1, 2] [3])⟩,
+  ⟨``points, [v 4], v (points 4)⟩,
+  ⟨``pipeline, [v 5], v (pipeline 5)⟩,
+  ⟨``sortList, [v [5, 3, 8, 1, 4, 1]], v (sortList [5, 3, 8, 1, 4, 1])⟩,
+  ⟨``pushTwice, [v 5], v (pushTwice 5)⟩,
+  ⟨``zipSum, [v (List.range 3000), v (List.range 3000)], v (zipSum (List.range 3000) (List.range 3000))⟩
 ]
 
 def main : IO Unit := do

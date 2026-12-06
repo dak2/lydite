@@ -168,6 +168,28 @@ structure Op where
 @[noinline] def mkOp (k : Nat) : Op := ⟨(· * k), k⟩
 def opApply (k : Nat) : Nat := (mkOp k).f (mkOp k).k
 
+def doubleAll (xs : List Nat) : List Nat := xs.map (· * 2)
+def evens (xs : List Nat) : List Nat := xs.filter (· % 2 == 0)
+def sumList (xs : List Nat) : Nat := xs.foldl (· + ·) 0
+def rev (xs : List Nat) : List Nat := xs.reverse
+def range (n : Nat) : List Nat := List.range n
+def zipSum (xs ys : List Nat) : List Nat := List.zipWith (· + ·) xs ys
+def lengths (xss : List (List Nat)) : List Nat := xss.map List.length
+def maxOf (xs : List Nat) : Nat := xs.foldl max 0
+def firstBig (xs : List Nat) : Option Nat := xs.find? (· > 10)
+def appendAll (xs ys : List Nat) : List Nat := xs ++ ys ++ xs
+def points (n : Nat) : List Point := (List.range n).map fun i => ⟨i, i * i⟩
+def applyAll (fs : List (Nat → Nat)) (x : Nat) : Nat := fs.foldl (fun acc f => f acc) x
+def pipeline (x : Nat) : Nat := applyAll [(· + 1), (· * 3), adder 10, fun y => y - 2] x
+def Tree.toList : Tree → List Nat
+  | .leaf => []
+  | .node l v r => l.toList ++ [v] ++ r.toList
+def sortList (xs : List Nat) : List Nat := (xs.foldl Tree.insert .leaf).toList
+@[noinline] def singleton (n : Nat) : Array Nat := #[n]
+def pushTwice (n : Nat) : List Nat :=
+  let a := singleton n
+  (a.push 1).toList ++ (a.push 2).toList
+
 namespace Unsupported
 
 def name : String := "lydite"

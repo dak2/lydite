@@ -7,6 +7,7 @@ module Shape
     return value if shape == "nat"
     return value ? 1 : 0 if shape == "bool"
     return encode(value, named.fetch(shape), named) if shape.is_a?(String)
+    return value.reverse.inject(0) { |tail, x| Fixture::Lydite::Ctor.new(1, [encode(x, shape["list"], named), tail]) } if shape.key?("list")
 
     named[shape["name"]] = shape unless shape["name"].empty?
     ctors = shape.fetch("ind")
@@ -19,10 +20,20 @@ module Shape
     return value if shape == "nat"
     return value == 1 if shape == "bool"
     return decode(value, named.fetch(shape), named) if shape.is_a?(String)
+    return list_to_a(value).map { decode(_1, shape["list"], named) } if shape.key?("list")
 
     named[shape["name"]] = shape unless shape["name"].empty?
     name, field_shapes = shape.fetch("ind").fetch(Fixture::Lydite.tag(value))
     objs = value.is_a?(Integer) ? [] : value.objs
     {"ctor" => name, "fields" => objs.zip(field_shapes).map { |v, s| decode(v, s, named) }}
+  end
+
+  def list_to_a(list)
+    out = []
+    until list == 0
+      out << list.objs[0]
+      list = list.objs[1]
+    end
+    out
   end
 end

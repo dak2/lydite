@@ -64,8 +64,10 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   | some (.extern f ps _ ext) =>
     -- Not passing erased args: externs take only relevant params, as in EmitC.
     let ys := (ps.zip ys).filter (fun (p, _) => !p.ty.isErased) |>.map (·.2)
-    let some tmpl := Prelude.externs.lookup (externName f ext) | throw s!"`{c}` was not collected"
-    return expandExternPattern tmpl (ys.map argStr).toList
+    let n := externName f ext
+    let some e := Prelude.find? n | throw s!"`{c}` was not collected"
+    for h in e.helpers do need h
+    return expandExternPattern e.ruby (ys.map argStr).toList
   | some (.fdecl ..) => return s!"{methodName c}({argsStr ys})"
   | none => throw s!"`{c}` was not collected"
 
@@ -124,8 +126,10 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ e b => do
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b
-  -- Not tracking reference counts: Ruby's GC frees, and nothing is updated in place yet.
-  | .inc _ _ _ _ b | .dec _ _ _ _ b | .del _ b => emitBody ind b
+  -- Not counting references: freezing marks an Array that may be shared, so `push` copies it.
+  | .inc x _ _ _ b =>
+    return s!"{pad ind}{varName x}.freeze if {varName x}.instance_of?(Array)\n" ++ (← emitBody ind b)
+  | .dec _ _ _ _ b | .del _ b => emitBody ind b
   | .case _ x ty alts => do
     let scrut ← if ty.isScalar then pure (varName x) else do need .tag; pure s!"Lydite.tag({varName x})"
     let mut out := s!"{pad ind}case {scrut}\n"
@@ -185,13 +189,13 @@ def emitDecl (decls : Std.HashMap Name Decl) : Decl → FnM String
     let m := methodName f
     if !xs.isEmpty then return ← emitFn decls m f xs body
     -- Not caching inside the init method: a `return` there would skip the store.
-    return s!"  def {m}\n    @{m} ||= init_{m}\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
+    return s!"  def {m}\n    @{m} ||= init_{m}.freeze\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
 
 def checkExterns (decls : Array Decl) : Except String Unit := do
   let missing := decls.filterMap fun
     | .extern f _ _ ext =>
       let n := externName f ext
-      if (Prelude.externs.lookup n).isSome then none else some s!"{n} (for `{f}`)"
+      if (Prelude.find? n).isSome then none else some s!"{n} (for `{f}`)"
     | _ => none
   unless missing.isEmpty do
     throw s!"unsupported externs: {", ".intercalate missing.toList}"
