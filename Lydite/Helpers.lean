@@ -2,17 +2,17 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | listOf | closure | apply
+  | ctor | tag | listOf | arrayOf | own | shared | closure | apply
   deriving BEq, Repr
 
 namespace Helper
 
-def all : List Helper := [.ctor, .tag, .listOf, .closure, .apply]
+def all : List Helper := [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .closure, .apply]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
-  | .ctor | .tag | .closure => []
+  | .ctor | .tag | .closure | .arrayOf | .own | .shared => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -40,6 +40,21 @@ def code : Helper → String
   | .tag => "    def tag(x) = x.is_a?(Integer) ? x : x.tag
 "
   | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor.new(1, [x, tail]) }
+"
+  | .arrayOf => "    def array_of(list)
+      out = []
+      until list.is_a?(Integer)
+        out << list.objs[0]
+        list = list.objs[1]
+      end
+      out
+    end
+"
+  -- Not always copying: an Array that was never frozen has one owner, so it is updated in place.
+  | .own => "    def own(arr) = arr.frozen? ? arr.dup : arr
+"
+  -- Not returning the element as is: the Array still holds it, so it now has two owners.
+  | .shared => "    def shared(x) = x.instance_of?(Array) ? x.freeze : x
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
 "

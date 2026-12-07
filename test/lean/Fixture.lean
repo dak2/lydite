@@ -350,6 +350,54 @@ structure Shop_Account where
   n : Nat
 def bothAccounts (a : Shop.Account) (b : Shop_Account) : Nat := a.owner + b.n
 
+namespace Arrays
+
+def sum (xs : Array Nat) : Nat := xs.foldl (· + ·) 0
+def double (xs : Array Nat) : Array Nat := xs.map (· * 2)
+def size (xs : Array Nat) : Nat := xs.size
+def evens (xs : Array Nat) : Array Nat := xs.filter (· % 2 == 0)
+def setAt (xs : Array Nat) (i v : Nat) : Array Nat := xs.set! i v
+def getOr (xs : Array Nat) (i : Nat) : Nat := xs.getD i 99
+def getBang (xs : Array Nat) (i : Nat) : Nat := xs[i]!
+def rowBang (g : Array (Array Nat)) (i : Nat) : Array Nat := g[i]!.push 1
+def getOpt (xs : Array Nat) (i : Nat) : Option Nat := xs[i]?
+def dropLast (xs : Array Nat) : Array Nat := xs.pop
+def swapEnds (xs : Array Nat) : Array Nat := xs.swapIfInBounds 0 (xs.size - 1)
+def rev (xs : Array Nat) : Array Nat := xs.reverse
+def zeros (n : Nat) : Array Nat := Array.replicate n 0
+def upTo (n : Nat) : Array Nat := Array.range n
+def roundTrip (xs : List Nat) : List Nat := xs.toArray.toList
+def append (xs ys : Array Nat) : Array Nat := xs ++ ys
+def slice (xs : Array Nat) (a b : Nat) : Array Nat := xs.extract a b
+def sorted (xs : Array Nat) : Array Nat := xs.qsort (· < ·)
+def loopSum (xs : Array Nat) : Nat := Id.run do
+  let mut s := 0
+  for x in xs do s := s + x
+  return s
+def squares (n : Nat) : Array Nat := Id.run do
+  let mut out := #[]
+  for i in [0:n] do out := out.push (i * i)
+  return out
+-- Both results start from the same array: neither push may show up in the other.
+def fork (xs : Array Nat) : Array Nat × Array Nat := (xs.push 1, xs.push 2)
+def forkSet (xs : Array Nat) : Array Nat × Array Nat := (xs.set! 0 7, xs.set! 0 8)
+def grid (n : Nat) : Array (Array Nat) := (Array.replicate n (Array.replicate n 0)).modify 0 (·.push 5)
+def bumpRows (g : Array (Array Nat)) : Array (Array Nat) × Array (Array Nat) :=
+  (g.map (·.push 1), g.modify 0 (·.set! 0 9))
+def sieve (n : Nat) : Array Nat := Id.run do
+  let mut prime := Array.replicate (n + 1) true
+  let mut out := #[]
+  for i in [2:n + 1] do
+    if prime.getD i false then
+      out := out.push i
+      let mut j := i * i
+      while j ≤ n do
+        prime := prime.set! j false
+        j := j + i
+  return out
+
+end Arrays
+
 namespace Unsupported
 
 def name : String := "lydite"

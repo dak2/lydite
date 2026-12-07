@@ -11,6 +11,8 @@ def extern (n : String) (args : List String) : Option String :=
 #guard extern "lean_nat_sub" ["a", "b"] == some "a > b ? a - b : 0"
 #guard extern "lean_nat_dec_eq" ["a", "b"] == some "a == b ? 1 : 0"
 #guard extern "lean_nat_nope" [] == none
+#guard extern "lean_array_uset" ["a", "i", "v"] == some "Lydite.own(a).tap { |a| a[i] = v }"
+#guard extern "lean_array_get_borrowed" ["d", "a", "i"] == some "a.fetch(i)"
 #guard extern "lean_uint8_add" ["a", "b"] == some "(a + b) & 0xff"
 #guard extern "lean_usize_shift_left" ["a", "b"] == some "(a << (b % 64)) & 0xffffffffffffffff"
 #guard extern "lean_uint64_to_uint16" ["a"] == some "a & 0xffff"

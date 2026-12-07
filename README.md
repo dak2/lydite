@@ -10,7 +10,7 @@ Design document: [design](docs/design.md).
 
 ## Status
 
-Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Int`, `UInt8`–`UInt64`, `USize`, `Bool`, `List`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
+Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Int`, `UInt8`–`UInt64`, `USize`, `Bool`, `List`, `Array`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
 
 ```sh
 lydite compile My.Module My.f My.g -o out
@@ -28,6 +28,8 @@ p = My::Module::Point.new(x: 1, y: 2)
 My::Module.point_add(p, p) # => #<data My::Module::Point x=2, y=4>
 My::Module::Point.new(x: -1, y: 0) # ArgumentError
 ```
+
+An out-of-bounds `xs[i]!` or `xs.set!` raises `IndexError`, like Ruby's `fetch`; native Lean prints a message and continues with a default value.
 
 Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists.
 
