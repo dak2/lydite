@@ -65,6 +65,19 @@ class PublicTest < Minitest::Test
     assert_raises(ArgumentError) { Fixture.defaults_dependent(1) }
   end
 
+  def test_structure_in_a_nested_namespace
+    a = Fixture::Shop::Account.new(owner: 1, balance: -5)
+    assert_equal Fixture::Shop::Account.new(owner: 1, balance: 2), Fixture.shop_account_deposit(a, 7)
+    assert_equal Fixture::Shop::Inner::Tag.new(id: 2), Fixture.shop_inner_tag_next(Fixture::Shop::Inner::Tag.new(id: 1))
+    assert_kind_of Module, Fixture::Shop
+  end
+
+  def test_structure_nested_in_another_structure
+    order = Fixture::Order.new(first: Fixture::Order::Line.new(qty: 3), count: 4)
+    assert_equal 12, Fixture.order_total(order)
+    assert_operator Fixture::Order, :<, Data
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)

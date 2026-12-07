@@ -102,6 +102,9 @@ def isConstName (s : String) : Bool :=
 -- Not allowing these as structure names: generated code defines them in the same module.
 def generatedConsts : List String := ["ENTRYPOINTS", "Lydite"]
 
+-- Not `::` in method names: the private converters of `Shop::Account` are `encode_Shop_Account`.
+def structIdent (ruby : String) : String := ruby.replace "::" "_"
+
 abbrev PubM := StateT Api CoreM
 
 def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Option Slot
@@ -125,7 +128,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const n [] => return (← pubStruct n).map (.struct ·.ruby)
   | _ => return none
 
--- Not exposing parameterized, proof-carrying or nested structures yet: each needs its own Ruby mapping.
+-- Not exposing parameterized or proof-carrying structures yet: each needs its own Ruby mapping.
 partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
   if let some s := (← get).structs.find? (·.decl == n) then return some s
   let env ← getEnv
@@ -133,8 +136,11 @@ partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
   let [c] := i.ctors | return none
   unless i.numParams == 0 && i.numIndices == 0 && !i.isRec && isStructure env n do return none
   let rel := n.replacePrefix (← get).mod .anonymous
-  let .str .anonymous ruby := rel | return none
-  unless (← get).mod.isPrefixOf n && ruby.front.isUpper do return none
+  unless (← get).mod.isPrefixOf n && !rel.isAnonymous && !rel.isInternal do return none
+  let parts := rel.components.filterMap fun | .str .anonymous p => some p | _ => none
+  unless parts.length == rel.components.length do return none
+  let path := parts.map String.capitalize
+  let ruby := "::".intercalate path
   let some (.ctorInfo ci) := env.find? c | return none
   let layout ← Compiler.LCNF.getCtorLayout c
   let trivial := (← Compiler.LCNF.hasTrivialImpureStructure? n).isSome
@@ -158,9 +164,13 @@ partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
       | some s => pure s
       | none => return none
     fields := fields.push { name, ty := fty, slot }
-  unless isConstName ruby do throwError "`{n}` cannot be a Ruby constant name (`{ruby}`); rename it"
-  if generatedConsts.contains ruby then
-    throwError "`{n}` would clash with the generated `{ruby}` constant in Ruby; rename it"
+  unless path.all isConstName do throwError "`{n}` cannot be a Ruby constant name (`{ruby}`); rename it"
+  if let some c := path.head?.filter generatedConsts.contains then
+    throwError "`{n}` would clash with the generated `{c}` constant in Ruby; rename it"
+  if let some other := (← get).structs.find? (·.ruby == ruby) then
+    throwError "`{n}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+  if let some other := (← get).structs.find? (structIdent ·.ruby == structIdent ruby) then
+    throwError "`{n}` and `{other.decl}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
   let s : PubStruct := { decl := n, ruby, fields, trivial }
   modify fun a => { a with structs := a.structs.push s }
   return some s
@@ -252,15 +262,16 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) : Strin
 def PubType.toLean : PubType → String → String
   | .nat, v | .int, v | .uint .., v => v
   | .bool, v => s!"{v} ? 1 : 0"
-  | .struct r, v => s!"encode_{r}({v})"
+  | .struct r, v => s!"encode_{structIdent r}({v})"
 
 def PubType.ofLean : PubType → String → String
   | .nat, v | .int, v | .uint .., v => v
   | .bool, v => s!"{v} == 1"
-  | .struct r, v => s!"decode_{r}({v})"
+  | .struct r, v => s!"decode_{structIdent r}({v})"
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
+  let id := structIdent r
   let names := s.fields.map (·.name)
   let mut out := ""
   if names.isEmpty then
@@ -275,19 +286,19 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     | .obj i => if s.trivial then "c" else s!"c.objs[{i}]"
     | .scalar k => s!"c.scalars[{k}]"
   let decodeArgs := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {f.ty.ofLean (read f)}").toList
-  out := out ++ s!"\n  private def decode_{r}(c) = {r}.new({decodeArgs})\n"
+  out := out ++ s!"\n  private def decode_{id}(c) = {r}.new({decodeArgs})\n"
   let field (f : PubField) := f.ty.toLean s!"v.{f.name}"
   if s.trivial then
-    return out ++ s!"\n  private def encode_{r}(v) = {field s.fields[0]!}\n"
+    return out ++ s!"\n  private def encode_{id}(v) = {field s.fields[0]!}\n"
   let objs := s.fields.filterMap fun f => match f.slot with | .obj i => some (i, field f) | _ => none
   let objs := objs.qsort (·.1 < ·.1) |>.map (·.2)
   let scalars := s.fields.filterMap fun f => match f.slot with | .scalar k => some (k, field f) | _ => none
   if objs.isEmpty && scalars.isEmpty then
-    return out ++ s!"\n  private def encode_{r}(_v) = 0\n"
+    return out ++ s!"\n  private def encode_{id}(_v) = 0\n"
   let ctor := s!"Lydite::Ctor.new(0, [{", ".intercalate objs.toList}])"
   if scalars.isEmpty then
-    return out ++ s!"\n  private def encode_{r}(v) = {ctor}\n"
-  out := out ++ s!"\n  private def encode_{r}(v)\n    c = {ctor}\n"
+    return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
+  out := out ++ s!"\n  private def encode_{id}(v)\n    c = {ctor}\n"
   for (k, e) in scalars do
     out := out ++ s!"    c.scalars[{k}] = {e}\n"
   return out ++ "    c\n  end\n"
@@ -301,8 +312,21 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
   s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}    {f.result.ofLean call}\n  end\n"
 
+def PubStruct.path (s : PubStruct) : List String := s.ruby.splitOn "::"
+
+-- Not definition order: `Shop::Account = ...` needs `Shop` first, so shorter paths go first.
+def Api.sortedStructs (a : Api) : Array PubStruct :=
+  a.structs.insertionSort (·.path.length < ·.path.length)
+
+-- Not a module for every prefix: a prefix that is itself a structure is already a Data class.
+def Api.containers (a : Api) : List String :=
+  let all := a.sortedStructs.toList.flatMap fun s =>
+    (List.range s.path.length).drop 1 |>.map fun n => "::".intercalate (s.path.take n)
+  all.eraseDups.filter fun c => !a.structs.any (·.ruby == c)
+
 def Api.ruby (a : Api) : String :=
-  String.join (a.structs.map (fun s => "\n" ++ s.ruby' a.mod)).toList ++
+  String.join (a.containers.map (s!"\n  module {·}; end\n")) ++
+  String.join (a.sortedStructs.map (fun s => "\n" ++ s.ruby' a.mod)).toList ++
     String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
 
 def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
@@ -328,7 +352,9 @@ def emitRbs (api : Api) : String := Id.run do
   for p in parts do
     out := out ++ s!"{ind}module {p}\n"
     ind := ind ++ "  "
-  for s in api.structs do
+  for c in api.containers do
+    out := out ++ s!"{ind}module {c}\n{ind}end\n"
+  for s in api.sortedStructs do
     out := out ++ s.rbs ind
   for f in api.fns do
     out := out ++ f.rbs ind
