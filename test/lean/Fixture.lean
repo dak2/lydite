@@ -265,10 +265,56 @@ def clamp (lo hi x : Int) : Int := max lo (min hi x)
 
 end IntOps
 
+namespace UIntOps
+
+def arith8 (a b : UInt8) : UInt8 := a * b - a + b
+def arith16 (a b : UInt16) : UInt16 := a * b - a + b
+def arith32 (a b : UInt32) : UInt32 := a * b - a + b
+def arith64 (a b : UInt64) : UInt64 := a * b - a + b
+def arithSize (a b : USize) : USize := a * b - a + b
+def divMod8 (a b : UInt8) : UInt8 := a / b + a % b
+def divMod64 (a b : UInt64) : UInt64 := a / b + a % b
+def bits8 (a b : UInt8) : UInt8 := (a &&& b) ^^^ (a ||| b) ^^^ ~~~a ^^^ -b
+def bits64 (a b : UInt64) : UInt64 := (a &&& b) ^^^ (a ||| b) ^^^ ~~~a ^^^ -b
+def shifts8 (a b : UInt8) : UInt8 := (a <<< b) ||| (a >>> b)
+def shifts32 (a b : UInt32) : UInt32 := (a <<< b) ||| (a >>> b)
+def shifts64 (a b : UInt64) : UInt64 := (a <<< b) ||| (a >>> b)
+def lt16 (a b : UInt16) : Bool := a < b
+def le32 (a b : UInt32) : Bool := a ≤ b
+def eq64 (a b : UInt64) : Bool := a == b
+def ofNat8 (n : Nat) : UInt8 := n.toUInt8
+def ofNat64 (n : Nat) : UInt64 := n.toUInt64
+def ofNatSize (n : Nat) : USize := n.toUSize
+def toNat32 (a : UInt32) : Nat := a.toNat
+def narrow (a : UInt64) : UInt8 := a.toUInt8
+def narrow16 (a : UInt32) : UInt16 := a.toUInt16
+def widen (a : UInt8) : UInt64 := a.toUInt64
+def sizeTo32 (a : USize) : UInt32 := a.toUInt32
+def log2 (a : UInt64) : UInt64 := a.log2
+def ofBool (b : Bool) : UInt32 := b.toUInt32
+def classify : UInt8 → Nat
+  | 0 => 10
+  | 255 => 20
+  | _ => 30
+def fnv1a (xs : List UInt8) : UInt64 :=
+  xs.foldl (fun h b => (h ^^^ b.toUInt64) * 1099511628211) 14695981039346656037
+def wordBits : Nat := System.Platform.numBits
+
+end UIntOps
+
+structure Pixel where
+  r : UInt8
+  g : UInt8
+  wide : UInt64
+  id : USize
+  half : UInt16
+  n : Nat
+def Pixel.swap (p : Pixel) : Pixel := { p with r := p.g, g := p.r, wide := p.wide + 1, half := p.half + 1, id := p.id + 1 }
+
 namespace Unsupported
 
 def name : String := "lydite"
-def toU64 (n : Nat) : UInt64 := n.toUInt64
+def square (a : Float) : Float := a * a
 initialize counter : Nat ← pure 5
 def add' (a b : Nat) : Nat := a + b
 def useCounter (n : Nat) : Nat := counter + n
