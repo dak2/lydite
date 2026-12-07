@@ -19,6 +19,13 @@ def extern (n : String) (args : List String) : Option String :=
 
 #guard rubyStr "a#{b}\"" == "\"a\\#{b}\\\"\""
 
+def defaultsOf (ds : Array (Option String)) : Array (Option String) :=
+  (trailingDefaults (ds.map fun d => { name := "x", ty := .nat, default := d })).map (·.default)
+
+#guard defaultsOf #[some "1", none, some "2", some "3"] == #[none, none, some "2", some "3"]
+#guard defaultsOf #[some "1", none] == #[none, none]
+#guard defaultsOf #[] == #[]
+
 section JoinPoints
 open IR
 

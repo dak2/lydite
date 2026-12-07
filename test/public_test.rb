@@ -45,6 +45,26 @@ class PublicTest < Minitest::Test
     assert_raises(ArgumentError) { Fixture::Pixel.new(r: 256, g: 2, wide: 0, id: 7, half: 0, n: 9) }
   end
 
+  def test_default_arguments_can_be_omitted
+    assert_equal 6, Fixture.defaults_nat(1)
+    assert_equal 3, Fixture.defaults_nat(1, 2)
+    assert_equal 8, Fixture.defaults_computed(1)
+    assert_equal(-11, Fixture.defaults_int(1))
+    assert_equal 9, Fixture.defaults_int(1, 2)
+    assert_equal 0, Fixture.defaults_bool(7)
+    assert_equal 7, Fixture.defaults_bool(7, false)
+    assert_equal 45, Fixture.defaults_wrapped(1)
+    assert_equal 6, Fixture.defaults_succ(1)
+    assert_raises(ArgumentError) { Fixture.defaults_nat(1, -1) }
+  end
+
+  def test_only_trailing_literal_defaults_are_optional
+    assert_equal 13, Fixture.defaults_middle(1, 10)
+    assert_raises(ArgumentError) { Fixture.defaults_middle(10) }
+    assert_equal 3, Fixture.defaults_dependent(1, 2)
+    assert_raises(ArgumentError) { Fixture.defaults_dependent(1) }
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)
@@ -114,6 +134,13 @@ class PublicTest < Minitest::Test
     assert_equal "(bool a, bool b) -> bool", methods[:both]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
     assert_nil methods[:shape_area]
+  end
+
+  def test_rbs_marks_default_arguments_optional
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_includes rbs, "def self.defaults_int: (Integer a, ?Integer b, ?Integer c) -> Integer"
+    assert_includes rbs, "def self.defaults_middle: (Integer a, Integer b, ?Integer c) -> Integer"
+    assert_includes rbs, "def self.defaults_dependent: (Integer a, Integer b) -> Integer"
   end
 
   def test_rbs_declares_data_classes

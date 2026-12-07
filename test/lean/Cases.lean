@@ -478,7 +478,9 @@ def cases : List Case := [
 
 -- Not differential: these test the public layer, in public_test.rb.
 def publicRoots : List Name :=
-  [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap, ``Account.charge]
+  [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap,
+   ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
+   ``Defaults.dependent, ``Defaults.succ, ``Account.charge]
 
 def main : IO Unit := do
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
