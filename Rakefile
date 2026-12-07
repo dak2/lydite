@@ -13,7 +13,8 @@ task :fixture do
   sh "lake build"
   Dir.chdir(FIXTURE_DIR) do
     sh "lake build"
-    cases = `lake exe cases`
+    # Not the locale encoding: the cases hold UTF-8 text, and CI runs under a POSIX locale.
+    cases = `lake exe cases`.force_encoding(Encoding::UTF_8)
     raise "lake exe cases failed" unless $?.success?
 
     File.write(File.join(OUT_DIR, "cases.json"), cases)
@@ -23,6 +24,8 @@ end
 
 Rake::TestTask.new(:test) do |t|
   t.libs << "test"
+  # Not `Encoding.default_external=` in the tests: Ruby warns about setting it at run time.
+  t.ruby_opts << "-EUTF-8"
   t.test_files = FileList["test/*_test.rb"]
 end
 task test: :fixture

@@ -78,6 +78,49 @@ class PublicTest < Minitest::Test
     assert_operator Fixture::Order, :<, Data
   end
 
+  def test_string_round_trip
+    assert_equal "Hello, 日本語!", Fixture.strings_greet("日本語")
+    assert_equal 3, Fixture.strings_len("日本語")
+    assert_equal 9, Fixture.strings_bytes("日本語")
+    assert_equal Encoding::UTF_8, Fixture.strings_greet("ascii".encode(Encoding::US_ASCII)).encoding
+    assert_equal "say \"hi\" \#{not interpolated} \\ \n 日本語 🎉", Fixture.strings_quoted
+  end
+
+  def test_string_literal_keeps_control_characters
+    assert_equal "tab\there\r\u0000\u0001\u007f\u0085 'single' end", Fixture.strings_controls
+    assert_equal Encoding::UTF_8, Fixture.strings_controls.encoding
+    assert_equal Encoding::UTF_8, Fixture.l_Fixture_Strings_ofChars(0).encoding
+  end
+
+  def test_string_must_be_valid_utf8
+    error = assert_raises(ArgumentError) { Fixture.strings_len("\xff") }
+    assert_match "s must be a valid UTF-8 String", error.message
+    assert_raises(ArgumentError) { Fixture.strings_len("日本語".encode(Encoding::Shift_JIS)) }
+    assert_raises(ArgumentError) { Fixture.strings_len(:sym) }
+  end
+
+  def test_string_argument_is_not_changed
+    name = +"ab"
+    Fixture.strings_exclaim(name, "c")
+    assert_equal "ab", name
+  end
+
+  def test_char_is_a_one_character_string
+    assert_equal "A", Fixture.strings_initial("a")
+    assert_equal "語", Fixture.strings_initial("語")
+    assert_equal 0x8a9e, Fixture.strings_code_of("語")
+    assert_equal "ab🎉!", Fixture.strings_exclaim("ab", "🎉")
+    error = assert_raises(ArgumentError) { Fixture.strings_initial("ab") }
+    assert_match "c must be a one-character UTF-8 String (Char)", error.message
+    assert_raises(ArgumentError) { Fixture.strings_initial("") }
+  end
+
+  def test_structure_with_string_and_char_fields
+    p = Fixture::Strings::Person.new(name: "Ada", initial: "A", age: 36)
+    assert_equal Fixture::Strings::Person.new(name: "Bob!", initial: "A", age: 36), Fixture.strings_person_rename(p, "Bob")
+    assert_raises(ArgumentError) { Fixture::Strings::Person.new(name: 1, initial: "A", age: 36) }
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)

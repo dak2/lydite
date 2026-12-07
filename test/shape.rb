@@ -4,7 +4,7 @@ module Shape
   module_function
 
   def encode(value, shape, named = {})
-    return value if shape == "nat" || shape == "int"
+    return value if %w[nat int string].include?(shape)
     return value ? 1 : 0 if shape == "bool"
     return encode(value, named.fetch(shape), named) if shape.is_a?(String)
     return value.map { encode(_1, shape["array"], named) } if shape.key?("array")
@@ -18,7 +18,7 @@ module Shape
   end
 
   def decode(value, shape, named = {})
-    return value if shape == "nat" || shape == "int"
+    return value if %w[nat int string].include?(shape)
     return value == 1 if shape == "bool"
     return decode(value, named.fetch(shape), named) if shape.is_a?(String)
     return value.map { decode(_1, shape["array"], named) } if shape.key?("array")

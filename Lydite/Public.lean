@@ -6,13 +6,14 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | int | bool
+  | nat | int | bool | string | char
   | uint (lean : String) (bits : Nat)
   | struct (ruby : String)
   deriving BEq, Inhabited
 
 def PubType.rbs : PubType → String
   | .nat | .int | .uint .. => "Integer"
+  | .string | .char => "String"
   | .bool => "bool"
   | .struct r => r
 
@@ -118,6 +119,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   match ty with
   | .const ``Nat [] => return some .nat
   | .const ``Int [] => return some .int
+  | .const ``String [] => return some .string
+  | .const ``Char [] => return some .char
   | .const ``UInt8 [] => return some (.uint "UInt8" 8)
   | .const ``UInt16 [] => return some (.uint "UInt16" 16)
   | .const ``UInt32 [] => return some (.uint "UInt32" 32)
@@ -198,7 +201,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .bool =>
       let e ← Meta.whnf e
       return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
-    | .struct _ => return none
+    | .string | .char | .struct _ => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -250,10 +253,16 @@ def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
 
 def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
 
+-- Not accepting other encodings with non-ASCII text: converting them is the caller's call, not a guess.
+def utf8 (v : String) : String :=
+  s!"({v}.encoding == Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
+
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) : String :=
   let (cond, what) := match t with
     | .nat => (s!"{v}.is_a?(Integer) && {v} >= 0", "a non-negative Integer (Nat)")
     | .int => (s!"{v}.is_a?(Integer)", "an Integer (Int)")
+    | .string => (s!"{v}.is_a?(String) && {utf8 v}", "a valid UTF-8 String")
+    | .char => (s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1", "a one-character UTF-8 String (Char)")
     | .uint l b => (s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}", s!"an Integer in 0...2**{b} ({l})")
     | .bool => (s!"{v} == true || {v} == false", "true or false (Bool)")
     | .struct r => (s!"{v}.is_a?({r})", s!"a {rubyPath mod}::{r}")
@@ -261,11 +270,15 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) : Strin
 
 def PubType.toLean : PubType → String → String
   | .nat, v | .int, v | .uint .., v => v
+  -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
+  | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v} : {v}.encode(Encoding::UTF_8))"
+  | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
 
 def PubType.ofLean : PubType → String → String
-  | .nat, v | .int, v | .uint .., v => v
+  | .nat, v | .int, v | .uint .., v | .string, v => v
+  | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
   | .struct r, v => s!"decode_{structIdent r}({v})"
 

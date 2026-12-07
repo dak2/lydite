@@ -398,9 +398,33 @@ def sieve (n : Nat) : Array Nat := Id.run do
 
 end Arrays
 
+namespace Strings
+
+def greet (name : String) : String := "Hello, " ++ name ++ "!"
+def len (s : String) : Nat := s.length
+def bytes (s : String) : Nat := s.utf8ByteSize
+def eq (a b : String) : Bool := a == b
+def lt (a b : String) : Bool := a < b
+def exclaim (s : String) (c : Char) : String := (s.push c).push '!'
+def ofChars (cs : List Char) : String := String.ofList cs
+def quoted : String := "say \"hi\" #{not interpolated} \\ \n 日本語 🎉"
+def controls : String := "tab\there\r\x00\x01\x7f\u0085 'single' end"
+def repeated (s : String) (n : Nat) : String := (List.replicate n s).foldl (· ++ ·) ""
+def isEmpty (s : String) : Bool := s == ""
+def pick (b : Bool) : String := if b then "yes" else "no"
+def initial (c : Char) : Char := if c == 'a' then 'A' else c
+def codeOf (c : Char) : Nat := c.toNat
+
+structure Person where
+  name : String
+  initial : Char
+  age : Nat
+def Person.rename (p : Person) (name : String) : Person := { p with name := name ++ "!" }
+
+end Strings
+
 namespace Unsupported
 
-def name : String := "lydite"
 def square (a : Float) : Float := a * a
 initialize counter : Nat ← pure 5
 def add' (a b : Nat) : Nat := a + b

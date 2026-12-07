@@ -57,9 +57,6 @@ abbrev EmitM := ReaderT Ctx FnM
 def need (h : Helper) : EmitM Unit :=
   modify fun hs => if hs.contains h then hs else h :: hs
 
-def unsupported {α : Type} (what : String) : EmitM α := do
-  throw s!"`{(← read).self}` uses {what}, which Lydite does not compile yet"
-
 def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   match (← read).decls.get? c with
   | some (.extern f ps _ ext) =>
@@ -78,11 +75,14 @@ def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
   need .ctor
   return s!"Lydite::Ctor.new({i.cidx}, [{argsStr ys}])"
 
+-- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
+def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
+
 def exprStr : IR.Expr → EmitM String
   | .fap c ys => callStr c ys
   | .box _ x | .unbox x => return varName x
   | .lit (.num n) => return toString n
-  | .lit (.str _) => unsupported "a String literal"
+  | .lit (.str v) => return rubyStr v
   | .ctor i ys =>
     if i.isScalar && ys.isEmpty then return toString i.cidx
     else ctorStr i ys
@@ -109,9 +109,6 @@ def pad (ind : Nat) : String := "".pushn ' ' ind
 def assignParams (ind : Nat) (xs : Array Param) (ys : Array Arg) : String :=
   if xs.isEmpty then ""
   else s!"{pad ind}{", ".intercalate (xs.map (varName ·.x)).toList} = {argsStr ys}\n"
-
--- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
-def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
 
 def retStr (ind : Nat) (v : String) : EmitM String := do
   return if (← read).loop then s!"{pad ind}return {v}\n" else s!"{pad ind}{v}\n"
