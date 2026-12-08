@@ -2,17 +2,17 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | listOf | arrayOf | own | shared | closure | apply
+  | ctor | tag | listOf | arrayOf | own | shared | panic | closure | apply
   deriving BEq, Repr
 
 namespace Helper
 
-def all : List Helper := [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .closure, .apply]
+def all : List Helper := [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .panic, .closure, .apply]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
-  | .ctor | .tag | .closure | .arrayOf | .own | .shared => []
+  | .ctor | .tag | .closure | .arrayOf | .own | .shared | .panic => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -55,6 +55,8 @@ def code : Helper → String
 "
   -- Not returning the element as is: the Array still holds it, so it now has two owners.
   | .shared => "    def shared(x) = x.instance_of?(Array) ? x.freeze : x
+"
+  | .panic => "    class Panic < StandardError; end
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
 "

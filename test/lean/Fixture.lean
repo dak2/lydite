@@ -421,6 +421,14 @@ structure Person where
   age : Nat
 def Person.rename (p : Person) (name : String) : Person := { p with name := name ++ "!" }
 
+def showNat (n : Nat) : String := toString n
+def showInt (i : Int) : String := toString i
+def describe (name : String) (n : Nat) (ok : Bool) : String := s!"{name}: {n} ({ok})"
+def showList (xs : List Nat) : String := toString xs
+def showU8 (a : UInt8) : String := toString a
+def firstOf (xs : List Nat) : Nat := xs.head!
+def checked (n : Nat) : Nat := if n > 3 then panic! "too big" else n
+
 end Strings
 
 namespace Unsupported

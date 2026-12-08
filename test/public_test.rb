@@ -121,6 +121,20 @@ class PublicTest < Minitest::Test
     assert_raises(ArgumentError) { Fixture::Strings::Person.new(name: 1, initial: "A", age: 36) }
   end
 
+  def test_to_string_and_interpolation
+    assert_equal (2**100).to_s, Fixture.strings_show_nat(2**100)
+    assert_equal "-7", Fixture.strings_show_int(-7)
+    assert_equal "日本: 3 (true)", Fixture.strings_describe("日本", 3, true)
+  end
+
+  def test_panic_raises_with_lean_message
+    assert_equal 3, Fixture.strings_checked(3)
+    error = assert_raises(Fixture::Lydite::Panic) { Fixture.strings_checked(4) }
+    assert_match(/\APANIC at Fixture\.Strings\.checked Fixture:\d+:\d+: too big\z/, error.message)
+    assert_kind_of StandardError, error
+    assert_raises(Fixture::Lydite::Panic) { Fixture.l_Fixture_Strings_firstOf(0) }
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)

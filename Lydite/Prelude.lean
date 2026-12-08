@@ -104,6 +104,10 @@ def externs : List Extern := [
   ext "lean_string_push" "#1 + [#2].pack(\"U\")",
   ext "lean_string_mk" "Lydite.array_of(#1).pack(\"U*\")" [.arrayOf],
   ext "lean_string_length" "#1.length",
+  ext "lean_string_of_usize" "#1.to_s",
+  -- Not Lean's print-and-continue: a Ruby caller should not get the type's default value in place
+  -- of a result.
+  ext "lean_panic_fn_borrowed" "raise(Lydite::Panic, #2)" [.panic],
   ext "lean_string_utf8_byte_size" "#1.bytesize",
   ext "lean_string_dec_eq" "#1 == #2 ? 1 : 0",
   -- Not a per-character loop: UTF-8 byte order is code point order, which is how Lean compares.
