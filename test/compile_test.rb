@@ -145,6 +145,23 @@ class CompileTest < Minitest::Test
     assert_match "no IR for `Fixture.nope`", out
   end
 
+  def test_out_of_bounds_array_access_raises
+    require File.join(OUT_DIR, "fixture.rb")
+    error = assert_raises(IndexError) { Fixture.l_Fixture_Arrays_getBang([1, 2], 2) }
+    assert_match "index 2 outside of array bounds", error.message
+    assert_raises(IndexError) { Fixture.l_Fixture_Arrays_setAt([1, 2], 2, 0) }
+  end
+
+  def test_array_argument_is_updated_only_when_not_frozen
+    require File.join(OUT_DIR, "fixture.rb")
+    shared = [1, 2].freeze
+    assert_equal [9, 2], Fixture.l_Fixture_Arrays_setAt(shared, 0, 9)
+    assert_equal [1, 2], shared
+    rows = [[1], [2]]
+    assert_equal [2, 1], Fixture.l_Fixture_Arrays_rowBang(rows, 1)
+    assert_equal [[1], [2]], rows
+  end
+
   def test_tail_call_runs_in_constant_stack
     require File.join(OUT_DIR, "fixture.rb")
     assert_equal 500_000_500_000, Fixture.l_Fixture_sumTo(1_000_000, 0)
