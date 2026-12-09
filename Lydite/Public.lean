@@ -9,6 +9,7 @@ inductive PubType where
   | nat | int | bool | string | char
   | uint (lean : String) (bits : Nat)
   | struct (ruby : String)
+  | enum (lean : String) (syms : List String)
   | option (elem : PubType)
   | list (elem : PubType)
   | array (elem : PubType)
@@ -19,6 +20,7 @@ def PubType.rbs : PubType → String
   | .string | .char => "String"
   | .bool => "bool"
   | .struct r => r
+  | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
   | .list t | .array t => s!"Array[{t.rbs}]"
 
@@ -113,6 +115,20 @@ def structIdent (ruby : String) : String := ruby.replace "::" "_"
 
 abbrev PubM := StateT Api CoreM
 
+-- Not a Data per constructor: an inductive whose constructors carry no fields is a plain set of
+-- names, which Ruby spells as Symbols.
+def pubEnum (env : Environment) (n : Name) : Option PubType := do
+  let .inductInfo i ← env.find? n | none
+  guard (i.numParams == 0 && i.numIndices == 0 && !i.isRec && !i.ctors.isEmpty && i.type != .sort .zero)
+  let syms ← i.ctors.mapM fun c => do
+    let .ctorInfo ci ← env.find? c | none
+    let .str _ short := c | none
+    let sym := snakeCase short
+    guard (ci.numFields == 0 && isMethodName sym && !sym.endsWith "?" && !sym.endsWith "!")
+    pure sym
+  guard (syms.eraseDups.length == syms.length)
+  pure (.enum n.toString syms)
+
 def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Option Slot
   | .object i _ => some (.obj i)
   | .scalar _ off _ => some (.scalar ((info.size + info.usize) * 8 + off))
@@ -138,7 +154,9 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.const ``Option _) t =>
     -- Not nesting: `nil` could not tell `none` from `some none`.
     return (← pubType t).bind fun | .option _ => none | e => some (.option e)
-  | .const n [] => return (← pubStruct n).map (.struct ·.ruby)
+  | .const n [] =>
+    if let some s ← pubStruct n then return some (.struct s.ruby)
+    return pubEnum (← getEnv) n
   | _ => return none
 
 -- Not exposing parameterized or proof-carrying structures yet: each needs its own Ruby mapping.
@@ -211,6 +229,10 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .bool =>
       let e ← Meta.whnf e
       return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
+    | .enum _ syms =>
+      let .const c _ ← Meta.whnf e | return none
+      let some (.ctorInfo ci) := (← getEnv).find? c | return none
+      return syms[ci.cidx]?.map (":" ++ ·)
     | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
     | .string | .char | .struct _ | .list _ | .array _ => return none
   catch _ => return none
@@ -268,6 +290,8 @@ def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.t
 def utf8 (v : String) : String :=
   s!"({v}.encoding == Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
 
+def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" ++ ·))
+
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
     (orNil := false) : String :=
   let fail (cond what : String) :=
@@ -285,6 +309,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
+  | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
   | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
   | .array e => each "an Array" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
@@ -297,6 +322,7 @@ def PubType.toLean : PubType → String → String
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
+  | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v => let x := e.toLean "e"; if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }"
@@ -309,6 +335,7 @@ def PubType.ofLean : PubType → String → String
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
   | .struct r, v => s!"decode_{structIdent r}({v})"
+  | .enum _ syms, v => s!"[{symbolList syms}].freeze[{v}]"
   | .option e, v =>
     let x := e.ofLean "e"
     s!"Lydite.some({v})" ++ if x == "e" then "" else s!"&.then \{ |e| {x} }"
