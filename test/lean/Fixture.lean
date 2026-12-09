@@ -1,4 +1,6 @@
 import Fixture.Nested
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace Fixture
 
@@ -462,6 +464,27 @@ def rawSet (s : String) (i : Nat) (c : Char) : String := String.Pos.Raw.set s �
 def rawValid (s : String) (i : Nat) : Bool := String.Pos.Raw.isValid s ⟨i⟩
 
 end Text
+
+namespace Maps
+
+open Std
+
+def distinct (xs : List Nat) : Nat := (HashSet.ofList xs).size
+def freq (xs : List String) : List (String × Nat) :=
+  (xs.foldl (fun (m : HashMap String Nat) x => m.insert x (m.getD x 0 + 1)) {}).toList
+def squares (xs : List Nat) : List (Nat × Nat) := (HashMap.ofList (xs.map fun x => (x, x * x))).toList
+def lookup (xs : List Nat) (k : Nat) : Option Nat := (HashMap.ofList (xs.map fun x => (x, x * x)))[k]?
+def member (xs : List String) (k : String) : Bool := (HashSet.ofList xs).contains k
+def without (xs : List Nat) (k : Nat) : List Nat := ((HashSet.ofList xs).erase k).toList
+def upTo (n : Nat) : List Nat := ((List.range n).foldl (fun (s : HashSet Nat) x => s.insert (x * 7)) {}).toList
+def hashNat (n : Nat) : UInt64 := hash n
+def hashInt (i : Int) : UInt64 := hash i
+def hashString (s : String) : UInt64 := hash s
+def hashPair (a : Nat) (s : String) : UInt64 := hash (a, s)
+def hashList (xs : List Nat) : UInt64 := hash xs
+def hashMisc (b : Bool) (c : Char) (o : Option Nat) : UInt64 := mixHash (hash b) (mixHash (hash c) (hash o))
+
+end Maps
 
 namespace Containers
 
