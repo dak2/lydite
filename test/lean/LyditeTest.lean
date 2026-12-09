@@ -54,3 +54,6 @@ end JoinPoints
 #guard leanVersionOf "nope" == none
 #guard (checkLeanVersion s!"Lean (version {Lean.versionString}, x)").toOption.isSome
 #guard (checkLeanVersion "Lean (version 4.0.0, x)").toOption.isNone
+#guard extern "lean_string_utf8_at_end" ["s", "i"] == some "i >= s.bytesize ? 1 : 0"
+#guard [Helper.charStart, .charAt, .nextPos].all (Helper.close [.stringSet]).contains
+#guard (Helper.close [.extract]).contains .charStart

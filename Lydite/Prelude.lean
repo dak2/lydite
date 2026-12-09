@@ -111,7 +111,23 @@ def externs : List Extern := [
   ext "lean_string_utf8_byte_size" "#1.bytesize",
   ext "lean_string_dec_eq" "#1 == #2 ? 1 : 0",
   -- Not a per-character loop: UTF-8 byte order is code point order, which is how Lean compares.
-  ext "lean_string_dec_lt" "#1 < #2 ? 1 : 0"
+  ext "lean_string_dec_lt" "#1 < #2 ? 1 : 0",
+  ext "lean_string_compare" "(#1 <=> #2) + 1",
+  -- Not character indexes: a Lean position counts UTF-8 bytes.
+  ext "lean_string_utf8_get" "Lydite.char_at(#1, #2)" [.charAt],
+  ext "lean_string_utf8_get_fast" "Lydite.char_at(#1, #2)" [.charAt],
+  ext "lean_string_utf8_next" "Lydite.next_pos(#1, #2)" [.nextPos],
+  ext "lean_string_utf8_next_fast" "Lydite.next_pos(#1, #2)" [.nextPos],
+  ext "lean_string_utf8_prev" "Lydite.prev_pos(#1, #2)" [.prevPos],
+  ext "lean_string_utf8_at_end" "#2 >= #1.bytesize ? 1 : 0",
+  ext "lean_string_is_valid_pos" "Lydite.char_start?(#1, #2) || #2 == #1.bytesize ? 1 : 0" [.charStart],
+  ext "lean_string_utf8_extract" "Lydite.extract(#1, #2, #3)" [.extract],
+  ext "lean_string_utf8_extract_fast" "Lydite.extract(#1, #2, #3)" [.extract],
+  ext "lean_string_utf8_set" "Lydite.string_set(#1, #2, #3)" [.stringSet],
+  ext "lean_string_get_byte_fast" "#1.getbyte(#2)",
+  ext "lean_string_uget_byte_fast" "#1.getbyte(#2)",
+  ext "lean_string_memcmp" "#1.byteslice(#3, #5) == #2.byteslice(#4, #5) ? 1 : 0",
+  ext "lean_obj_tag_nat" "Lydite.tag(#1)" [.tag]
 ] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
   uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"]

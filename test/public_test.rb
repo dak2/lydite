@@ -195,6 +195,19 @@ class PublicTest < Minitest::Test
     refute_respond_to Fixture, :encode_Point
   end
 
+  def test_string_functions_walk_by_character
+    assert_equal "HéLLO", Fixture.text_upper("héllo")
+    assert_equal %w[日本 語], Fixture.text_words("日本 語")
+    assert_equal 42, Fixture.text_parse_nat("42")
+    assert_nil Fixture.text_parse_nat("4x")
+    assert_equal %w[é 🎉], Fixture.text_chars("é🎉")
+    assert_equal "é", Fixture.text_first_n("é🎉", 1)
+    assert_equal Encoding::UTF_8, Fixture.text_reversed("é🎉").encoding
+    input = "héllo"
+    Fixture.text_upper(input)
+    assert_equal "héllo", input
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)

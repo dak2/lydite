@@ -431,6 +431,38 @@ def checked (n : Nat) : Nat := if n > 3 then panic! "too big" else n
 
 end Strings
 
+namespace Text
+
+def upper (s : String) : String := s.toUpper
+def capitalize (s : String) : String := s.capitalize
+def shout (s : String) : String := s.map fun c => if c == 'é' then 'E' else c.toUpper
+def words (s : String) : List String := s.splitOn " "
+def fields (s : String) : List String := (s.split ',').toList.map (·.toString)
+def parseNat (s : String) : Option Nat := s.toNat?
+def parseInt (s : String) : Option Int := s.toInt?
+def chars (s : String) : List Char := s.toList
+def reversed (s : String) : String := String.ofList s.toList.reverse
+def trimmed (s : String) : String := s.trimAscii.toString
+def startsWith (s p : String) : Bool := s.startsWith p
+def endsWith (s p : String) : Bool := s.endsWith p
+def hasChar (s : String) (c : Char) : Bool := s.contains c
+def anyDigit (s : String) : Bool := s.any Char.isDigit
+def firstN (s : String) (n : Nat) : String := (s.take n).toString
+def afterN (s : String) (n : Nat) : String := (s.drop n).toString
+def swap (s a b : String) : String := s.replace a b
+def ends (s : String) : Char × Char := (s.front, s.back)
+def countA (s : String) : Nat := s.foldl (fun n c => if c == 'a' then n + 1 else n) 0
+def before (a b : String) : Bool := compare a b == .lt
+def order (a b : String) : Nat := match compare a b with | .lt => 0 | .eq => 1 | .gt => 2
+def rawGet (s : String) (i : Nat) : Char := String.Pos.Raw.get s ⟨i⟩
+def rawNext (s : String) (i : Nat) : Nat := (String.Pos.Raw.next s ⟨i⟩).byteIdx
+def rawPrev (s : String) (i : Nat) : Nat := (String.Pos.Raw.prev s ⟨i⟩).byteIdx
+def rawExtract (s : String) (b e : Nat) : String := String.Pos.Raw.extract s ⟨b⟩ ⟨e⟩
+def rawSet (s : String) (i : Nat) (c : Char) : String := String.Pos.Raw.set s ⟨i⟩ c
+def rawValid (s : String) (i : Nat) : Bool := String.Pos.Raw.isValid s ⟨i⟩
+
+end Text
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0
