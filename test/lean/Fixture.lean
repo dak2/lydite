@@ -431,6 +431,30 @@ def checked (n : Nat) : Nat := if n > 3 then panic! "too big" else n
 
 end Strings
 
+namespace Containers
+
+def orZero (a : Option Nat) : Nat := a.getD 0
+def find (xs : List Nat) (x : Nat) : Option Nat := xs.find? (· > x)
+def flag (b : Option Bool) : Option Bool := b.map (!·)
+def bump (n : Nat) (by_ : Option Nat := none) : Nat := n + by_.getD 1
+def shout (names : List String) : List String := names.map (· ++ "!")
+def letters (cs : Array Char) : String := String.ofList cs.toList
+def firsts (xs : List (Option Nat)) : Array Nat := (xs.filterMap id).toArray
+def maybeAll (xs : Option (Array Nat)) : Nat := (xs.getD #[]).foldl (· + ·) 0
+def pushTwice (xs : Array Nat) : Array Nat := (xs.push 1).push 2
+def shift (ps : List Point) (d : Nat) : List Point := ps.map fun p => ⟨p.x + d, p.y + d⟩
+def nested (x : Option (Option Nat)) : Nat := (x.getD none).getD 0
+
+structure Basket where
+  owner : Option String
+  items : Array Nat
+  tags : List String
+
+def Basket.add (b : Basket) (n : Nat) : Basket := { b with items := b.items.push n }
+def Basket.total (b : Basket) : Nat := b.items.foldl (· + ·) 0
+
+end Containers
+
 namespace Unsupported
 
 def square (a : Float) : Float := a * a

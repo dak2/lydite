@@ -195,6 +195,105 @@ class PublicTest < Minitest::Test
     refute_respond_to Fixture, :encode_Point
   end
 
+  def test_option_is_nil_or_the_value
+    assert_equal 0, Fixture.containers_or_zero(nil)
+    assert_equal 7, Fixture.containers_or_zero(7)
+    assert_equal 5, Fixture.containers_find([1, 5, 9], 3)
+    assert_nil Fixture.containers_find([1, 2], 3)
+    assert_equal false, Fixture.containers_flag(true)
+    assert_equal true, Fixture.containers_flag(false)
+    assert_nil Fixture.containers_flag(nil)
+    assert_nil Fixture.arrays_get_opt([1, 2], 2)
+    error = assert_raises(ArgumentError) { Fixture.containers_or_zero(-1) }
+    assert_match "a must be a non-negative Integer (Nat) or nil, got -1", error.message
+  end
+
+  def test_none_default_can_be_omitted
+    assert_equal 4, Fixture.containers_bump(3)
+    assert_equal 8, Fixture.containers_bump(3, 5)
+  end
+
+  def test_list_and_array_are_ruby_arrays
+    assert_equal 6, Fixture.arrays_sum([1, 2, 3])
+    assert_equal [3, 2, 1], Fixture.rev([1, 2, 3])
+    assert_equal [], Fixture.arrays_double([])
+    assert_equal %w[a! é!], Fixture.containers_shout(%w[a é])
+    assert_equal "héllo", Fixture.containers_letters(%w[h é l l o])
+    assert_equal [1, 3], Fixture.containers_firsts([1, nil, 3])
+    assert_equal 3, Fixture.containers_maybe_all([1, 2])
+    assert_equal 0, Fixture.containers_maybe_all(nil)
+    assert_equal [1, 2, 1], Fixture.arrays_row_bang([[1, 2], [3]], 0)
+  end
+
+  def test_array_elements_are_checked
+    error = assert_raises(ArgumentError) { Fixture.arrays_sum(1) }
+    assert_match "xs must be an Array, got 1", error.message
+    error = assert_raises(ArgumentError) { Fixture.arrays_sum([1, -2]) }
+    assert_match "xs[1] must be a non-negative Integer (Nat), got -2", error.message
+    error = assert_raises(ArgumentError) { Fixture.arrays_row_bang([[1], [2, "x"]], 0) }
+    assert_match 'g[1][1] must be a non-negative Integer (Nat), got "x"', error.message
+    error = assert_raises(ArgumentError) { Fixture.containers_firsts([nil, 1.5]) }
+    assert_match "xs[1] must be a non-negative Integer (Nat) or nil, got 1.5", error.message
+    error = assert_raises(ArgumentError) { Fixture.containers_maybe_all("x") }
+    assert_match 'xs must be an Array or nil, got "x"', error.message
+    error = assert_raises(ArgumentError) { Fixture.rev(nil) }
+    assert_match "must be an Array (List), got nil", error.message
+  end
+
+  def test_arrays_are_not_shared_with_the_caller
+    xs = [5]
+    assert_equal [5, 1, 2], Fixture.containers_push_twice(xs)
+    assert_equal [5], xs
+    refute_predicate xs, :frozen?
+    frozen = [5].freeze
+    assert_equal [5, 1, 2], Fixture.containers_push_twice(frozen)
+    out = Fixture.arrays_zeros(2)
+    refute_predicate out, :frozen?
+    out << 1
+    assert_equal [0, 0], Fixture.arrays_zeros(2)
+    rows = [[1]]
+    Fixture.arrays_row_bang(rows, 0)
+    assert_equal [[1]], rows
+    refute_predicate rows[0], :frozen?
+  end
+
+  def test_containers_of_structures_and_in_fields
+    pt = Fixture::Point
+    assert_equal [pt.new(x: 2, y: 3)], Fixture.containers_shift([pt.new(x: 1, y: 2)], 1)
+    basket = Fixture::Containers::Basket.new(owner: nil, items: [1, 2], tags: %w[a])
+    assert_equal 3, Fixture.containers_basket_total(basket)
+    added = Fixture.containers_basket_add(basket, 4)
+    assert_equal Fixture::Containers::Basket.new(owner: nil, items: [1, 2, 4], tags: %w[a]), added
+    assert_equal [1, 2], basket.items
+    assert_predicate added.items, :frozen?
+    error = assert_raises(ArgumentError) { Fixture::Containers::Basket.new(owner: 1, items: [], tags: []) }
+    assert_match "owner must be a valid UTF-8 String or nil, got 1", error.message
+    error = assert_raises(ArgumentError) { Fixture::Containers::Basket.new(owner: "a", items: [], tags: [1]) }
+    assert_match "tags[0] must be a valid UTF-8 String, got 1", error.message
+  end
+
+  def test_data_holds_frozen_copies_of_arrays
+    items = [1, 2]
+    tags = [+"a"]
+    basket = Fixture::Containers::Basket.new(owner: nil, items: items, tags: tags)
+    items << -5
+    assert_equal [1, 2], basket.items
+    refute_predicate items, :frozen?
+    assert_raises(FrozenError) { basket.items << -5 }
+    assert_raises(FrozenError) { basket.tags << 1 }
+    assert_equal 3, Fixture.containers_basket_total(basket)
+  end
+
+  def test_array_subclass_is_taken_as_a_plain_array
+    sub = Class.new(Array)
+    assert_instance_of Array, Fixture.containers_push_twice(sub.new([1]))
+    assert_instance_of Array, Fixture::Containers::Basket.new(owner: nil, items: sub.new([1]), tags: []).items
+  end
+
+  def test_nested_option_stays_internal
+    refute_respond_to Fixture, :containers_nested
+  end
+
   def test_rbs_declares_public_methods
     rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
     _, _, decls = RBS::Parser.parse_signature(rbs)
@@ -203,6 +302,8 @@ class PublicTest < Minitest::Test
     assert_equal "(Integer a, Integer b) -> Integer", methods[:add]
     assert_equal "(bool a, bool b) -> bool", methods[:both]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
+    assert_equal "(Array[Integer?] xs) -> Array[Integer]", methods[:containers_firsts]
+    assert_equal "(Integer n, ?Integer? by_) -> Integer", methods[:containers_bump]
     assert_nil methods[:shape_area]
   end
 

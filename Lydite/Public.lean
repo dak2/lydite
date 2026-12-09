@@ -9,6 +9,9 @@ inductive PubType where
   | nat | int | bool | string | char
   | uint (lean : String) (bits : Nat)
   | struct (ruby : String)
+  | option (elem : PubType)
+  | list (elem : PubType)
+  | array (elem : PubType)
   deriving BEq, Inhabited
 
 def PubType.rbs : PubType → String
@@ -16,6 +19,8 @@ def PubType.rbs : PubType → String
   | .string | .char => "String"
   | .bool => "bool"
   | .struct r => r
+  | .option t => t.rbs ++ "?"
+  | .list t | .array t => s!"Array[{t.rbs}]"
 
 inductive Slot where
   | obj (i : Nat)
@@ -128,6 +133,11 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``USize [] => return some (.uint "USize" 64)
   | .const ``Bool [] => return some .bool
   | .app (.app (.const ``optParam _) t) _ => pubType t
+  | .app (.const ``List _) t => return (← pubType t).map .list
+  | .app (.const ``Array _) t => return (← pubType t).map .array
+  | .app (.const ``Option _) t =>
+    -- Not nesting: `nil` could not tell `none` from `some none`.
+    return (← pubType t).bind fun | .option _ => none | e => some (.option e)
   | .const n [] => return (← pubStruct n).map (.struct ·.ruby)
   | _ => return none
 
@@ -201,7 +211,8 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .bool =>
       let e ← Meta.whnf e
       return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
-    | .string | .char | .struct _ => return none
+    | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
+    | .string | .char | .struct _ | .list _ | .array _ => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -257,17 +268,28 @@ def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.t
 def utf8 (v : String) : String :=
   s!"({v}.encoding == Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
 
-def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) : String :=
-  let (cond, what) := match t with
-    | .nat => (s!"{v}.is_a?(Integer) && {v} >= 0", "a non-negative Integer (Nat)")
-    | .int => (s!"{v}.is_a?(Integer)", "an Integer (Int)")
-    | .string => (s!"{v}.is_a?(String) && {utf8 v}", "a valid UTF-8 String")
-    | .char => (s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1", "a one-character UTF-8 String (Char)")
-    | .uint l b => (s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}", s!"an Integer in 0...2**{b} ({l})")
-    | .bool => (s!"{v} == true || {v} == false", "true or false (Bool)")
-    | .struct r => (s!"{v}.is_a?({r})", s!"a {rubyPath mod}::{r}")
-  s!"{ind}raise ArgumentError, \"{v} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
+def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
+    (orNil := false) : String :=
+  let fail (cond what : String) :=
+    let (cond, what) := if orNil then (s!"{v}.nil? || ({cond})", what ++ " or nil") else (cond, what)
+    s!"{ind}raise ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
+  let (x, i) := (s!"e{depth}", s!"i{depth}")
+  let each (what elem : String) :=
+    fail s!"{v}.is_a?(Array)" what ++
+      s!"{ind}{v}{if orNil then "&" else ""}.each_with_index do |{x}, {i}|\n{elem}{ind}end\n"
+  match t with
+  | .nat => fail s!"{v}.is_a?(Integer) && {v} >= 0" "a non-negative Integer (Nat)"
+  | .int => fail s!"{v}.is_a?(Integer)" "an Integer (Int)"
+  | .string => fail s!"{v}.is_a?(String) && {utf8 v}" "a valid UTF-8 String"
+  | .char => fail s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
+  | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
+  | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
+  | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
+  | .option e => e.check mod v ind label depth true
+  | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .array e => each "an Array" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
 
+-- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 def PubType.toLean : PubType → String → String
   | .nat, v | .int, v | .uint .., v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
@@ -275,12 +297,39 @@ def PubType.toLean : PubType → String → String
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
+  | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
+  -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
+  | .array e, v => let x := e.toLean "e"; if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .list e, v =>
+    let x := e.toLean "e"
+    s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
 
 def PubType.ofLean : PubType → String → String
   | .nat, v | .int, v | .uint .., v | .string, v => v
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
   | .struct r, v => s!"decode_{structIdent r}({v})"
+  | .option e, v =>
+    let x := e.ofLean "e"
+    s!"Lydite.some({v})" ++ if x == "e" then "" else s!"&.then \{ |e| {x} }"
+  | .array e, v => let x := e.ofLean "e"; if x == "e" then s!"{v}.dup" else s!"{v}.map \{ |e| {x} }"
+  | .list e, v =>
+    let x := e.ofLean "e"
+    s!"Lydite.array_of({v})" ++ if x == "e" then "" else s!".map \{ |e| {x} }"
+
+-- Not keeping the caller's Array in a Data: changing it later would get past the checks in `initialize`.
+def PubType.frozen : PubType → String → String
+  | .list e, v | .array e, v =>
+    let x := e.frozen "e"
+    (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
+  | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
+  | _, v => v
+
+def PubType.helpers : PubType → List Helper
+  | .option e => [.ctor, .some] ++ e.helpers
+  | .list e => [.listOf, .arrayOf] ++ e.helpers
+  | .array e => e.helpers
+  | _ => []
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
@@ -294,6 +343,9 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     out := out ++ s!"    def initialize({", ".intercalate (names.map (· ++ ":")).toList})\n"
     for f in s.fields do
       out := out ++ f.ty.check mod f.name "      "
+    for f in s.fields do
+      let copy := f.ty.frozen f.name
+      if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"
     out := out ++ "      super\n    end\n  end\n"
   let read (f : PubField) : String := match f.slot with
     | .obj i => if s.trivial then "c" else s!"c.objs[{i}]"
@@ -317,7 +369,10 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   return out ++ "    c\n  end\n"
 
 def Api.helpers (a : Api) : List Helper :=
-  if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []
+  let types := a.structs.flatMap (·.fields.map (·.ty)) ++
+    a.fns.flatMap fun f => f.params.map (·.ty) |>.push f.result
+  (if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []) ++
+    types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
