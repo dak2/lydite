@@ -92,6 +92,22 @@ def huge := 12345678901234567890123456789
 def hugeInt : Int := 12345678901234567890123456789
 
 def cases : List Case := [
+  ⟨``Strings.showNat, [v 0], v (Strings.showNat 0)⟩,
+  ⟨``Strings.showNat, [v 7], v (Strings.showNat 7)⟩,
+  ⟨``Strings.showNat, [v 1234567890], v (Strings.showNat 1234567890)⟩,
+  ⟨``Strings.showNat, [v huge], v (Strings.showNat huge)⟩,
+  ⟨``Strings.showInt, [v (0 : Int)], v (Strings.showInt (0))⟩,
+  ⟨``Strings.showInt, [v (-7 : Int)], v (Strings.showInt (-7))⟩,
+  ⟨``Strings.showInt, [v (hugeInt : Int)], v (Strings.showInt (hugeInt))⟩,
+  ⟨``Strings.showInt, [v (-hugeInt : Int)], v (Strings.showInt (-hugeInt))⟩,
+  ⟨``Strings.describe, [v "x", v 3, v true], v (Strings.describe "x" 3 true)⟩,
+  ⟨``Strings.describe, [v "日本", v 0, v false], v (Strings.describe "日本" 0 false)⟩,
+  ⟨``Strings.showList, [v ([] : List Nat)], v (Strings.showList [])⟩,
+  ⟨``Strings.showList, [v ([1, 22, 333] : List Nat)], v (Strings.showList [1, 22, 333])⟩,
+  ⟨``Strings.showU8, [v (0 : UInt8)], v (Strings.showU8 0)⟩,
+  ⟨``Strings.showU8, [v (255 : UInt8)], v (Strings.showU8 255)⟩,
+  ⟨``Strings.firstOf, [v [4, 5]], v (Strings.firstOf [4, 5])⟩,
+  ⟨``Strings.checked, [v 3], v (Strings.checked 3)⟩,
   ⟨``Strings.greet, [v ""], v (Strings.greet "")⟩,
   ⟨``Strings.greet, [v "a"], v (Strings.greet "a")⟩,
   ⟨``Strings.greet, [v "abc"], v (Strings.greet "abc")⟩,
