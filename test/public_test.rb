@@ -297,6 +297,23 @@ class PublicTest < Minitest::Test
     assert_equal 3, Fixture.containers_basket_total(basket)
   end
 
+  def test_data_holds_frozen_strings
+    name = +"Ann"
+    person = Fixture::Strings::Person.new(name: name, initial: "A", age: 1)
+    name << "\xff"
+    assert_equal "Ann", person.name
+    refute_predicate name, :frozen?
+    assert_raises(FrozenError) { person.name << "x" }
+    assert_raises(FrozenError) { person.initial << "x" }
+    assert_same person.name, Fixture::Strings::Person.new(name: person.name, initial: "A", age: 1).name
+    tag = +"a"
+    basket = Fixture::Containers::Basket.new(owner: +"o", items: [], tags: [tag])
+    assert_raises(FrozenError) { basket.tags[0] << "x" }
+    assert_raises(FrozenError) { basket.owner << "x" }
+    refute_predicate tag, :frozen?
+    assert_predicate Fixture.strings_person_rename(person, "Bob").name, :frozen?
+  end
+
   def test_array_subclass_is_taken_as_a_plain_array
     sub = Class.new(Array)
     assert_instance_of Array, Fixture.containers_push_twice(sub.new([1]))
