@@ -51,12 +51,6 @@ class CompileTest < Minitest::Test
     assert_match "unsupported externs: lean_float_mul", out
   end
 
-  def test_unsupported_ir_names_the_function
-    out, status = compile("Fixture.Unsupported.name")
-    refute status.success?
-    assert_match "`Fixture.Unsupported.name._closed_0` uses a String literal", out
-  end
-
   def test_apply_under_exact_and_over
     require File.join(OUT_DIR, "fixture.rb")
     l = Fixture::Lydite

@@ -98,7 +98,16 @@ def externs : List Extern := [
   ext "lean_array_get_borrowed" "#2.fetch(#3)",
   ext "lean_array_pop" "Lydite.own(#1).tap(&:pop)" [.own],
   ext "lean_array_fswap" "Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] }" [.own],
-  ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] } : #1" [.own]
+  ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] } : #1" [.own],
+  -- Not `<<`: a Ruby String may be a frozen literal or held elsewhere, so it is never changed in place.
+  ext "lean_string_append" "#1 + #2",
+  ext "lean_string_push" "#1 + [#2].pack(\"U\")",
+  ext "lean_string_mk" "Lydite.array_of(#1).pack(\"U*\")" [.arrayOf],
+  ext "lean_string_length" "#1.length",
+  ext "lean_string_utf8_byte_size" "#1.bytesize",
+  ext "lean_string_dec_eq" "#1 == #2 ? 1 : 0",
+  -- Not a per-character loop: UTF-8 byte order is code point order, which is how Lean compares.
+  ext "lean_string_dec_lt" "#1 < #2 ? 1 : 0"
 ] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
   uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"]

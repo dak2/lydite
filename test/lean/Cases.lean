@@ -19,6 +19,12 @@ instance : Observe UInt16 := ⟨jsonStr "nat", toString⟩
 instance : Observe UInt32 := ⟨jsonStr "nat", toString⟩
 instance : Observe UInt64 := ⟨jsonStr "nat", toString⟩
 instance : Observe USize := ⟨jsonStr "nat", toString⟩
+def jsonText (s : String) : String :=
+  jsonStr (s.foldl (fun acc c =>
+    acc ++ if c == '"' then "\\\"" else if c == '\\' then "\\\\" else if c == '\n' then "\\n" else c.toString) "")
+
+instance : Observe String := ⟨jsonStr "string", jsonText⟩
+instance : Observe Char := ⟨jsonStr "nat", fun c => toString c.toNat⟩
 instance : Observe Bool := ⟨jsonStr "bool", fun b => if b then "true" else "false"⟩
 
 -- Not covering scalar constructor fields (Bool, UInt*): the Ruby decoder reads object fields only.
@@ -86,6 +92,65 @@ def huge := 12345678901234567890123456789
 def hugeInt : Int := 12345678901234567890123456789
 
 def cases : List Case := [
+  ⟨``Strings.greet, [v ""], v (Strings.greet "")⟩,
+  ⟨``Strings.greet, [v "a"], v (Strings.greet "a")⟩,
+  ⟨``Strings.greet, [v "abc"], v (Strings.greet "abc")⟩,
+  ⟨``Strings.greet, [v "日本語"], v (Strings.greet "日本語")⟩,
+  ⟨``Strings.greet, [v "a🎉b"], v (Strings.greet "a🎉b")⟩,
+  ⟨``Strings.greet, [v "line\nbreak \"q\" \\"], v (Strings.greet "line\nbreak \"q\" \\")⟩,
+  ⟨``Strings.len, [v ""], v (Strings.len "")⟩,
+  ⟨``Strings.len, [v "a"], v (Strings.len "a")⟩,
+  ⟨``Strings.len, [v "abc"], v (Strings.len "abc")⟩,
+  ⟨``Strings.len, [v "日本語"], v (Strings.len "日本語")⟩,
+  ⟨``Strings.len, [v "a🎉b"], v (Strings.len "a🎉b")⟩,
+  ⟨``Strings.len, [v "line\nbreak \"q\" \\"], v (Strings.len "line\nbreak \"q\" \\")⟩,
+  ⟨``Strings.bytes, [v ""], v (Strings.bytes "")⟩,
+  ⟨``Strings.bytes, [v "a"], v (Strings.bytes "a")⟩,
+  ⟨``Strings.bytes, [v "abc"], v (Strings.bytes "abc")⟩,
+  ⟨``Strings.bytes, [v "日本語"], v (Strings.bytes "日本語")⟩,
+  ⟨``Strings.bytes, [v "a🎉b"], v (Strings.bytes "a🎉b")⟩,
+  ⟨``Strings.bytes, [v "line\nbreak \"q\" \\"], v (Strings.bytes "line\nbreak \"q\" \\")⟩,
+  ⟨``Strings.isEmpty, [v ""], v (Strings.isEmpty "")⟩,
+  ⟨``Strings.isEmpty, [v "a"], v (Strings.isEmpty "a")⟩,
+  ⟨``Strings.isEmpty, [v "abc"], v (Strings.isEmpty "abc")⟩,
+  ⟨``Strings.isEmpty, [v "日本語"], v (Strings.isEmpty "日本語")⟩,
+  ⟨``Strings.isEmpty, [v "a🎉b"], v (Strings.isEmpty "a🎉b")⟩,
+  ⟨``Strings.isEmpty, [v "line\nbreak \"q\" \\"], v (Strings.isEmpty "line\nbreak \"q\" \\")⟩,
+  ⟨``Strings.eq, [v "", v ""], v (Strings.eq "" "")⟩,
+  ⟨``Strings.eq, [v "a", v "b"], v (Strings.eq "a" "b")⟩,
+  ⟨``Strings.eq, [v "b", v "a"], v (Strings.eq "b" "a")⟩,
+  ⟨``Strings.eq, [v "abc", v "abd"], v (Strings.eq "abc" "abd")⟩,
+  ⟨``Strings.eq, [v "ab", v "abc"], v (Strings.eq "ab" "abc")⟩,
+  ⟨``Strings.eq, [v "é", v "z"], v (Strings.eq "é" "z")⟩,
+  ⟨``Strings.eq, [v "日本", v "🎉"], v (Strings.eq "日本" "🎉")⟩,
+  ⟨``Strings.eq, [v "🎉", v "￮"], v (Strings.eq "🎉" "￮")⟩,
+  ⟨``Strings.eq, [v "same", v "same"], v (Strings.eq "same" "same")⟩,
+  ⟨``Strings.lt, [v "", v ""], v (Strings.lt "" "")⟩,
+  ⟨``Strings.lt, [v "a", v "b"], v (Strings.lt "a" "b")⟩,
+  ⟨``Strings.lt, [v "b", v "a"], v (Strings.lt "b" "a")⟩,
+  ⟨``Strings.lt, [v "abc", v "abd"], v (Strings.lt "abc" "abd")⟩,
+  ⟨``Strings.lt, [v "ab", v "abc"], v (Strings.lt "ab" "abc")⟩,
+  ⟨``Strings.lt, [v "é", v "z"], v (Strings.lt "é" "z")⟩,
+  ⟨``Strings.lt, [v "日本", v "🎉"], v (Strings.lt "日本" "🎉")⟩,
+  ⟨``Strings.lt, [v "🎉", v "￮"], v (Strings.lt "🎉" "￮")⟩,
+  ⟨``Strings.lt, [v "same", v "same"], v (Strings.lt "same" "same")⟩,
+  ⟨``Strings.exclaim, [v "", v 'a'], v (Strings.exclaim "" 'a')⟩,
+  ⟨``Strings.exclaim, [v "ab", v '語'], v (Strings.exclaim "ab" '語')⟩,
+  ⟨``Strings.exclaim, [v "x", v '🎉'], v (Strings.exclaim "x" '🎉')⟩,
+  ⟨``Strings.ofChars, [v ([] : List Char)], v (Strings.ofChars [])⟩,
+  ⟨``Strings.ofChars, [v (['a', '語', '🎉'] : List Char)], v (Strings.ofChars ['a', '語', '🎉'])⟩,
+  ⟨``Strings.quoted, [], v Strings.quoted⟩,
+  ⟨``Strings.repeated, [v "ab", v 0], v (Strings.repeated "ab" 0)⟩,
+  ⟨``Strings.repeated, [v "ab", v 3], v (Strings.repeated "ab" 3)⟩,
+  ⟨``Strings.repeated, [v "語", v 4], v (Strings.repeated "語" 4)⟩,
+  ⟨``Strings.pick, [v true], v (Strings.pick true)⟩,
+  ⟨``Strings.pick, [v false], v (Strings.pick false)⟩,
+  ⟨``Strings.initial, [v 'a'], v (Strings.initial 'a')⟩,
+  ⟨``Strings.codeOf, [v 'a'], v (Strings.codeOf 'a')⟩,
+  ⟨``Strings.initial, [v 'b'], v (Strings.initial 'b')⟩,
+  ⟨``Strings.codeOf, [v 'b'], v (Strings.codeOf 'b')⟩,
+  ⟨``Strings.initial, [v '語'], v (Strings.initial '語')⟩,
+  ⟨``Strings.codeOf, [v '語'], v (Strings.codeOf '語')⟩,
   ⟨``Arrays.sum, [v (#[] : Array Nat)], v (Arrays.sum #[])⟩,
   ⟨``Arrays.sum, [v (#[5] : Array Nat)], v (Arrays.sum #[5])⟩,
   ⟨``Arrays.sum, [v (#[3, 1, 2] : Array Nat)], v (Arrays.sum #[3, 1, 2])⟩,
@@ -565,7 +630,7 @@ def cases : List Case := [
 
 -- Not differential: these test the public layer, in public_test.rb.
 def publicRoots : List Name :=
-  [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap, ``Shop.Account.deposit, ``Shop.inner.Tag.next, ``Order.total,
+  [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap, ``Shop.Account.deposit, ``Shop.inner.Tag.next, ``Order.total, ``Strings.Person.rename, ``Strings.controls,
    ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
    ``Defaults.dependent, ``Defaults.succ, ``Account.charge]
 
