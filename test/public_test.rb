@@ -216,6 +216,32 @@ class PublicTest < Minitest::Test
     assert_equal [1, 3], Fixture.maps_without([1, 2, 3], 2).sort
   end
 
+  def test_fieldless_inductive_is_a_symbol
+    assert_equal :green, Fixture.color_next(:red)
+    assert_equal :mid_high, Fixture.enums_level_raise(:low)
+    assert_equal :top, Fixture.enums_level_raise(:top)
+    assert_equal 2, Fixture.enums_rank(:top)
+    assert_equal 1, Fixture.enums_rank
+    assert_equal :lt, Fixture.enums_order(1, 2)
+    assert_equal :gt, Fixture.enums_flip(:lt)
+    assert_equal %i[top top], Fixture.enums_tops(%i[low top mid_high top])
+    assert_equal :mid_high, Fixture.enums_maybe(:low)
+    assert_nil Fixture.enums_maybe(nil)
+    assert_equal :class, Fixture.enums_odd_id(:class)
+    assert_equal :one, Fixture.enums_only_same(:one)
+    assert_equal :low, Fixture.enums_only_pick(:one)
+    assert_equal :top, Fixture.enums_only_pick(:one, :top)
+    error = assert_raises(ArgumentError) { Fixture.enums_level_raise(:high) }
+    assert_match "arg0 must be one of :low, :mid_high, :top (Fixture.Enums.Level), got :high", error.message
+    assert_raises(ArgumentError) { Fixture.enums_level_raise("low") }
+  end
+
+  def test_symbol_field_in_data
+    task = Fixture::Enums::Task.new(title: "t", level: :low, done: false)
+    assert_equal Fixture::Enums::Task.new(title: "t", level: :mid_high, done: false), Fixture.enums_task_escalate(task)
+    assert_raises(ArgumentError) { Fixture::Enums::Task.new(title: "t", level: :nope, done: false) }
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)
@@ -342,6 +368,8 @@ class PublicTest < Minitest::Test
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
     assert_equal "(Array[Integer?] xs) -> Array[Integer]", methods[:containers_firsts]
     assert_equal "(Integer n, ?Integer? by_) -> Integer", methods[:containers_bump]
+    assert_equal "(?:low | :mid_high | :top l) -> Integer", methods[:enums_rank]
+    assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
     assert_nil methods[:shape_area]
   end
 

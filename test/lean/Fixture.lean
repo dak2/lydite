@@ -486,6 +486,36 @@ def hashMisc (b : Bool) (c : Char) (o : Option Nat) : UInt64 := mixHash (hash b)
 
 end Maps
 
+namespace Enums
+
+inductive Level | low | midHigh | top
+  deriving BEq, Inhabited
+
+def Level.raise : Level → Level
+  | .low => .midHigh
+  | _ => .top
+def rank (l : Level := .midHigh) : Nat := match l with | .low => 0 | .midHigh => 1 | .top => 2
+def order (a b : Nat) : Ordering := compare a b
+def flip (o : Ordering) : Ordering := o.swap
+def tops (ls : List Level) : Array Level := (ls.filter (· == .top)).toArray
+def maybe (l : Option Level) : Option Level := l.map Level.raise
+
+structure Task where
+  title : String
+  level : Level
+  done : Bool
+
+def Task.escalate (t : Task) : Task := { t with level := t.level.raise }
+
+inductive Odd | «class» | b
+def Odd.id (o : Odd) : Odd := o
+
+inductive Only | one
+def Only.same (o : Only) : Only := match o with | .one => .one
+def Only.pick (_ : Only) (l : Level := default) : Level := l
+
+end Enums
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0
