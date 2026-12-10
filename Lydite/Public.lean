@@ -317,8 +317,10 @@ def PubType.ofLean : PubType → String → String
     let x := e.ofLean "e"
     s!"Lydite.array_of({v})" ++ if x == "e" then "" else s!".map \{ |e| {x} }"
 
--- Not keeping the caller's Array in a Data: changing it later would get past the checks in `initialize`.
+-- Not keeping the caller's Array or String in a Data: changing it later would get past the checks
+-- in `initialize`.
 def PubType.frozen : PubType → String → String
+  | .string, v | .char, v => s!"-{v}"
   | .list e, v | .array e, v =>
     let x := e.frozen "e"
     (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
