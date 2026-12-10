@@ -29,6 +29,8 @@ My::Module.point_add(p, p) # => #<data My::Module::Point x=2, y=4>
 My::Module::Point.new(x: -1, y: 0) # ArgumentError
 ```
 
+[docs/supported.md](docs/supported.md) lists every supported type and how it maps.
+
 An out-of-bounds `xs[i]!` or `xs.set!` raises `IndexError`, like Ruby's `fetch`, and `panic!` raises `My::Module::Lydite::Panic` with Lean's message; native Lean prints a message and continues with a default value.
 
 Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists.

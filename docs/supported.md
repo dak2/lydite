@@ -1,0 +1,44 @@
+# What Lydite supports
+
+Lydite 0.1 reads modules built by **Lean 4.36.0** and writes Ruby for **Ruby 4.0+**.
+
+## Lean version
+
+Lydite reads `.olean` files, whose format changes between Lean releases, so one Lydite release works with exactly one Lean release. `lydite --version` prints it; a module built by another Lean release fails to load. Each new Lean release gets a new Lydite release.
+
+## Public types
+
+A function gets a Ruby method when every parameter and its result has one of these types. Other functions still compile and can be called by the ones that do; `lydite` prints a warning naming the type that keeps a function internal.
+
+| Lean | Ruby | RBS | Checked on the way in |
+|---|---|---|---|
+| `Nat` | `Integer` | `Integer` | non-negative |
+| `Int` | `Integer` | `Integer` | |
+| `UInt8` `UInt16` `UInt32` `UInt64` `USize` | `Integer` | `Integer` | in range; `USize` is 64 bits everywhere |
+| `Bool` | `true` / `false` | `bool` | |
+| `String` | `String` | `String` | valid UTF-8 |
+| `Char` | one-character `String` | `String` | one character |
+| `Option α` | the value or `nil` | `T?` | `Option (Option α)` is not public |
+| `List α`, `Array α` | `Array` | `Array[T]` | each element |
+| `α × β × γ` | `[a, b, c]` | `[A, B, C]` | size and each element |
+| `structure` | `Data` class | `class < Data` | each field |
+| inductive without fields | `Symbol` (`:red`) | `:red \| :green` | one of the names |
+| inductive with fields | module + a `Data` per constructor | `module`, `class < Data` | each field |
+
+Structures and inductives must be declared in the compiled module, take no type parameters and carry no proofs. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
+
+Arrays are copied in both directions. A `Data` holds frozen copies of its Strings and Arrays.
+
+## Inside functions
+
+Beyond the public types, compiled code may use closures, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `toString`, `s!"..."` and `panic!`.
+
+## Differences from native Lean
+
+- `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value.
+- Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels.
+- `String.push`, `String.map` and `toUpper` copy the string on each step, so they are slow on long strings.
+
+## Not supported yet
+
+`Float`, `Except`, `Fin`, `Subtype` and structures with proof fields, type parameters on structures, `Unit`, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

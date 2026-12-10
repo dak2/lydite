@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> <decl>... [-o DIR]"
+def usage := "usage: lydite compile <Module> <decl>... [-o DIR]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -56,4 +56,9 @@ def main : List String → IO UInt32
       | _ => ("lydite_out", args)
     let mod :: roots@(_ :: _) := args | IO.eprintln usage; return 2
     compile mod.toName (roots.toArray.map String.toName) outDir
+  | ["--version"] => do
+    -- Not the version alone: a project on another Lean cannot be compiled, so say which one this is.
+    IO.println s!"lydite {Lydite.version} (Lean {Lean.versionString})"
+    return 0
+  | ["--help"] => do IO.println usage; return 0
   | _ => do IO.eprintln usage; return 2
