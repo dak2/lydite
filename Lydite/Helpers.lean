@@ -2,17 +2,23 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | listOf | arrayOf | own | shared | some | panic | closure | apply
+  | ctor | tag | listOf | arrayOf | own | shared | some | panic
+  | charStart | charAt | nextPos | prevPos | extract | stringSet | closure | apply
   deriving BEq, Repr
 
 namespace Helper
 
-def all : List Helper := [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .some, .panic, .closure, .apply]
+def all : List Helper :=
+  [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .some, .panic, .charStart, .charAt, .nextPos,
+   .prevPos, .extract, .stringSet, .closure, .apply]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
-  | .ctor | .tag | .closure | .arrayOf | .own | .shared | .some | .panic => []
+  | .charAt | .extract => [.charStart]
+  | .nextPos => [.charAt]
+  | .stringSet => [.charStart, .nextPos]
+  | .ctor | .tag | .closure | .arrayOf | .own | .shared | .some | .panic | .charStart | .prevPos => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -59,6 +65,43 @@ def code : Helper → String
   | .some => "    def some(o) = o.is_a?(Integer) ? nil : o.objs[0]
 "
   | .panic => "    class Panic < StandardError; end
+"
+  | .charStart => "    def char_start?(s, i) = i < s.bytesize && s.getbyte(i) & 0xC0 != 0x80
+"
+  -- Not raising off a character start: Lean returns its default Char, 'A'.
+  | .charAt => "    def char_at(s, i)
+      return 65 unless char_start?(s, i)
+
+      b = s.getbyte(i)
+      s.byteslice(i, b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4).ord
+    end
+"
+  | .nextPos => "    def next_pos(s, i)
+      c = char_at(s, i)
+      i + (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4)
+    end
+"
+  | .prevPos => "    def prev_pos(s, i)
+      return i - 1 if i > s.bytesize
+
+      i -= 1
+      i -= 1 while i > 0 && s.getbyte(i) & 0xC0 == 0x80
+      [i, 0].max
+    end
+"
+  -- Not clamping to the nearest character: Lean yields \"\" for a start off a character start, and
+  -- runs to the end of the string for such an end.
+  | .extract => "    def extract(s, b, e)
+      return \"\" unless b < e && char_start?(s, b)
+
+      s.byteslice(b, (char_start?(s, e) ? e : s.bytesize) - b)
+    end
+"
+  | .stringSet => "    def string_set(s, i, c)
+      return s unless char_start?(s, i)
+
+      s.byteslice(0, i) + [c].pack(\"U\") + s.byteslice(next_pos(s, i)..)
+    end
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
 "
