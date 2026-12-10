@@ -516,6 +516,30 @@ def Only.pick (_ : Only) (l : Level := default) : Level := l
 
 end Enums
 
+namespace Tuples
+
+def swap (p : Nat × String) : String × Nat := (p.2, p.1)
+def rotate (t : Nat × Bool × String) : Bool × String × Nat := (t.2.1, t.2.2, t.1)
+def leftNested (t : (Nat × Nat) × Nat) : Nat × (Nat × Nat) := (t.2, t.1)
+def minMax (xs : List Nat) : Option (Nat × Nat) :=
+  match xs with
+  | [] => none
+  | x :: rest => some (rest.foldl min x, rest.foldl max x)
+def total (ps : List (String × Nat)) : Nat := ps.foldl (fun n p => n + p.2) 0
+def zipped (xs : Array Nat) (ys : Array String) : Array (Nat × String) := xs.zip ys
+def mixed (t : Bool × Option (Nat × String) × List (Nat × Bool)) :
+    List (Nat × Bool) × Option (Nat × String) × Bool := (t.2.2, t.2.1, t.1)
+def middle (t : Nat × (Nat × Nat) × Nat) : Nat := t.1 + t.2.1.1 + t.2.1.2 + t.2.2
+
+structure Span where
+  range : Nat × Nat
+  label : Option (String × Nat)
+
+def Span.width (s : Span) : Nat := s.range.2 - s.range.1
+def Span.shift (s : Span) (d : Nat) : Span := { s with range := (s.range.1 + d, s.range.2 + d) }
+
+end Tuples
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0

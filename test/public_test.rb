@@ -242,6 +242,55 @@ class PublicTest < Minitest::Test
     assert_raises(ArgumentError) { Fixture::Enums::Task.new(title: "t", level: :nope, done: false) }
   end
 
+  def test_tuple_is_a_flat_array
+    assert_equal ["a", 1], Fixture.tuples_swap([1, "a"])
+    assert_equal [true, "x", 1], Fixture.tuples_rotate([1, true, "x"])
+    assert_equal [3, 1, 2], Fixture.tuples_left_nested([[1, 2], 3])
+    assert_equal [1, 9], Fixture.tuples_min_max([4, 9, 1])
+    assert_nil Fixture.tuples_min_max([])
+    assert_equal 5, Fixture.tuples_total([["a", 2], ["b", 3]])
+    assert_equal [[1, "a"], [2, "b"]], Fixture.tuples_zipped([1, 2], %w[a b])
+    assert_equal [3, 9], Fixture.pair(3)
+    assert_equal [["a", 2], ["b", 1]], Fixture.maps_freq(%w[a b a]).sort
+    refute_predicate Fixture.tuples_swap([1, "a"]), :frozen?
+  end
+
+  def test_tuple_with_containers_inside
+    assert_equal [[[1, false]], [1, "s"], true], Fixture.tuples_mixed([true, [1, "s"], [[1, false]]])
+    assert_equal [[], nil, false], Fixture.tuples_mixed([false, nil, []])
+    assert_equal 10, Fixture.tuples_middle([1, [2, 3], 4])
+    error = assert_raises(ArgumentError) { Fixture.tuples_mixed([true, [1], []]) }
+    assert_match "t[1] must be an Array of 2 elements or nil, got [1]", error.message
+    error = assert_raises(ArgumentError) { Fixture.tuples_mixed([true, nil, [[1, 2]]]) }
+    assert_match "t[2][0][1] must be true or false (Bool), got 2", error.message
+    error = assert_raises(ArgumentError) { Fixture.tuples_middle([1, 2, 3, 4]) }
+    assert_match "t must be an Array of 3 elements, got [1, 2, 3, 4]", error.message
+  end
+
+  def test_tuple_arguments_are_checked
+    error = assert_raises(ArgumentError) { Fixture.tuples_swap([1]) }
+    assert_match "p must be an Array of 2 elements, got [1]", error.message
+    error = assert_raises(ArgumentError) { Fixture.tuples_rotate([1, true]) }
+    assert_match "t must be an Array of 3 elements, got [1, true]", error.message
+    error = assert_raises(ArgumentError) { Fixture.tuples_rotate([1, 2, "x"]) }
+    assert_match "t[1] must be true or false (Bool), got 2", error.message
+    error = assert_raises(ArgumentError) { Fixture.tuples_total([["a", 2], ["b", -1]]) }
+    assert_match "ps[1][1] must be a non-negative Integer (Nat), got -1", error.message
+    error = assert_raises(ArgumentError) { Fixture.tuples_left_nested([[1], 3]) }
+    assert_match "t[0] must be an Array of 2 elements, got [1]", error.message
+  end
+
+  def test_tuple_field_in_data
+    span = Fixture::Tuples::Span.new(range: [2, 5], label: ["x", 1])
+    assert_equal 3, Fixture.tuples_span_width(span)
+    assert_equal Fixture::Tuples::Span.new(range: [3, 6], label: ["x", 1]), Fixture.tuples_span_shift(span, 1)
+    assert_predicate span.range, :frozen?
+    assert_predicate span.label[0], :frozen?
+    assert_equal 1, Fixture.tuples_span_width(Fixture::Tuples::Span.new(range: [0, 1], label: nil))
+    error = assert_raises(ArgumentError) { Fixture::Tuples::Span.new(range: [0, 1], label: ["x"]) }
+    assert_match 'label must be an Array of 2 elements or nil, got ["x"]', error.message
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)
@@ -368,6 +417,7 @@ class PublicTest < Minitest::Test
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
     assert_equal "(Array[Integer?] xs) -> Array[Integer]", methods[:containers_firsts]
     assert_equal "(Integer n, ?Integer? by_) -> Integer", methods[:containers_bump]
+    assert_equal "([ Integer, bool, String ] t) -> [ bool, String, Integer ]", methods[:tuples_rotate]
     assert_equal "(?:low | :mid_high | :top l) -> Integer", methods[:enums_rank]
     assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
     assert_nil methods[:shape_area]

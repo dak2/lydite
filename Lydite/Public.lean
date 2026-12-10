@@ -13,9 +13,17 @@ inductive PubType where
   | option (elem : PubType)
   | list (elem : PubType)
   | array (elem : PubType)
+  | prod (fst snd : PubType)
   deriving BEq, Inhabited
 
-def PubType.rbs : PubType → String
+-- Not nested pairs: Lean's `a × b × c` is `a × (b × c)`, which Ruby callers expect as `[a, b, c]`.
+def PubType.arity : PubType → Nat
+  | .prod _ b@(.prod ..) => 1 + b.arity
+  | .prod .. => 2
+  | _ => 1
+
+def PubType.rbs (t : PubType) (tail := false) : String :=
+  match t with
   | .nat | .int | .uint .. => "Integer"
   | .string | .char => "String"
   | .bool => "bool"
@@ -23,6 +31,9 @@ def PubType.rbs : PubType → String
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
   | .list t | .array t => s!"Array[{t.rbs}]"
+  | .prod a b =>
+    let els := s!"{a.rbs}, {b.rbs (b matches .prod ..)}"
+    if tail then els else s!"[{els}]"
 
 inductive Slot where
   | obj (i : Nat)
@@ -151,6 +162,9 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
   | .app (.const ``Array _) t => return (← pubType t).map .array
+  | .app (.app (.const ``Prod _) a) b =>
+    let some a ← pubType a | return none
+    return (← pubType b).map (.prod a)
   | .app (.const ``Option _) t =>
     -- Not nesting: `nil` could not tell `none` from `some none`.
     return (← pubType t).bind fun | .option _ => none | e => some (.option e)
@@ -234,7 +248,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let some (.ctorInfo ci) := (← getEnv).find? c | return none
       return syms[ci.cidx]?.map (":" ++ ·)
     | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
-    | .string | .char | .struct _ | .list _ | .array _ => return none
+    | .string | .char | .struct _ | .list _ | .array _ | .prod .. => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -293,7 +307,7 @@ def utf8 (v : String) : String :=
 def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" ++ ·))
 
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
-    (orNil := false) : String :=
+    (orNil := false) (tail : Option Nat := none) : String :=
   let fail (cond what : String) :=
     let (cond, what) := if orNil then (s!"{v}.nil? || ({cond})", what ++ " or nil") else (cond, what)
     s!"{ind}raise ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
@@ -313,9 +327,20 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .option e => e.check mod v ind label depth true
   | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
   | .array e => each "an Array" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .prod a b =>
+    let k := tail.getD 0
+    let pad := if orNil then ind ++ "  " else ind
+    let rest := match b with
+      | .prod .. => b.check mod v pad label depth false (some (k + 1))
+      | _ => b.check mod s!"{v}[{k + 1}]" pad s!"{label}[{k + 1}]" depth
+    let elems := a.check mod s!"{v}[{k}]" pad s!"{label}[{k}]" depth ++ rest
+    if tail.isSome then elems else
+      fail s!"{v}.is_a?(Array) && {v}.size == {t.arity}" s!"an Array of {t.arity} elements" ++
+        if orNil then s!"{ind}unless {v}.nil?\n{elems}{ind}end\n" else elems
 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
-def PubType.toLean : PubType → String → String
+def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
+  match t, v with
   | .nat, v | .int, v | .uint .., v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v} : {v}.encode(Encoding::UTF_8))"
@@ -329,8 +354,15 @@ def PubType.toLean : PubType → String → String
   | .list e, v =>
     let x := e.toLean "e"
     s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
+  | .prod a b, v =>
+    let k := tail.getD 0
+    let rest := match b with
+      | .prod .. => b.toLean v (some (k + 1))
+      | _ => b.toLean s!"{v}[{k + 1}]"
+    s!"Lydite::Ctor.new(0, [{a.toLean s!"{v}[{k}]"}, {rest}])"
 
-def PubType.ofLean : PubType → String → String
+def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
+  match t, v with
   | .nat, v | .int, v | .uint .., v | .string, v => v
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
@@ -343,21 +375,34 @@ def PubType.ofLean : PubType → String → String
   | .list e, v =>
     let x := e.ofLean "e"
     s!"Lydite.array_of({v})" ++ if x == "e" then "" else s!".map \{ |e| {x} }"
+  | .prod a b, v =>
+    let c := if tail then v else "t"
+    let els := s!"{a.ofLean s!"{c}.objs[0]"}, {b.ofLean s!"{c}.objs[1]" (b matches .prod ..)}"
+    if tail then els else s!"{v}.then \{ |t| [{els}] }"
 
 -- Not keeping the caller's Array or String in a Data: changing it later would get past the checks
 -- in `initialize`.
-def PubType.frozen : PubType → String → String
+def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : String :=
+  match t, v with
   | .string, v | .char, v => s!"-{v}"
   | .list e, v | .array e, v =>
     let x := e.frozen "e"
     (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
   | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
+  | .prod a b, v =>
+    let k := tail.getD 0
+    let rest := match b with
+      | .prod .. => b.frozen v (some (k + 1))
+      | _ => b.frozen s!"{v}[{k + 1}]"
+    let els := s!"{a.frozen s!"{v}[{k}]"}, {rest}"
+    if tail.isSome then els else s!"[{els}].freeze"
   | _, v => v
 
 def PubType.helpers : PubType → List Helper
   | .option e => [.ctor, .some] ++ e.helpers
   | .list e => [.listOf, .arrayOf] ++ e.helpers
   | .array e => e.helpers
+  | .prod a b => .ctor :: a.helpers ++ b.helpers
   | _ => []
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
