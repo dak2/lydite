@@ -208,6 +208,14 @@ class PublicTest < Minitest::Test
     assert_equal "héllo", input
   end
 
+  def test_hash_map_backed_functions
+    assert_equal 3, Fixture.maps_distinct([1, 2, 2, 3])
+    assert_equal 9, Fixture.maps_lookup([1, 2, 3], 3)
+    assert_nil Fixture.maps_lookup([1, 2, 3], 4)
+    assert_equal true, Fixture.maps_member(%w[日本 語], "語")
+    assert_equal [1, 3], Fixture.maps_without([1, 2, 3], 2).sort
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)

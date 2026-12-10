@@ -3,14 +3,15 @@ namespace Lydite
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
   | ctor | tag | listOf | arrayOf | own | shared | some | panic
-  | charStart | charAt | nextPos | prevPos | extract | stringSet | closure | apply
+  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash
+  | closure | apply
   deriving BEq, Repr
 
 namespace Helper
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .some, .panic, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .closure, .apply]
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .closure, .apply]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
@@ -18,7 +19,7 @@ def deps : Helper → List Helper
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
-  | .ctor | .tag | .closure | .arrayOf | .own | .shared | .some | .panic | .charStart | .prevPos => []
+  | .ctor | .tag | .closure | .arrayOf | .own | .shared | .some | .panic | .charStart | .prevPos | .stringHash | .mixHash => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -101,6 +102,27 @@ def code : Helper → String
       return s unless char_start?(s, i)
 
       s.byteslice(0, i) + [c].pack(\"U\") + s.byteslice(next_pos(s, i)..)
+    end
+"
+  | .stringHash => "    def string_hash(s)
+      m = 0xc6a4a7935bd1e995
+      n = s.bytesize
+      h = 11 ^ (n * m & 0xffffffffffffffff)
+      s.unpack(\"Q<*\").each do |k|
+        k = k * m & 0xffffffffffffffff
+        k = (k ^ (k >> 47)) * m & 0xffffffffffffffff
+        h = (h ^ k) * m & 0xffffffffffffffff
+      end
+      tail = s.byteslice(n - n % 8, n % 8).bytes
+      h = (h ^ tail.each_with_index.sum { |b, i| b << (8 * i) }) * m & 0xffffffffffffffff unless tail.empty?
+      h = (h ^ (h >> 47)) * m & 0xffffffffffffffff
+      h ^ (h >> 47)
+    end
+"
+  | .mixHash => "    def mix_hash(h, k)
+      m = 0xc6a4a7935bd1e995
+      k = k * m & 0xffffffffffffffff
+      (h ^ k ^ (k >> 47) ^ m) * m & 0xffffffffffffffff
     end
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)

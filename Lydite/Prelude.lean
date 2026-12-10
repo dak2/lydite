@@ -96,6 +96,7 @@ def externs : List Extern := [
   ext "lean_array_set" "Lydite.own(#1).tap { |a| a.fetch(#2); a[#2] = #3 }" [.own],
   ext "lean_array_get" "Lydite.shared(#2.fetch(#3))" [.shared],
   ext "lean_array_get_borrowed" "#2.fetch(#3)",
+  ext "lean_array_propagate_mark" "#2",
   ext "lean_array_pop" "Lydite.own(#1).tap(&:pop)" [.own],
   ext "lean_array_fswap" "Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] }" [.own],
   ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] } : #1" [.own],
@@ -127,7 +128,11 @@ def externs : List Extern := [
   ext "lean_string_get_byte_fast" "#1.getbyte(#2)",
   ext "lean_string_uget_byte_fast" "#1.getbyte(#2)",
   ext "lean_string_memcmp" "#1.byteslice(#3, #5) == #2.byteslice(#4, #5) ? 1 : 0",
-  ext "lean_obj_tag_nat" "Lydite.tag(#1)" [.tag]
+  ext "lean_obj_tag_nat" "Lydite.tag(#1)" [.tag],
+  -- Not Ruby's `hash`: it differs per process, and Lean's value decides HashMap iteration order.
+  ext "lean_string_hash" "Lydite.string_hash(#1)" [.stringHash],
+  ext "lean_uint64_mix_hash" "Lydite.mix_hash(#1, #2)" [.mixHash],
+  ext "lean_string_propagate_mark" "#2"
 ] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
   uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"]
