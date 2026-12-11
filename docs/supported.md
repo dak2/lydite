@@ -27,7 +27,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 
 Structures and inductives must be declared in the compiled module, take no type parameters and carry no proofs. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
 
-Arrays are copied in both directions. A `Data` holds frozen copies of its Strings and Arrays.
+Arrays and Strings are copied in both directions. A `Data` holds frozen copies of its Strings and Arrays.
 
 ## Inside functions
 

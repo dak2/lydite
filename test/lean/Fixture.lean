@@ -398,6 +398,20 @@ def sieve (n : Nat) : Array Nat := Id.run do
         j := j + i
   return out
 
+@[noinline] def callTwice (f : Nat → Array Nat) : Nat := (f 1).size * 10 + (f 2).size
+
+def capturedTwice (n : Nat) : Nat :=
+  let xs := (Array.range n).push 7
+  callTwice fun k => xs.push k
+
+@[noinline] def partialTwice (f : Nat → Nat → Array Nat) : Nat :=
+  let g := f 0
+  (g 1).size * 10 + (g 2).size
+
+def capturedPartial (n : Nat) : Nat :=
+  let xs := (Array.range n).push 7
+  partialTwice fun a b => (xs.push a).push b
+
 end Arrays
 
 namespace Strings

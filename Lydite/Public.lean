@@ -394,7 +394,8 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   match t, v with
   | .nat, v | .int, v | .uint .., v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
-  | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v} : {v}.encode(Encoding::UTF_8))"
+  -- Not the caller's String: generated code freezes a value it shares.
+  | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
@@ -414,7 +415,10 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v | .string, v => v
+  | .nat, v | .int, v | .uint .., v => v
+  -- Not the String itself: a shared container or constant may still hold it, and the caller may
+  -- change what it gets.
+  | .string, v => s!"{v}.dup"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
   | .struct r, v => s!"decode_{structIdent r}({v})"

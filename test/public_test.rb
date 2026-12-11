@@ -103,6 +103,13 @@ class PublicTest < Minitest::Test
     name = +"ab"
     Fixture.strings_exclaim(name, "c")
     assert_equal "ab", name
+    names = [+"a", +"b"]
+    assert_equal "aaa", Fixture.strings_repeated(name.clear << "a", 3)
+    assert_equal ["a!", "b!"], Fixture.containers_shout(names)
+    refute_predicate name, :frozen?
+    refute names.any?(&:frozen?)
+    refute_predicate Fixture.strings_pick(true), :frozen?
+    refute Fixture.containers_shout(names).any?(&:frozen?)
   end
 
   def test_char_is_a_one_character_string
