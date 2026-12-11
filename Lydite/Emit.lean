@@ -124,9 +124,8 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ e b => do
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b
-  -- Not counting references: freezing marks an Array that may be shared, so `push` copies it.
-  | .inc x _ _ _ b =>
-    return s!"{pad ind}{varName x}.freeze if {varName x}.instance_of?(Array)\n" ++ (← emitBody ind b)
+  -- Not counting references: freezing marks a value that may be shared, so `push` copies it.
+  | .inc x _ _ _ b => return s!"{pad ind}{varName x}.freeze\n" ++ (← emitBody ind b)
   | .dec _ _ _ _ b | .del _ b => emitBody ind b
   | .case _ x ty alts => do
     let scrut ← if ty.isScalar then pure (varName x) else do need .tag; pure s!"Lydite.tag({varName x})"

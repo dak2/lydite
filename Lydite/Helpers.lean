@@ -2,7 +2,7 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | listOf | arrayOf | own | shared | some | panic
+  | ctor | tag | listOf | arrayOf | own | some | panic
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash
   | closure | apply
   deriving BEq, Repr
@@ -10,7 +10,7 @@ inductive Helper where
 namespace Helper
 
 def all : List Helper :=
-  [.ctor, .tag, .listOf, .arrayOf, .own, .shared, .some, .panic, .charStart, .charAt, .nextPos,
+  [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .closure, .apply]
 
 def deps : Helper → List Helper
@@ -19,7 +19,7 @@ def deps : Helper → List Helper
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
-  | .ctor | .tag | .closure | .arrayOf | .own | .shared | .some | .panic | .charStart | .prevPos | .stringHash | .mixHash => []
+  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .charStart | .prevPos | .stringHash | .mixHash => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -33,6 +33,9 @@ def code : Helper → String
         @objs = objs
         @scalars = {}
       end
+
+      # Not freezing: `freeze` marks a value as shared, and IR still writes a shared constructor's tag.
+      def freeze = self
 
       def ==(other)
         other.is_a?(Ctor) && tag == other.tag && objs == other.objs && scalars == other.scalars
@@ -59,9 +62,6 @@ def code : Helper → String
 "
   -- Not always copying: an Array that was never frozen has one owner, so it is updated in place.
   | .own => "    def own(arr) = arr.frozen? ? arr.dup : arr
-"
-  -- Not returning the element as is: the Array still holds it, so it now has two owners.
-  | .shared => "    def shared(x) = x.instance_of?(Array) ? x.freeze : x
 "
   | .some => "    def some(o) = o.is_a?(Integer) ? nil : o.objs[0]
 "
@@ -127,7 +127,9 @@ def code : Helper → String
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
 "
+  -- Not handing over captured values as owned: a shared closure is called again with the same ones.
   | .apply => "    def apply(f, *args)
+      f.fixed.each(&:freeze) if f.frozen?
       all = f.fixed + args
       return Closure.new(f.fn, f.arity, all) if all.size < f.arity
       return f.fn.call(*all) if all.size == f.arity

@@ -555,6 +555,8 @@ def cases : List Case := [
   ⟨``Arrays.forkSet, [v (#[5] : Array Nat)], v (Arrays.forkSet #[5])⟩,
   ⟨``Arrays.forkSet, [v (#[3, 1, 2] : Array Nat)], v (Arrays.forkSet #[3, 1, 2])⟩,
   ⟨``Arrays.forkSet, [v (#[4, 8, 15, 16, 23, 42] : Array Nat)], v (Arrays.forkSet #[4, 8, 15, 16, 23, 42])⟩,
+  ⟨``Arrays.capturedTwice, [v 2], v (Arrays.capturedTwice 2)⟩,
+  ⟨``Arrays.capturedPartial, [v 2], v (Arrays.capturedPartial 2)⟩,
   ⟨``Arrays.setAt, [v (#[3, 1, 2] : Array Nat), v 0, v 7], v (Arrays.setAt #[3, 1, 2] 0 7)⟩,
   ⟨``Arrays.setAt, [v (#[3, 1, 2] : Array Nat), v 2, v 7], v (Arrays.setAt #[3, 1, 2] 2 7)⟩,
   ⟨``Arrays.getOr, [v (#[3, 1, 2] : Array Nat), v 0], v (Arrays.getOr #[3, 1, 2] 0)⟩,
