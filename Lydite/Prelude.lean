@@ -100,9 +100,9 @@ def externs : List Extern := [
   ext "lean_array_pop" "Lydite.own(#1).tap(&:pop)" [.own],
   ext "lean_array_fswap" "Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] }" [.own],
   ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] } : #1" [.own],
-  -- Not `<<`: a Ruby String may be a frozen literal or held elsewhere, so it is never changed in place.
-  ext "lean_string_append" "#1 + #2",
-  ext "lean_string_push" "#1 + [#2].pack(\"U\")",
+  -- Not always copying: `+s` copies only a frozen String, which is one that may be shared.
+  ext "lean_string_append" "+#1 << #2",
+  ext "lean_string_push" "+#1 << [#2].pack(\"U\")",
   ext "lean_string_mk" "Lydite.array_of(#1).pack(\"U*\")" [.arrayOf],
   ext "lean_string_length" "#1.length",
   ext "lean_string_of_usize" "#1.to_s",

@@ -112,6 +112,28 @@ class PublicTest < Minitest::Test
     refute Fixture.containers_shout(names).any?(&:frozen?)
   end
 
+  def test_strings_are_not_shared_with_the_caller
+    given = +"ab"
+    assert_equal "abxaby" + "ab", Fixture.owned_fork(given)
+    assert_equal "ab", given
+    refute_predicate given, :frozen?
+    assert_equal "ab!", Fixture.strings_exclaim("a".freeze, "b")
+    stock = Fixture.owned_stock_from(0)
+    stock[0] << "changed"
+    assert_equal ["ab!", "cd!"], Fixture.owned_stock_from(0)
+    assert_equal "ab!xab!", Fixture.owned_stock_grown("x")
+    rows = [+"ab", +"c"]
+    assert_equal "abxabab!", Fixture.owned_element(rows)
+    assert_equal ["ab", "c"], rows
+  end
+
+  def test_string_map_is_linear
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal "B" * 200_000, Fixture.owned_mapped("b" * 200_000)
+    assert_equal "É" * 200_000, Fixture.owned_mapped("é" * 200_000)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
   def test_char_is_a_one_character_string
     assert_equal "A", Fixture.strings_initial("a")
     assert_equal "語", Fixture.strings_initial("語")

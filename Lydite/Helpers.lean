@@ -98,10 +98,17 @@ def code : Helper → String
       s.byteslice(b, (char_start?(s, e) ? e : s.bytesize) - b)
     end
 "
+  -- Not `bytesplice`: on a multibyte String it takes time in the String's length.
   | .stringSet => "    def string_set(s, i, c)
       return s unless char_start?(s, i)
 
-      s.byteslice(0, i) + [c].pack(\"U\") + s.byteslice(next_pos(s, i)..)
+      char = [c].pack(\"U\")
+      width = next_pos(s, i) - i
+      return s.byteslice(0, i) + char + s.byteslice(i + width..) unless char.bytesize == width
+
+      s = +s
+      char.each_byte.with_index { |b, k| s.setbyte(i + k, b) }
+      s
     end
 "
   | .stringHash => "    def string_hash(s)

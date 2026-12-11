@@ -394,7 +394,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   match t, v with
   | .nat, v | .int, v | .uint .., v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
-  -- Not the caller's String: generated code freezes a value it shares.
+  -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"

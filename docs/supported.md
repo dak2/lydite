@@ -37,7 +37,6 @@ Beyond the public types, compiled code may use closures, `Std.HashMap`, `Std.Has
 
 - `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value.
 - Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels.
-- `String.push`, `String.map` and `toUpper` copy the string on each step, so they are slow on long strings.
 
 ## Not supported yet
 
