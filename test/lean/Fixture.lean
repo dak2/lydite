@@ -652,6 +652,33 @@ def bothKinds (k : Pair.Kind) (s : Pair_Kind) : Nat := match k with | .one n => 
 
 end Variants
 
+namespace Errors
+
+def parse (s : String) : Except String Nat :=
+  match s.toNat? with
+  | some n => .ok n
+  | none => .error s!"not a number: {s}"
+
+inductive Problem where
+  | empty
+  | tooLong (max : Nat)
+
+def checked (r : String) (max : Nat := 3) : Except Problem String :=
+  if r.isEmpty then .error .empty else if r.length > max then .error (.tooLong max) else .ok r
+
+def half (n : Nat) : Except Nat (Option Nat) :=
+  if n % 2 == 1 then .error n else .ok (if n == 0 then none else some (n / 2))
+
+def sumAll (xs : List String) : Except String Nat := xs.foldlM (fun n s => (n + ·) <$> parse s) 0
+
+def flag (b : Bool) : Except Bool Bool := if b then .ok b else .error b
+
+def nested (n : Nat) : Except String (Except String Nat) := .ok (.ok n)
+
+def badError (n : Nat) : Except (Option (Option Nat)) Nat := .ok n
+
+end Errors
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0

@@ -71,6 +71,8 @@ structure PubFn where
   name : String
   params : Array PubParam
   result : PubType
+  -- Not part of `result`: Ruby reports a failure by raising, so `Except ε α` returns α or raises ε.
+  error : Option PubType := none
 
 structure Api where
   mod : Name
@@ -314,7 +316,7 @@ def dropDependentDefaults (ty : Expr) : Expr :=
     if e.isAppOfArity ``optParam 2 && e.appArg!.hasLooseBVars then some e.appFn!.appArg! else none
 
 partial def signature (ty : Expr) (params : Array PubParam := #[]) :
-    PubM (Except String (Array PubParam × PubType)) := do
+    PubM (Except String (Array PubParam × PubType × Option PubType)) := do
   match ty with
   | .forallE n t b bi =>
     let n' := n.eraseMacroScopes
@@ -325,16 +327,20 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
       | .app (.app (.const ``optParam _) _) v => (rubyLiteral pt v).run'
       | _ => pure none
     signature b (params.push { name := paramName n params.size (params.map (·.name)), ty := pt, default })
+  | .app (.app (.const ``Except _) e) t =>
+    let some error ← pubType e | return .error (← notPublic "error type" e)
+    let some result ← pubType t | return .error (← notPublic "result type" t)
+    return .ok (trailingDefaults params, result, some error)
   | t =>
     let some result ← pubType t | return .error (← notPublic "result type" t)
-    return .ok (trailingDefaults params, result)
+    return .ok (trailingDefaults params, result, none)
 
 def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
   let run : PubM Unit := do
     for r in roots do
       let some info := (← getEnv).find? r | continue
       let saved ← get
-      let (params, result) ← match ← signature (dropDependentDefaults info.type) with
+      let (params, result, error) ← match ← signature (dropDependentDefaults info.type) with
         | .ok sig => pure sig
         | .error why =>
           set { saved with skipped := saved.skipped.push (r, why) }
@@ -346,7 +352,7 @@ def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
         throwError "`{r}` would replace the module's `{name}` method in Ruby; rename it"
       if let some other := (← get).fns.find? (·.name == name) then
         throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
-      modify fun a => { a with fns := a.fns.push { decl := r, name, params, result } }
+      modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error } }
   return (← run.run { mod }).2
 
 def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
@@ -509,16 +515,23 @@ def PubVariant.ruby' (v : PubVariant) : String :=
 
 def Api.helpers (a : Api) : List Helper :=
   let types := a.structs.flatMap (·.fields.map (·.ty)) ++
-    a.fns.flatMap fun f => f.params.map (·.ty) |>.push f.result
+    a.fns.flatMap fun f => f.params.map (·.ty) ++ f.error.toArray |>.push f.result
   (if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []) ++
     (if a.variants.isEmpty then [] else [.tag]) ++
+    (if a.fns.any (·.error.isSome) then [.error] else []) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
   let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map fun p => p.ty.toLean p.name).toList})"
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
-  s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}    {f.result.ofLean call}\n  end\n"
+  let body := match f.error with
+    | none => s!"    {f.result.ofLean call}\n"
+    | some e =>
+      -- Not a local variable: it could take the name of a parameter.
+      s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 0\n\n" ++
+        s!"      {f.result.ofLean "r.objs[0]"}\n    end\n"
+  s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}  end\n"
 
 def PubStruct.path (s : PubStruct) : List String := s.ruby.splitOn "::"
 
@@ -566,6 +579,11 @@ def emitRbs (api : Api) : String := Id.run do
     out := out ++ s!"{ind}module {c}\n{ind}end\n"
   for s in api.sortedStructs do
     out := out ++ s.rbs ind
+  -- Not `untyped`: the value is one of the error types of the functions that raise.
+  let errors := (api.fns.filterMap (·.error)).map (·.rbs) |>.toList.eraseDups
+  unless errors.isEmpty do
+    out := out ++ s!"{ind}module Lydite\n{ind}  class Error < StandardError\n" ++
+      s!"{ind}    attr_reader value: {" | ".intercalate errors}\n{ind}  end\n{ind}end\n"
   for f in api.fns do
     out := out ++ f.rbs ind
   for _ in parts do

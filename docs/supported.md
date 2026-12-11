@@ -24,6 +24,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `structure` | `Data` class | `class < Data` | each field |
 | inductive without fields | `Symbol` (`:red`) | `:red \| :green` | one of the names |
 | inductive with fields | module + a `Data` per constructor | `module`, `class < Data` | each field |
+| `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
 
 Structures and inductives must be declared in the compiled module, take no type parameters and carry no proofs. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
 
@@ -40,4 +41,4 @@ Beyond the public types, compiled code may use closures, `Std.HashMap`, `Std.Has
 
 ## Not supported yet
 
-`Float`, `Except`, `Fin`, `Subtype` and structures with proof fields, type parameters on structures, `Unit`, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float`, `Fin`, `Subtype` and structures with proof fields, type parameters on structures, `Unit`, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
