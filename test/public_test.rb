@@ -186,7 +186,6 @@ class PublicTest < Minitest::Test
   end
 
   def test_functions_over_other_types_get_no_public_method
-    refute_respond_to Fixture, :shape_area
     refute_respond_to Fixture, :pos_get
     refute Fixture.const_defined?(:Pos)
   end
@@ -289,6 +288,52 @@ class PublicTest < Minitest::Test
     assert_equal 1, Fixture.tuples_span_width(Fixture::Tuples::Span.new(range: [0, 1], label: nil))
     error = assert_raises(ArgumentError) { Fixture::Tuples::Span.new(range: [0, 1], label: ["x"]) }
     assert_match 'label must be an Array of 2 elements or nil, got ["x"]', error.message
+  end
+
+  def test_inductive_with_fields_is_a_data_per_constructor
+    shape = Fixture::Shape
+    assert_equal 12, Fixture.shape_area(shape::Rect.new(w: 3, h: 4))
+    assert_equal 0, Fixture.shape_area(shape::Dot.new)
+    assert_equal shape::Circle.new(r: 2), Fixture.shape_grow(shape::Circle.new(r: 1))
+    assert_equal shape::Circle.new(r: 1), Fixture.shape_grow(shape::Dot.new)
+    assert_kind_of shape, shape::Dot.new
+    error = assert_raises(ArgumentError) { Fixture.shape_area(:dot) }
+    assert_match "arg0 must be a Fixture::Shape, got :dot", error.message
+    error = assert_raises(ArgumentError) { shape::Circle.new(r: -1) }
+    assert_match "r must be a non-negative Integer (Nat), got -1", error.message
+    fake = Class.new { include Fixture::Shape }.new
+    error = assert_raises(ArgumentError) { Fixture.shape_area(fake) }
+    assert_match "is not a constructor of Shape", error.message
+    case Fixture.shape_grow(shape::Rect.new(w: 1, h: 2))
+    in Fixture::Shape::Rect(w:, h:) then assert_equal [2, 3], [w, h]
+    end
+  end
+
+  def test_recursive_inductive_round_trips
+    tree = Fixture::Tree
+    leaf = tree::Leaf.new
+    one = Fixture.tree_insert(leaf, 5)
+    assert_equal tree::Node.new(l: leaf, v: 5, r: leaf), one
+    assert_equal 9, Fixture.tree_sum(Fixture.tree_insert(Fixture.tree_insert(one, 1), 3))
+    expr = Fixture::Variants::Expr
+    e = expr::Add.new(arg0: expr::Num.new(arg0: 2), arg1: expr::Neg.new(e: expr::Num.new(arg0: 5)))
+    assert_equal(-3, Fixture.variants_expr_eval(e))
+    assert_equal expr::Add.new(arg0: e, arg1: e), Fixture.variants_expr_double(e)
+    assert_equal 6, Fixture.variants_expr_eval(expr::Sum.new(terms: [expr::Num.new(arg0: 1), expr::Num.new(arg0: 5)]))
+    error = assert_raises(ArgumentError) { expr::Neg.new(e: 1) }
+    assert_match "e must be a Fixture::Variants::Expr, got 1", error.message
+  end
+
+  def test_inductive_with_scalar_and_optional_fields
+    event = Fixture::Variants::Event
+    assert_equal "key 65 false", Fixture.variants_event_describe(event::Key.new(code: 65, shift: false))
+    assert_equal "text hi 0", Fixture.variants_event_describe(event::Text.new(s: "hi", at_: nil))
+    assert_equal "quit", Fixture.variants_event_describe(event::Quit.new)
+    assert_equal event::Key.new(code: 65, shift: true), Fixture.variants_event_upper(event::Key.new(code: 65, shift: false))
+    assert_equal event::Text.new(s: "a", at_: 3), Fixture.variants_event_upper(event::Text.new(s: "a", at_: 3))
+    assert_equal 1, Fixture.variants_first_quit([event::Key.new(code: 1, shift: true), event::Quit.new])
+    log = Fixture::Variants::Log.new(last: event::Quit.new, shapes: [Fixture::Shape::Rect.new(w: 2, h: 2)])
+    assert_equal 4, Fixture.variants_log_area(log)
   end
 
   def test_option_is_nil_or_the_value
@@ -420,7 +465,8 @@ class PublicTest < Minitest::Test
     assert_equal "([ Integer, bool, String ] t) -> [ bool, String, Integer ]", methods[:tuples_rotate]
     assert_equal "(?:low | :mid_high | :top l) -> Integer", methods[:enums_rank]
     assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
-    assert_nil methods[:shape_area]
+    assert_nil methods[:pos_get]
+    assert_equal "(Shape arg0) -> Integer", methods[:shape_area]
   end
 
   def test_rbs_marks_default_arguments_optional

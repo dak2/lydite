@@ -127,6 +127,19 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Shop_Account` and `Fixture.Shop.Account` both need the Ruby helper `encode_Shop_Account`", out
   end
 
+  def test_inductive_helper_name_clash_fails
+    out, status = compile("Fixture.Variants.bothKinds")
+    refute status.success?
+    assert_match "`Fixture.Variants.Pair_Kind` and `Fixture.Variants.Pair.Kind` both need the Ruby helper `encode_Variants_Pair_Kind`", out
+  end
+
+  def test_inductive_with_an_unsupported_constructor_stays_internal
+    out, status = compile("Fixture.Variants.Half.count", "Fixture.Variants.Half.next")
+    assert status.success?, out
+    assert_match "`Fixture.Variants.Half.count` gets no public method: parameter `a` of type `Fixture.Variants.Half`", out
+    assert_match "`Fixture.Variants.Half.next` gets no public method: parameter `h` of type `Fixture.Variants.Half`", out
+  end
+
   def test_initialize_constant_fails
     out, status = compile("Fixture.Unsupported.useCounter")
     refute status.success?

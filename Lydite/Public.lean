@@ -52,6 +52,14 @@ structure PubStruct where
   fields : Array PubField
   -- Not a Ctor when trivial: Lean represents a structure with one relevant field as that field.
   trivial : Bool
+  tag : Nat := 0
+  -- Not a class of its own: a constructor of an inductive is one case of the module `variant`.
+  variant : Option String := none
+
+structure PubVariant where
+  decl : Name
+  ruby : String
+  ctors : Array String
 
 structure PubParam where
   name : String
@@ -68,6 +76,7 @@ structure Api where
   mod : Name
   fns : Array PubFn := #[]
   structs : Array PubStruct := #[]
+  variants : Array PubVariant := #[]
   skipped : Array (Name × String) := #[]
 
 def snakeCase (s : String) : String := Id.run do
@@ -126,6 +135,19 @@ def structIdent (ruby : String) : String := ruby.replace "::" "_"
 
 abbrev PubM := StateT Api CoreM
 
+def constPath (n : Name) : PubM (Option (List String)) := do
+  let rel := n.replacePrefix (← get).mod .anonymous
+  unless (← get).mod.isPrefixOf n && !rel.isAnonymous && !rel.isInternal do return none
+  let parts := rel.components.filterMap fun | .str .anonymous p => some p | _ => none
+  unless parts.length == rel.components.length do return none
+  return some (parts.map String.capitalize)
+
+def checkHelperName (decl : Name) (ruby : String) : PubM Unit := do
+  let a ← get
+  let taken := a.structs.map (fun s => (s.decl, s.ruby)) ++ a.variants.map fun v => (v.decl, v.ruby)
+  if let some (other, _) := taken.find? fun (_, r) => r != ruby && structIdent r == structIdent ruby then
+    throwError "`{decl}` and `{other}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
+
 -- Not a Data per constructor: an inductive whose constructors carry no fields is a plain set of
 -- names, which Ruby spells as Symbols.
 def pubEnum (env : Environment) (n : Name) : Option PubType := do
@@ -170,7 +192,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     return (← pubType t).bind fun | .option _ => none | e => some (.option e)
   | .const n [] =>
     if let some s ← pubStruct n then return some (.struct s.ruby)
-    return pubEnum (← getEnv) n
+    if let some e := pubEnum (← getEnv) n then return some e
+    return (← pubVariant n).map .struct
   | _ => return none
 
 -- Not exposing parameterized or proof-carrying structures yet: each needs its own Ruby mapping.
@@ -180,43 +203,71 @@ partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
   let some (.inductInfo i) := env.find? n | return none
   let [c] := i.ctors | return none
   unless i.numParams == 0 && i.numIndices == 0 && !i.isRec && isStructure env n do return none
-  let rel := n.replacePrefix (← get).mod .anonymous
-  unless (← get).mod.isPrefixOf n && !rel.isAnonymous && !rel.isInternal do return none
-  let parts := rel.components.filterMap fun | .str .anonymous p => some p | _ => none
-  unless parts.length == rel.components.length do return none
-  let path := parts.map String.capitalize
-  let ruby := "::".intercalate path
-  let some (.ctorInfo ci) := env.find? c | return none
-  let layout ← Compiler.LCNF.getCtorLayout c
+  let some path ← constPath n | return none
   let trivial := (← Compiler.LCNF.hasTrivialImpureStructure? n).isSome
+  pubCtor n c path trivial none
+
+-- Not one Data with optional fields: each constructor has its own fields, so each is its own class
+-- under a module named after the type.
+partial def pubVariant (n : Name) : PubM (Option String) := do
+  if let some v := (← get).variants.find? (·.decl == n) then return some v.ruby
+  let env ← getEnv
+  let some (.inductInfo i) := env.find? n | return none
+  unless i.numParams == 0 && i.numIndices == 0 && i.ctors.length > 1 && i.type != .sort .zero do
+    return none
+  let some path ← constPath n | return none
+  let ruby := "::".intercalate path
+  if let some other := (← get).variants.find? (·.ruby == ruby) then
+    throwError "`{n}` and `{other.decl}` both become the Ruby module `{ruby}`"
+  checkHelperName n ruby
+  -- Not after the constructors: a recursive field has to find its own type already there.
+  modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[] } }
+  let mut ctors := #[]
+  for c in i.ctors do
+    let .str _ short := c | return none
+    let some s ← pubCtor n c (path ++ [short.capitalize]) false (some ruby) | return none
+    ctors := ctors.push s.ruby
+  modify fun a =>
+    { a with variants := a.variants.map fun v => if v.decl == n then { v with ctors } else v }
+  return some ruby
+
+partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant : Option String) :
+    PubM (Option PubStruct) := do
+  let ruby := "::".intercalate path
+  let decl := if variant.isSome then c else n
+  let some (.ctorInfo ci) := (← getEnv).find? c | return none
+  let layout ← Compiler.LCNF.getCtorLayout c
   let mut fields := #[]
   let mut leanNames : Array (String × Name) := #[]
   let mut ty := ci.type
   for f in layout.fieldInfo do
     let .forallE b t body _ := ty | return none
     ty := body
-    unless !b.hasMacroScopes && !t.hasLooseBVars do return none
+    unless !t.hasLooseBVars do return none
+    -- Not skipping a constructor with unnamed fields (`| node : Tree → Tree`): they are common in
+    -- inductives, and a structure's fields are always named.
+    let b := if b.hasMacroScopes && variant.isSome then Name.mkSimple s!"arg{fields.size}" else b
+    unless !b.hasMacroScopes do return none
     let some fty ← pubType t | return none
     let name := snakeCase b.toString
-    unless isIdent name do throwError "`{n}`: field `{b}` cannot be a Ruby name (`{name}`); rename it"
+    unless isIdent name do throwError "`{decl}`: field `{b}` cannot be a Ruby name (`{name}`); rename it"
     if let some (_, other) := leanNames.find? (·.1 == name) then
-      throwError "`{n}`: fields `{other}` and `{b}` both become the Ruby field `{name}`"
+      throwError "`{decl}`: fields `{other}` and `{b}` both become the Ruby field `{name}`"
     if dataMethods.contains name then
-      throwError "`{n}`: field `{b}` would replace Data's `{name}` method in Ruby; rename it"
+      throwError "`{decl}`: field `{b}` would replace Data's `{name}` method in Ruby; rename it"
     leanNames := leanNames.push (name, b)
     let slot ← if trivial then pure (.obj 0) else
       match slotOf layout.ctorInfo f with
       | some s => pure s
       | none => return none
     fields := fields.push { name, ty := fty, slot }
-  unless path.all isConstName do throwError "`{n}` cannot be a Ruby constant name (`{ruby}`); rename it"
-  if let some c := path.head?.filter generatedConsts.contains then
-    throwError "`{n}` would clash with the generated `{c}` constant in Ruby; rename it"
+  unless path.all isConstName do throwError "`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
+  if let some g := path.head?.filter generatedConsts.contains then
+    throwError "`{n}` would clash with the generated `{g}` constant in Ruby; rename it"
   if let some other := (← get).structs.find? (·.ruby == ruby) then
-    throwError "`{n}` and `{other.decl}` both become the Ruby constant `{ruby}`"
-  if let some other := (← get).structs.find? (structIdent ·.ruby == structIdent ruby) then
-    throwError "`{n}` and `{other.decl}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
-  let s : PubStruct := { decl := n, ruby, fields, trivial }
+    throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+  checkHelperName decl ruby
+  let s : PubStruct := { decl, ruby, fields, trivial, tag := ci.cidx, variant }
   modify fun a => { a with structs := a.structs.push s }
   return some s
 end
@@ -410,10 +461,11 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let id := structIdent r
   let names := s.fields.map (·.name)
   let mut out := ""
+  let incl := match s.variant with | some v => s!"    include {v}\n" | none => ""
   if names.isEmpty then
-    out := s!"  {r} = Data.define\n"
+    out := if incl.isEmpty then s!"  {r} = Data.define\n" else s!"  {r} = Data.define do\n{incl}  end\n"
   else
-    out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n"
+    out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
     out := out ++ s!"    def initialize({", ".intercalate (names.map (· ++ ":")).toList})\n"
     for f in s.fields do
       out := out ++ f.ty.check mod f.name "      "
@@ -433,8 +485,8 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let objs := objs.qsort (·.1 < ·.1) |>.map (·.2)
   let scalars := s.fields.filterMap fun f => match f.slot with | .scalar k => some (k, field f) | _ => none
   if objs.isEmpty && scalars.isEmpty then
-    return out ++ s!"\n  private def encode_{id}(_v) = 0\n"
-  let ctor := s!"Lydite::Ctor.new(0, [{", ".intercalate objs.toList}])"
+    return out ++ s!"\n  private def encode_{id}(_v) = {s.tag}\n"
+  let ctor := s!"Lydite::Ctor.new({s.tag}, [{", ".intercalate objs.toList}])"
   if scalars.isEmpty then
     return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
   out := out ++ s!"\n  private def encode_{id}(v)\n    c = {ctor}\n"
@@ -442,10 +494,20 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     out := out ++ s!"    c.scalars[{k}] = {e}\n"
   return out ++ "    c\n  end\n"
 
+def PubVariant.ruby' (v : PubVariant) : String :=
+  let id := structIdent v.ruby
+  let decode := String.join (v.ctors.mapIdx fun i c => s!"    when {i} then decode_{structIdent c}(c)\n").toList
+  let encode := String.join (v.ctors.map fun c => s!"    when {c} then encode_{structIdent c}(v)\n").toList
+  s!"  private def decode_{id}(c)\n    case Lydite.tag(c)\n{decode}    end\n  end\n\n" ++
+    -- Not trusting `is_a?`: a caller's own class can include the module without being a constructor.
+    s!"  private def encode_{id}(v)\n    case v\n{encode}" ++
+    s!"    else raise ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"
+
 def Api.helpers (a : Api) : List Helper :=
   let types := a.structs.flatMap (·.fields.map (·.ty)) ++
     a.fns.flatMap fun f => f.params.map (·.ty) |>.push f.result
   (if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []) ++
+    (if a.variants.isEmpty then [] else [.tag]) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
@@ -469,10 +531,12 @@ def Api.containers (a : Api) : List String :=
 def Api.ruby (a : Api) : String :=
   String.join (a.containers.map (s!"\n  module {·}; end\n")) ++
   String.join (a.sortedStructs.map (fun s => "\n" ++ s.ruby' a.mod)).toList ++
+    String.join (a.variants.map (fun v => "\n" ++ v.ruby')).toList ++
     String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
 
 def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   let mut out := s!"{ind}class {s.ruby} < Data\n"
+  if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
   for f in s.fields do
     out := out ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
   let pos := ", ".intercalate (s.fields.map fun f => s!"{f.ty.rbs} {f.name}").toList

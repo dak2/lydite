@@ -540,6 +540,65 @@ def Span.shift (s : Span) (d : Nat) : Span := { s with range := (s.range.1 + d, 
 
 end Tuples
 
+namespace Variants
+
+inductive Expr where
+  | num : Int → Expr
+  | add : Expr → Expr → Expr
+  | neg (e : Expr)
+  | sum (terms : List Expr)
+
+def Expr.eval : Expr → Int
+  | .num n => n
+  | .add a b => a.eval + b.eval
+  | .neg e => -e.eval
+  | .sum ts => ts.foldl (fun n t => n + t.eval) 0
+
+def Expr.double (e : Expr) : Expr := .add e e
+
+inductive Event where
+  | key (code : UInt8) (shift : Bool)
+  | text (s : String) (at_ : Option Nat)
+  | quit
+
+def Event.describe : Event → String
+  | .key c s => s!"key {c} {s}"
+  | .text s p => s!"text {s} {p.getD 0}"
+  | .quit => "quit"
+
+def Event.upper : Event → Event
+  | .key c _ => .key c true
+  | e => e
+
+def firstQuit (es : Array Event) : Option Nat := es.findIdx? fun | .quit => true | _ => false
+
+structure Log where
+  last : Event
+  shapes : List Shape
+
+def Log.area (l : Log) : Nat := l.shapes.foldl (fun n s => n + s.area) 0
+
+inductive Half where
+  | whole (n : Nat)
+  | part (f : Float)
+
+def Half.count : Half → Nat
+  | .whole n => n
+  | .part _ => 0
+
+def Half.next (h : Half) : Nat := h.count + 1
+
+inductive Pair.Kind where
+  | one (n : Nat)
+  | none
+
+structure Pair_Kind where
+  n : Nat
+
+def bothKinds (k : Pair.Kind) (s : Pair_Kind) : Nat := match k with | .one n => n + s.n | .none => s.n
+
+end Variants
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0

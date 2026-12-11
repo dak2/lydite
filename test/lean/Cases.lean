@@ -992,6 +992,8 @@ def cases : List Case := [
 -- Not differential: these test the public layer, in public_test.rb.
 def publicRoots : List Name :=
   [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap, ``Shop.Account.deposit, ``Shop.inner.Tag.next, ``Order.total, ``Strings.Person.rename, ``Strings.controls,
+   ``Variants.Expr.eval, ``Variants.Expr.double, ``Variants.Event.describe, ``Variants.Event.upper,
+   ``Variants.firstQuit, ``Variants.Log.area,
    ``Tuples.swap, ``Tuples.rotate, ``Tuples.leftNested, ``Tuples.minMax, ``Tuples.total, ``Tuples.zipped, ``Tuples.mixed, ``Tuples.middle,
    ``Tuples.Span.width, ``Tuples.Span.shift,
    ``Enums.Level.raise, ``Enums.rank, ``Enums.order, ``Enums.flip, ``Enums.tops, ``Enums.maybe, ``Enums.Task.escalate, ``Enums.Odd.id, ``Enums.Only.same, ``Enums.Only.pick,
