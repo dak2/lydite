@@ -447,6 +447,45 @@ def checked (n : Nat) : Nat := if n > 3 then panic! "too big" else n
 
 end Strings
 
+namespace Owned
+
+def fork (s : String) : String :=
+  let a := s.push 'x'
+  let b := s.push 'y'
+  a ++ b ++ s
+
+def forkAppend (s t : String) : String := (s ++ t) ++ (s ++ "|") ++ s
+
+def forkSet (s : String) : String := String.Pos.Raw.set s 0 'X' ++ String.Pos.Raw.set s 0 'Y' ++ s
+
+def selfAppend (s : String) : String := let t := s.push '-'; t ++ t
+
+def literal (n : Nat) : String := (List.range n).foldl (fun acc _ => acc.push 'a') "lit" ++ "lit"
+
+@[noinline] def callTwice (f : Char → String) : String := f 'x' ++ f 'y'
+
+def captured (s : String) : String :=
+  let t := s.push '.'
+  callTwice fun c => t.push c
+
+def element (xs : Array String) : String := xs[0]!.push 'x' ++ xs[0]! ++ (xs.map (·.push '!'))[0]!
+
+def field (p : String × Nat) : String := p.1.push 'x' ++ p.1.push 'y'
+
+def stock : Array String := #["ab", "cd"].map (·.push '!')
+
+def stockFrom (n : Nat) : Array String := if n == 0 then stock else #[]
+
+def stockGrown (c : Char) : String := stock[0]!.push c ++ stock[0]!
+
+def digits (n : Nat) (c : Char) : String := (toString n).push c ++ toString n
+
+def join (s t : String) : String := s ++ t
+
+def mapped (s : String) : String := s.map fun c => if c == 'a' then '語' else if c == 'é' then 'É' else c.toUpper
+
+end Owned
+
 namespace Text
 
 def upper (s : String) : String := s.toUpper

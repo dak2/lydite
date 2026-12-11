@@ -171,6 +171,23 @@ class CompileTest < Minitest::Test
     assert_raises(IndexError) { Fixture.l_Fixture_Arrays_setAt([1, 2], 2, 0) }
   end
 
+  def test_string_argument_is_updated_only_when_not_frozen
+    require File.join(OUT_DIR, "fixture.rb")
+    owned = +"ab"
+    assert_same owned, Fixture.l_Fixture_Strings_exclaim(owned, 99)
+    assert_equal "abc!", owned
+    assert_same owned, Fixture.l_Fixture_Owned_join(owned, "語")
+    assert_same owned, Fixture.l_Fixture_Text_rawSet(owned, 0, 65)
+    assert_equal "Abc!語", owned
+    assert_equal "語bc!語", Fixture.l_Fixture_Text_rawSet(owned, 0, 0x8a9e)
+    assert_equal "Abc!e", Fixture.l_Fixture_Text_rawSet(owned, 4, 101)
+    shared = "ab".freeze
+    assert_equal "abc!", Fixture.l_Fixture_Strings_exclaim(shared, 99)
+    assert_equal "abab", Fixture.l_Fixture_Owned_join(shared, shared)
+    assert_equal "Ab", Fixture.l_Fixture_Text_rawSet(shared, 0, 65)
+    assert_equal "ab", shared
+  end
+
   def test_array_argument_is_updated_only_when_not_frozen
     require File.join(OUT_DIR, "fixture.rb")
     shared = [1, 2].freeze

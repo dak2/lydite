@@ -342,6 +342,27 @@ def textCases : List Case := [
   ⟨``Text.rawSet, [v "aé日🎉z", v 11, v 'x'], v (Text.rawSet "aé日🎉z" 11 'x')⟩
 ]
 
+def ownedCases : List Case := [
+  ⟨``Owned.fork, [v "ab"], v (Owned.fork "ab")⟩,
+  ⟨``Owned.fork, [v ""], v (Owned.fork "")⟩,
+  ⟨``Owned.forkAppend, [v "ab", v "語"], v (Owned.forkAppend "ab" "語")⟩,
+  ⟨``Owned.forkSet, [v "語b"], v (Owned.forkSet "語b")⟩,
+  ⟨``Owned.forkSet, [v "ab"], v (Owned.forkSet "ab")⟩,
+  ⟨``Owned.selfAppend, [v "ab"], v (Owned.selfAppend "ab")⟩,
+  ⟨``Owned.literal, [v 3], v (Owned.literal 3)⟩,
+  ⟨``Owned.literal, [v 0], v (Owned.literal 0)⟩,
+  ⟨``Owned.captured, [v "ab"], v (Owned.captured "ab")⟩,
+  ⟨``Owned.element, [v (#["ab", "c"] : Array String)], v (Owned.element #["ab", "c"])⟩,
+  ⟨``Owned.field, [v (("ab", 1) : String × Nat)], v (Owned.field ("ab", 1))⟩,
+  ⟨``Owned.stockGrown, [v 'x'], v (Owned.stockGrown 'x')⟩,
+  ⟨``Owned.stockGrown, [v 'y'], v (Owned.stockGrown 'y')⟩,
+  ⟨``Owned.stockFrom, [v 0], v (Owned.stockFrom 0)⟩,
+  ⟨``Owned.digits, [v 12, v '語'], v (Owned.digits 12 '語')⟩,
+  ⟨``Owned.mapped, [v "banana é語"], v (Owned.mapped "banana é語")⟩,
+  ⟨``Owned.join, [v "ab", v "語"], v (Owned.join "ab" "語")⟩,
+  ⟨``Owned.mapped, [v ""], v (Owned.mapped "")⟩
+]
+
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
   ⟨``Maps.squares, [v ([] : List Nat)], v (Maps.squares ([] : List Nat))⟩,
@@ -1006,6 +1027,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ mapCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
