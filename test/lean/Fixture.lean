@@ -799,6 +799,33 @@ def empty (i : Fin 0) : Nat := i.val
 
 end Fins
 
+namespace Proofs
+
+abbrev PosNat := { n : Nat // n > 0 }
+def Even := { n : Nat // n % 2 = 0 }
+
+def pred (n : PosNat) : Nat := n.val - 1
+def name (s : { s : String // s.length ≤ 3 ∧ s ≠ "" }) : String := s.val ++ "!"
+def sorted (xs : { xs : Array Nat // xs.size ≥ 2 }) : Nat := xs.val[0]! + xs.val[1]!
+def mk (n : Nat) : PosNat := ⟨n + 1, Nat.succ_pos n⟩
+def total (ns : List PosNat) (extra : Option PosNat) : Nat := ns.foldl (· + ·.val) (extra.map (·.val) |>.getD 0)
+def both (a b : PosNat) : PosNat := ⟨a.val + b.val, Nat.add_pos_left a.property _⟩
+def Odd (n : Nat) : Prop := n % 2 = 1
+noncomputable instance : DecidablePred Odd := fun _ => Classical.propDecidable _
+def noncomputableCheck (n : { n : Nat // Odd n }) : Nat := n.val
+def long (n : { n : Nat // n > 0 ∧ n < 1000000000000 ∧ n % 2 = 0 ∧ n % 3 = 0 ∧ n % 5 = 0 ∧ n % 7 = 0 ∧ n % 11 = 0 ∧ n % 13 = 0 ∧ n % 17 = 0 }) : Nat := n.val
+def hidden (e : Even) : Nat := e.val
+
+structure Stock where
+  item : String
+  count : PosNat
+  sizes : List { n : Nat // n < 5 }
+
+def Stock.take (s : Stock) : Stock := { s with count := ⟨s.count.val + 1, Nat.succ_pos _⟩, sizes := s.sizes.drop 1 }
+def undecidable (f : { n : Nat // ∀ m, m + n ≥ n }) : Nat := f.val
+
+end Proofs
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0

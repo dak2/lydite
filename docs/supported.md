@@ -16,6 +16,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Int` | `Integer` | `Integer` | |
 | `UInt8` `UInt16` `UInt32` `UInt64` `USize` | `Integer` | `Integer` | in range; `USize` is 64 bits everywhere |
 | `Fin n` | `Integer` | `Integer` | in `0...n`; `n` must be a number known at compile time |
+| `{ x : α // p x }` | the `α` value | as `α` | as `α`, then `p x` by running its `Decidable` instance; without one the function stays internal |
 | `Float` | `Float` | `Float` | a Float; an Integer is rejected |
 | `Bool` | `true` / `false` | `bool` | |
 | `String` | `String` | `String` | valid UTF-8 |
@@ -49,4 +50,4 @@ Beyond the public types, compiled code may use closures, `Std.HashMap`, `Std.Has
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `Subtype` and structures with proof fields, type parameters on structures, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, structures with proof fields, type parameters on structures, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

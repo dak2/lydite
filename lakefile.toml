@@ -11,3 +11,4 @@ name = "Lydite"
 [[lean_exe]]
 name = "lydite"
 root = "Main"
+supportInterpreter = true
