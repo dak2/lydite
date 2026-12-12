@@ -5,27 +5,34 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain
-  | closure | apply | thunk | stream | ref
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata
   deriving BEq, Repr
 
+def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
+
 namespace Helper
+
+-- Not literal numbers: constructor tags and scalar slots are Lean's, read from Lean here.
+def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain,
-   .closure, .apply, .thunk, .stream, .ref]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
   | .thunk => [.apply]
-  | .stream => [.ctor, .closure]
+  | .stream => [.ctor, .closure, .getLine]
+  | .getLine | .io => [.ctor]
+  | .metadata => [.io]
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .apply]
   | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref | .handle => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -205,14 +212,67 @@ def code : Helper → String
         Closure.new(->(_) { io.flush; ok.() }, 1, []),
         Closure.new(->(n, _) { ok.((io.read(n) || \"\").b) }, 2, []),
         Closure.new(->(bytes, _) { io.write(bytes); ok.() }, 2, []),
-        # Not handing over any bytes read: Lean code relies on a String being valid UTF-8.
-        Closure.new(lambda { |_|
-          line = (io.gets || \"\").dup.force_encoding(Encoding::UTF_8)
-          line.valid_encoding? ? ok.(line) : Ctor.new(1, [Ctor.new(" ++ toString (IO.userError "").ctorIdx ++ ", [\"invalid UTF-8 encoding\"])])
-        }, 1, []),
+        Closure.new(->(_) { get_line(io) }, 1, []),
         Closure.new(->(s, _) { io.write(s); ok.() }, 2, []),
         Closure.new(->(_) { io.tty? ? 1 : 0 }, 1, [])
       ])
+    end
+"
+  -- Not handing over any bytes read: Lean code relies on a String being valid UTF-8.
+  | .getLine => "    def get_line(io)
+      line = (io.gets || \"\").dup.force_encoding(::Encoding::UTF_8)
+      line.valid_encoding? ? Ctor.new(0, [line]) : Ctor.new(1, [Ctor.new(" ++ errorTag (.userError "") ++ ", [\"invalid UTF-8 encoding\"])])
+    end
+"
+  -- Not one kind for every failure: Lean code matches on the constructors of `IO.Error`.
+  | .io => "    def io(path = nil)
+      Ctor.new(0, [yield])
+    rescue ::SystemCallError, ::IOError => e
+      Ctor.new(1, [io_error(e, path)])
+    end
+
+    def io_error(e, path)
+      return Ctor.new(" ++ errorTag (.userError "") ++ ", [e.message]) unless e.is_a?(::SystemCallError) && e.errno
+
+      details = e.class.new.message
+      file = path ? Ctor.new(1, [path.dup]) : 0
+      tag, objs =
+        case e
+        when ::Errno::ENOENT then path ? [" ++ errorTag (.noFileOrDirectory "" 0 "") ++ ", [path.dup, details]] : [" ++ errorTag (.noSuchThing none 0 "") ++ ", [0, details]]
+        when ::Errno::EEXIST then [" ++ errorTag (.alreadyExists none 0 "") ++ ", [file, details]]
+        when ::Errno::EACCES, ::Errno::EPERM then [" ++ errorTag (.permissionDenied none 0 "") ++ ", [file, details]]
+        when ::Errno::EISDIR, ::Errno::ENOTDIR then [" ++ errorTag (.inappropriateType none 0 "") ++ ", [file, details]]
+        when ::Errno::EINVAL then [" ++ errorTag (.invalidArgument none 0 "") ++ ", [file, details]]
+        when ::Errno::ENOSPC, ::Errno::EMFILE, ::Errno::ENFILE then [" ++ errorTag (.resourceExhausted none 0 "") ++ ", [file, details]]
+        when ::Errno::ENOTEMPTY then [" ++ errorTag (.unsatisfiedConstraints 0 "") ++ ", [details]]
+        else [" ++ errorTag (.otherError 0 "") ++ ", [details]]
+        end
+      Ctor.new(tag, objs).tap { |c| c.scalars[objs.size * " ++ toString (scalarKey 1 0) ++ "] = e.errno }
+    end
+"
+  | .handle => "    class Handle
+      attr_reader :io
+
+      # Not buffered: Lean closes a file when the last reference goes, Ruby only at a later GC.
+      def initialize(path, mode)
+        @io = ::File.open(path, mode)
+        @io.sync = true
+      end
+
+      # Not freezing: `freeze` marks a value as shared, and a frozen File cannot be read or written.
+      def freeze = self
+    end
+"
+  | .metadata => "    def metadata(path, follow)
+      io(path) do
+        stat = follow ? ::File.stat(path) : ::File.lstat(path)
+        time = ->(t) { Ctor.new(0, [t.to_i]).tap { |c| c.scalars[" ++ toString (scalarKey 1 0) ++ "] = t.nsec } }
+        Ctor.new(0, [time.(stat.atime), time.(stat.mtime)]).tap do |m|
+          m.scalars[" ++ toString (scalarKey 2 0) ++ "] = stat.size
+          m.scalars[" ++ toString (scalarKey 2 8) ++ "] = stat.nlink
+          m.scalars[" ++ toString (scalarKey 2 16) ++ "] = stat.directory? ? 0 : stat.file? ? 1 : stat.symlink? ? 2 : 3
+        end
+      end
     end
 "
   | .ref => "    class Ref

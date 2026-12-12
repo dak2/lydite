@@ -43,15 +43,17 @@ Arrays and Strings are copied in both directions. A `Data` holds frozen copies o
 
 ## Inside functions
 
-Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `IO.println`/`IO.print`/`IO.eprintln` and the standard streams (Ruby's `$stdout`, `$stderr`, `$stdin`), `IO.Ref`/`ST.Ref`, `runST`, `IO.monoMsNow`, `try`/`catch`, `toString`, `s!"..."` and `panic!`.
+Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `IO.println`/`IO.print`/`IO.eprintln` and the standard streams (Ruby's `$stdout`, `$stderr`, `$stdin`), `IO.Ref`/`ST.Ref`, `runST`, `IO.monoMsNow`, files and directories (`IO.FS.readFile`, `writeFile`, `lines`, `Handle`, `withFile`, `readDir`, `createDir`, `removeFile`, `rename`, `metadata`, `pathExists`), `IO.getEnv`, `IO.currentDir`, `IO.sleep`, `IO.Process.exit`, `dbgTrace`, `try`/`catch`, `toString`, `s!"..."` and `panic!`.
 
 ## Differences from native Lean
 
 - `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value. `ByteArray.get!` raises `IndexError` too, where native Lean returns 0 without a message.
+- A file is written without buffering and closed when Ruby collects it, not when Lean's last reference goes.
+- A failed system call becomes the `IO.Error` constructor for the common error numbers (`ENOENT`, `EEXIST`, `EACCES`, `EPERM`, `EISDIR`, `ENOTDIR`, `EINVAL`, `ENOSPC`, `EMFILE`, `ENOTEMPTY`) and `otherError` for the rest.
 - A Ruby exception from a stream (a closed `$stdout`) is not an `IO.Error`: Lean's `try`/`catch` does not see it. The same holds for a panic, which also skips `finally` blocks; native Lean continues and runs them.
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
 - Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `FloatArray`, files, environment variables, processes, tasks, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, `FloatArray`, signed fixed-width integers (`Int8`..`Int64`), child processes, tasks, file locks, `IO.rand`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
