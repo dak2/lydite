@@ -441,6 +441,28 @@ class PublicTest < Minitest::Test
     assert_match "a must be a Float, got 1", error.message
   end
 
+  def test_fin_is_a_range_checked_integer
+    assert_equal 0, Fixture.fins_next(9)
+    assert_equal "c", Fixture.fins_pick(%w[a b c], 2)
+    assert_equal 0, Fixture.fins_later(23)
+    assert_equal 4, Fixture.fins_later(5, 23)
+    assert_equal 5, Fixture.fins_computed(5)
+    assert_equal 6, Fixture.fins_all([3, 3, 0])
+    assert_equal 4, Fixture.fins_last
+    slot = Fixture.fins_slot_shift(Fixture::Fins::Slot.new(day: 6, hour: 5))
+    assert_equal [0, 4], [slot.day, slot.hour]
+    { -> { Fixture.fins_next(10) } => "i must be an Integer in 0...10 (Fin 10), got 10",
+      -> { Fixture.fins_next(-1) } => "i must be an Integer in 0...10 (Fin 10), got -1",
+      -> { Fixture.fins_next(1.0) } => "i must be an Integer in 0...10 (Fin 10), got 1.0",
+      -> { Fixture.fins_later(0, 24) } => "by_ must be an Integer in 0...24 (Fin 24), got 24",
+      -> { Fixture.fins_computed(6) } => "i must be an Integer in 0...6 (Fin 6), got 6",
+      -> { Fixture.fins_all([0, 4]) } => "is[1] must be an Integer in 0...4 (Fin 4), got 4",
+      -> { Fixture.fins_empty(0) } => "i must be an Integer in 0...0 (Fin 0), got 0",
+      -> { Fixture::Fins::Slot.new(day: 7, hour: 0) } => "day must be an Integer in 0...7 (Fin 7), got 7" }.each do |call, message|
+      assert_match message, assert_raises(ArgumentError, &call).message
+    end
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5
@@ -587,6 +609,7 @@ class PublicTest < Minitest::Test
     methods = members.grep(RBS::AST::Members::MethodDefinition).to_h { [_1.name, _1.overloads.first.method_type.to_s] }
     assert_equal "(Integer a, Integer b) -> Integer", methods[:add]
     assert_equal "(bool a, bool b) -> bool", methods[:both]
+    assert_equal "(Integer h, ?Integer by_) -> Integer", methods[:fins_later]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
     assert_equal "(Array[Integer?] xs) -> Array[Integer]", methods[:containers_firsts]
     assert_equal "(Integer n, ?Integer? by_) -> Integer", methods[:containers_bump]

@@ -8,6 +8,7 @@ namespace Lydite
 inductive PubType where
   | nat | int | bool | string | char | unit | float
   | uint (lean : String) (bits : Nat)
+  | fin (bound : Nat)
   | struct (ruby : String)
   | enum (lean : String) (syms : List String)
   | option (elem : PubType)
@@ -24,7 +25,7 @@ def PubType.arity : PubType → Nat
 
 def PubType.rbs (t : PubType) (tail := false) : String :=
   match t with
-  | .nat | .int | .uint .. => "Integer"
+  | .nat | .int | .uint .. | .fin _ => "Integer"
   | .string | .char => "String"
   | .bool => "bool"
   | .unit => "nil"
@@ -152,6 +153,11 @@ def checkHelperName (decl : Name) (ruby : String) : PubM Unit := do
   if let some (other, _) := taken.find? fun (_, r) => r != ruby && structIdent r == structIdent ruby then
     throwError "`{decl}` and `{other}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
 
+def natValue? (e : Expr) : MetaM (Option Nat) := do
+  if let .lit (.natVal n) ← Meta.whnf e then return some n
+  -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
+  Meta.evalNat e
+
 -- Not `whnf`: only an `abbrev` is another name for its type; a plain `def` is meant to hide it.
 def unfoldAbbrev (ty : Expr) : PubM Expr := (Meta.whnfR ty).run'
 
@@ -189,6 +195,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``USize [] => return some (.uint "USize" 64)
   | .const ``Bool [] => return some .bool
   | .const ``Float [] => return some .float
+  -- Not a bound that depends on an argument: the entry check needs a number known at compile time.
+  | .app (.const ``Fin _) n => return (← try (natValue? n).run' catch _ => pure none).map .fin
   | .const ``Unit [] | .const ``PUnit _ => return some .unit
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
@@ -295,19 +303,16 @@ def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
 
 -- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
 def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
-  let natLit (e : Expr) : MetaM (Option Nat) := do
-    if let .lit (.natVal n) ← Meta.whnf e then return some n
-    -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
-    Meta.evalNat e
   -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
   try
     match pt with
-    | .nat => return (← natLit e).map toString
-    | .uint l _ => return (← natLit (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
+    | .nat => return (← natValue? e).map toString
+    | .uint l _ => return (← natValue? (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
+    | .fin _ => return (← natValue? (← Meta.mkAppM ``Fin.val #[e])).map toString
     | .int =>
       match_expr ← Meta.whnf e with
-      | Int.ofNat a => return (← natLit a).map toString
-      | Int.negSucc a => return (← natLit a).map fun n => s!"-{n + 1}"
+      | Int.ofNat a => return (← natValue? a).map toString
+      | Int.negSucc a => return (← natValue? a).map fun n => s!"-{n + 1}"
       | _ => return none
     | .bool =>
       let e ← Meta.whnf e
@@ -321,7 +326,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .string =>
       let .lit (.strVal v) ← Meta.whnf e | return none
       return some (rubyStr v)
-    | .char => return (← natLit (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
+    | .char => return (← natValue? (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
     | .float | .struct _ | .list _ | .array _ | .prod .. => return none
   catch _ => return none
 
@@ -403,6 +408,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .string => fail s!"{v}.is_a?(String) && {utf8 v}" "a valid UTF-8 String"
   | .char => fail s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
   | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
+  | .fin n => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
@@ -426,7 +432,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v | .float, v => v
+  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
@@ -450,7 +456,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v | .float, v => v
+  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
   | .string, v => s!"{v}.dup"
