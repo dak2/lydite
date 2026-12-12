@@ -136,6 +136,25 @@ def byteArrayExterns : List Extern :=
     ext "lean_string_from_utf8_unchecked" utf8,
     ext "lean_string_validate_utf8" s!"{utf8}.valid_encoding? ? 1 : 0" ]
 
+-- Not `STDOUT`: `$stdout` is what Ruby code redirects, so Lean's output follows it.
+def ioExterns : List Extern :=
+  [ ext "lean_get_stdout" "Lydite.stream($stdout)" [.stream],
+    ext "lean_get_stderr" "Lydite.stream($stderr)" [.stream],
+    ext "lean_get_stdin" "Lydite.stream($stdin)" [.stream],
+    -- Not a value: the world `runST` starts from carries nothing.
+    ext "lean_void_mk" "nil",
+    ext "lean_st_mk_ref" "Lydite::Ref.new(#1)" [.ref],
+    -- Not the bare value: the reference keeps it too, so it is shared from here on.
+    ext "lean_st_ref_get" "#1.value.freeze" [.ref],
+    ext "lean_st_ref_set" "#1.put(#2)" [.ref],
+    ext "lean_st_ref_swap" "#1.swap(#2)" [.ref],
+    -- Not frozen: `take` hands the value over, which lets `modify` update it in place.
+    ext "lean_st_ref_take" "#1.swap(nil)" [.ref],
+    ext "lean_st_ref_put" "#1.put(#2)" [.ref],
+    ext "lean_st_ref_ptr_eq" "#1.equal?(#2) ? 1 : 0",
+    ext "lean_io_mono_ms_now" "Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)",
+    ext "lean_io_mono_nanos_now" "Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)" ]
+
 def externs : List Extern := [
   ext "lean_nat_add" "#1 + #2",
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
@@ -235,7 +254,7 @@ def externs : List Extern := [
   ext "lean_thunk_pure" "Lydite::Thunk.new(nil, #1.freeze)" [.thunk],
   ext "lean_thunk_get_own" "#1.get" [.thunk]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
 

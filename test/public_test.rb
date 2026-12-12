@@ -586,6 +586,32 @@ class PublicTest < Minitest::Test
     assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.bytes_join: (String a, String b) -> String"
   end
 
+  def test_io_function_runs_when_called_and_raises_on_failure
+    assert_output("hello wörld\n") { assert_nil Fixture.effects_hello("wörld") }
+    assert_output("0 1 2 ", "done\n") { assert_equal 3, Fixture.effects_count(3) }
+    assert_equal 2, Fixture.effects_checked(2)
+    assert_output("caught one\n") { assert_equal 100, Fixture.effects_checked(1) }
+    assert_equal "zero", assert_raises(IOError) { Fixture.effects_checked(0) }.message
+    assert_equal [0, 1, 2, 0, 1, 2, 99], Fixture.effects_counter(3)
+    assert_equal true, Fixture.effects_elapsed
+    assert_equal 42, Fixture.effects_parse("42")
+    error = assert_raises(Fixture::Lydite::Error) { Fixture.effects_parse("x") }
+    assert_equal "not a number: x", error.value
+    assert_equal 8, Fixture.effects_via_alias(7)
+    assert_output("a\n") { assert_equal Fixture::Effects::Report.new(lines: 1, ok: true), Fixture.effects_report(["a"], true) }
+    assert_output("") { assert_equal 2, Fixture.effects_report(%w[a b]).lines }
+    assert_equal [255, 0], capture_io { Fixture.effects_bytes("\xFF\x00".b) }.first.bytes
+    stdin = $stdin
+    $stdin = StringIO.new("héllo\nrest\n")
+    assert_equal ["HéLLO", ""], [Fixture.effects_echo, ($stdin.read; Fixture.effects_echo)]
+    $stdin = StringIO.new("b\xFF\n")
+    assert_equal "invalid UTF-8 encoding", assert_raises(IOError) { Fixture.effects_echo }.message
+    assert_equal Fixture::Effects::IOError.new(code: 3), Fixture.effects_missing(3)
+    assert_match "no such file or directory", assert_raises(::IOError) { Fixture.effects_missing(0) }.message
+  ensure
+    $stdin = stdin if stdin
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5

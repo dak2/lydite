@@ -86,6 +86,11 @@ structure PubParam where
   ty : PubType
   default : Option String := none
 
+-- Not a flag: an `IO` function takes the world and wraps its result only when it can fail.
+inductive Effect where
+  | pure | base | eio | io
+  deriving BEq, Inhabited
+
 structure PubFn where
   decl : Name
   name : String
@@ -93,6 +98,7 @@ structure PubFn where
   result : PubType
   -- Not part of `result`: Ruby reports a failure by raising, so `Except ε α` returns α or raises ε.
   error : Option PubType := none
+  effect : Effect := .pure
 
 structure Api where
   mod : Name
@@ -507,7 +513,7 @@ def dropDependentDefaults (ty : Expr) : Expr :=
     if e.isAppOfArity ``optParam 2 && e.appArg!.hasLooseBVars then some e.appFn!.appArg! else none
 
 partial def signature (ty : Expr) (params : Array PubParam := #[]) :
-    PubM (Except String (Array PubParam × PubType × Option PubType)) := do
+    PubM (Except String (Array PubParam × PubType × Option PubType × Effect)) := do
   match ty with
   | .forallE n t b bi =>
     let n' := n.eraseMacroScopes
@@ -521,14 +527,24 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
   | .app (.app (.const ``Except _) e) t =>
     let some error ← pubType e | return .error (← notPublic "error type" e)
     let some result ← pubType t | return .error (← notPublic "result type" t)
-    return .ok (trailingDefaults params, result, some error)
+    return .ok (trailingDefaults params, result, some error, .pure)
+  | .app (.const ``BaseIO _) t =>
+    let some result ← pubType t | return .error (← notPublic "result type" t)
+    return .ok (trailingDefaults params, result, none, .base)
+  | .app (.app (.const ``EIO _) e) t =>
+    let some result ← pubType t | return .error (← notPublic "result type" t)
+    -- Not a public `IO.Error`: Ruby has `IOError` for it, raised with Lean's message.
+    if e.isConstOf ``IO.Error then return .ok (trailingDefaults params, result, none, .io)
+    let some error ← pubType e | return .error (← notPublic "error type" e)
+    return .ok (trailingDefaults params, result, some error, .eio)
   | t =>
     -- Not `pubType` alone: an abbreviation may stand for `Except ε α` or for more parameters.
     let unfolded ← unfoldAbbrev t
-    if unfolded != t && (unfolded.isForall || unfolded.isAppOfArity ``Except 2) then
+    if unfolded != t && (unfolded.isForall || unfolded.isAppOfArity ``Except 2 || unfolded.isAppOfArity ``EIO 2 ||
+        unfolded.isAppOfArity ``BaseIO 1) then
       return ← signature unfolded params
     let some result ← pubType t | return .error (← notPublic "result type" t)
-    return .ok (trailingDefaults params, result, none)
+    return .ok (trailingDefaults params, result, none, .pure)
 
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
 def publicApi (mod : Name) (roots : Array Name) : CoreM (Api × Environment) := do
@@ -536,7 +552,7 @@ def publicApi (mod : Name) (roots : Array Name) : CoreM (Api × Environment) := 
     for r in roots do
       let some info := (← getEnv).find? r | continue
       let saved ← get
-      let (params, result, error) ← match ← signature (dropDependentDefaults info.type) with
+      let (params, result, error, effect) ← match ← signature (dropDependentDefaults info.type) with
         | .ok sig => pure sig
         | .error why =>
           set { saved with skipped := saved.skipped.push (r, why) }
@@ -548,8 +564,12 @@ def publicApi (mod : Name) (roots : Array Name) : CoreM (Api × Environment) := 
         throwError "`{r}` would replace the module's `{name}` method in Ruby; rename it"
       if let some other := (← get).fns.find? (·.name == name) then
         throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
-      modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error } }
+      modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect } }
   return ((← run.run { mod }).2, ← getEnv)
+
+-- Not only the listed roots: a raised `IO.Error` is turned into its message by Lean's own function.
+def Api.roots (a : Api) : Array Name :=
+  a.checks.map (·.2) ++ if a.fns.any (·.effect == .io) then #[``IO.Error.toString] else #[]
 
 def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
 
@@ -747,12 +767,20 @@ def Api.helpers (a : Api) : List Helper :=
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
-  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map fun p => p.ty.toLean p.name).toList})"
+  -- Not without the world: an `IO` function takes it as its last argument.
+  let world := if f.effect == .pure then #[] else #["nil"]
+  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map (fun p => p.ty.toLean p.name) ++ world).toList})"
+  let unit (v : String) := if f.result matches .unit then "nil" else f.result.ofLean v
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
-  let body := match f.error with
+  let body := match f.effect, f.error with
+    -- Not a bare `IOError`: a structure of the module may have that name.
+    | .io, _ =>
+      s!"    {call}.then do |r|\n      raise ::IOError, {(``IO.Error.toString).mangle}(r.objs[0]) if r.tag == 1\n\n      {unit "r.objs[0]"}\n    end\n"
+    | .eio, some e =>
+      s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 1\n\n      {unit "r.objs[0]"}\n    end\n"
     -- Not `nil` alone: the call that yields the unit still has to run.
-    | none => if f.result matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
-    | some e =>
+    | _, none => if f.result matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
+    | _, some e =>
       -- Not a local variable: it could take the name of a parameter.
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 0\n\n" ++
         s!"      {f.result.ofLean "r.objs[0]"}\n    end\n"

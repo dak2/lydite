@@ -37,7 +37,7 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let (api, env) ← try (Lydite.publicApi mod roots).toIO' { fileName := "", fileMap := default } { env }
     catch e => IO.eprintln s!"lydite: {e}"; return 1
   let result := do
-    let src ← Lydite.collect env (roots ++ api.checks.map Prod.snd) >>= (Lydite.emitModule mod roots · api)
+    let src ← Lydite.collect env (roots ++ api.roots) >>= (Lydite.emitModule mod roots · api)
     return (src, Lydite.emitRbs api)
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
