@@ -2,7 +2,7 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | listOf | arrayOf | own | some | panic
+  | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash
   | closure | apply
   deriving BEq, Repr
@@ -10,7 +10,7 @@ inductive Helper where
 namespace Helper
 
 def all : List Helper :=
-  [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .charStart, .charAt, .nextPos,
+  [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .closure, .apply]
 
 def deps : Helper → List Helper
@@ -19,7 +19,7 @@ def deps : Helper → List Helper
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
-  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .charStart | .prevPos | .stringHash | .mixHash => []
+  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -66,6 +66,16 @@ def code : Helper → String
   | .some => "    def some(o) = o.is_a?(Integer) ? nil : o.objs[0]
 "
   | .panic => "    class Panic < StandardError; end
+"
+  -- Not the value as the message alone: a caller needs the `Except` error itself, which may be a Data.
+  | .error => "    class Error < StandardError
+      attr_reader :value
+
+      def initialize(value)
+        @value = value
+        super(value.is_a?(String) ? value : value.inspect)
+      end
+    end
 "
   | .charStart => "    def char_start?(s, i) = i < s.bytesize && s.getbyte(i) & 0xC0 != 0x80
 "

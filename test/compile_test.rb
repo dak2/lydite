@@ -152,6 +152,13 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Variants.Half.next` gets no public method: parameter `h` of type `Fixture.Variants.Half`", out
   end
 
+  def test_except_with_a_non_public_error_stays_internal
+    out, status = compile("Fixture.Errors.badError", "Fixture.Errors.nested")
+    assert status.success?, out
+    assert_match "`Fixture.Errors.badError` gets no public method: error type `Option (Option Nat)` is not a public type yet", out
+    assert_match "`Fixture.Errors.nested` gets no public method: result type `Except String Nat` is not a public type yet", out
+  end
+
   def test_initialize_constant_fails
     out, status = compile("Fixture.Unsupported.useCounter")
     refute status.success?

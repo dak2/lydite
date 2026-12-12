@@ -365,6 +365,31 @@ class PublicTest < Minitest::Test
     assert_equal 4, Fixture.variants_log_area(log)
   end
 
+  def test_except_returns_the_value_or_raises
+    assert_equal 42, Fixture.errors_parse("42")
+    error = assert_raises(Fixture::Lydite::Error) { Fixture.errors_parse("4x") }
+    assert_equal "not a number: 4x", error.message
+    assert_equal "not a number: 4x", error.value
+    assert_kind_of StandardError, error
+    assert_equal 6, Fixture.errors_sum_all(%w[1 2 3])
+    assert_raises(Fixture::Lydite::Error) { Fixture.errors_sum_all(%w[1 x 3]) }
+  end
+
+  def test_except_error_can_be_any_public_type
+    problem = Fixture::Errors::Problem
+    assert_equal "abc", Fixture.errors_checked("abc")
+    assert_equal problem::Empty.new, assert_raises(Fixture::Lydite::Error) { Fixture.errors_checked("") }.value
+    error = assert_raises(Fixture::Lydite::Error) { Fixture.errors_checked("abcd") }
+    assert_equal problem::TooLong.new(max: 3), error.value
+    assert_equal error.value.inspect, error.message
+    assert_equal "abcd", Fixture.errors_checked("abcd", 4)
+    assert_equal 3, Fixture.errors_half(6)
+    assert_nil Fixture.errors_half(0)
+    assert_equal 7, assert_raises(Fixture::Lydite::Error) { Fixture.errors_half(7) }.value
+    assert_equal true, Fixture.errors_flag(true)
+    assert_equal false, assert_raises(Fixture::Lydite::Error) { Fixture.errors_flag(false) }.value
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)
@@ -495,6 +520,11 @@ class PublicTest < Minitest::Test
     assert_equal "(?:low | :mid_high | :top l) -> Integer", methods[:enums_rank]
     assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
     assert_nil methods[:pos_get]
+    assert_equal "(String s) -> Integer", methods[:errors_parse]
+    error = decls.first.members.grep(RBS::AST::Declarations::Module).find { |m| m.name.to_s == "Lydite" }.members.first
+    assert_equal "StandardError", error.super_class.name.to_s
+    assert_equal "String | Errors::Problem | Integer | bool", error.members.first.type.to_s
+    assert_nil methods[:errors_nested]
     assert_equal "(Shape arg0) -> Integer", methods[:shape_area]
   end
 
