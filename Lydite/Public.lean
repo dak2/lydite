@@ -16,6 +16,7 @@ inductive PubType where
   | array (elem : PubType)
   | prod (fst snd : PubType)
   | subtype (base : PubType) (check : Name) (prop : String)
+  | bytes
   -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
   -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
   | generic (ruby ident rbs copy : String)
@@ -31,7 +32,7 @@ def PubType.arity : PubType → Nat
 def PubType.rbs (t : PubType) (tail := false) : String :=
   match t with
   | .nat | .int | .uint .. | .fin _ => "Integer"
-  | .string | .char => "String"
+  | .string | .char | .bytes => "String"
   | .bool => "bool"
   | .unit => "nil"
   | .float => "Float"
@@ -237,6 +238,7 @@ def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Opt
 def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
   | .string, v | .char, v => s!"-{v}"
+  | .bytes, v => s!"{v}.b.freeze"
   | .list e, v | .array e, v =>
     let x := e.frozen "e"
     (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
@@ -259,6 +261,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``Nat [] => return some .nat
   | .const ``Int [] => return some .int
   | .const ``String [] => return some .string
+  | .const ``ByteArray [] => return some .bytes
   | .const ``Char [] => return some .char
   | .const ``UInt8 [] => return some (.uint "UInt8" 8)
   | .const ``UInt16 [] => return some (.uint "UInt16" 16)
@@ -489,7 +492,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .lit (.strVal v) ← Meta.whnf e | return none
       return some (rubyStr v)
     | .char => return (← natValue? (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
-    | .float | .struct _ | .list _ | .array _ | .prod .. | .subtype .. | .generic .. | .param _ => return none
+    | .float | .bytes | .struct _ | .list _ | .array _ | .prod .. | .subtype .. | .generic .. | .param _ => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -563,6 +566,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
+  | .bytes, v => s!"{v}.b"
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .unit, _ => "0"
@@ -604,6 +608,8 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
   | .float => fail s!"{v}.is_a?(Float)" "a Float"
+  -- Not only binary Strings: a ByteArray is the bytes of whatever String is given.
+  | .bytes => fail s!"{v}.is_a?(String)" "a String (ByteArray)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
   | .generic r id .. =>
     fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}" ++
@@ -633,7 +639,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
-  | .string, v => s!"{v}.dup"
+  | .string, v | .bytes, v => s!"{v}.dup"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
   | .unit, _ => "nil"

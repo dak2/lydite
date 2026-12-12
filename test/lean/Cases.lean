@@ -21,7 +21,8 @@ instance : Observe UInt64 := ⟨jsonStr "nat", toString⟩
 instance : Observe USize := ⟨jsonStr "nat", toString⟩
 def jsonText (s : String) : String :=
   jsonStr (s.foldl (fun acc c =>
-    acc ++ if c == '"' then "\\\"" else if c == '\\' then "\\\\" else if c == '\n' then "\\n" else c.toString) "")
+    acc ++ if c == '"' then "\\\"" else if c == '\\' then "\\\\" else if c == '\n' then "\\n"
+      else if c.toNat < 32 then "\\u00" ++ String.ofList ((Nat.toDigits 16 (c.toNat + 256)).drop 1) else c.toString) "")
 
 instance : Observe String := ⟨jsonStr "string", jsonText⟩
 instance : Observe Char := ⟨jsonStr "nat", fun c => toString c.toNat⟩
@@ -373,6 +374,21 @@ def internalCases : List Case :=
     ⟨``Internals.flags, [v s, v t], v (Internals.flags s t)⟩]) ++ [
   ⟨``Internals.shown, [v (1.5 : Float), v (some 3), v [(some "a", (-2.0 : Float)), (none, (0.0 : Float))]], v (Internals.shown 1.5 (some 3) [(some "a", -2.0), (none, 0.0)])⟩,
   ⟨``Internals.shown, [v (-0.25 : Float), v (none : Option Nat), v ([] : List (Option String × Float))], v (Internals.shown (-0.25) none [])⟩]
+
+def byteSamples : List (List Nat) := [[], [0], [1, 2, 3], [255, 0, 128, 65], [104, 195, 169], [195], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]
+
+def byteCases : List Case :=
+  (byteSamples.flatMap fun xs =>
+    [⟨``Bytes.total, [v xs], v (Bytes.total xs)⟩, ⟨``Bytes.decode, [v xs], v (Bytes.decode xs)⟩] ++
+    ([0, 2, 11, 12].map fun i => ⟨``Bytes.edit, [v xs, v i, v 300], v (Bytes.edit xs i 300)⟩) ++
+    (byteSamples.map fun ys => ⟨``Bytes.order, [v xs, v ys], v (Bytes.order xs ys)⟩) ++
+    ([[], [9, 8, 7, 6]].flatMap fun ys => [0, 1, 4, 20].flatMap fun so => [0, 2, 4, 9].flatMap fun d => [0, 1, 3, 50].map fun len =>
+      ⟨``Bytes.slice, [v xs, v ys, v so, v d, v len], v (Bytes.slice xs ys so d len)⟩)) ++
+  (["", "abc", "héllo", "日本語🎉"].map fun s => ⟨``Bytes.text, [v s], v (Bytes.text s)⟩) ++
+  ([[237, 160, 128], [192, 128], [244, 144, 128, 128], [240, 159, 142, 137], [97, 255], [239, 187, 191, 97]].map fun xs =>
+    ⟨``Bytes.decode, [v xs], v (Bytes.decode xs)⟩) ++
+  [⟨``Bytes.byteAt, [v [5, 6, 7], v 2], v (Bytes.byteAt [5, 6, 7] 2)⟩,
+   ⟨``Bytes.edit, [v [1, 2], v (2 ^ 70), v 1], v (Bytes.edit [1, 2] (2 ^ 70) 1)⟩]
 
 def thunkCases : List Case :=
   ([0, 1, 7, 2 ^ 70].flatMap fun n => [
@@ -1081,7 +1097,7 @@ def publicRoots : List Name :=
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
    ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
-   ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
+   ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
    ``Proofs.noncomputableCheck, ``Proofs.long, ``Proofs.pred, ``Proofs.name, ``Proofs.sorted, ``Proofs.mk, ``Proofs.total, ``Proofs.both, ``Proofs.hidden, ``Proofs.undecidable, ``Proofs.Stock.take, ``Proofs.Range.width, ``Proofs.Range.unit, ``Proofs.Token.size, ``Proofs.Opaque.get,
    ``Errors.units, ``Errors.maybeUnit, ``Errors.Marked.check, ``Errors.mustBeSmall,
    ``Tuples.swap, ``Tuples.rotate, ``Tuples.leftNested, ``Tuples.minMax, ``Tuples.total, ``Tuples.zipped, ``Tuples.mixed, ``Tuples.middle,
@@ -1094,6 +1110,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"

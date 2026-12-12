@@ -109,6 +109,33 @@ def stringInternals : List Extern :=
     ext "lean_string_pos_sub" "#1 > #2 ? #1 - #2 : 0",
     ext "lean_string_pos_min" "[#1, #2].min" ]
 
+-- Not an Array of Integers: a binary String holds a byte per byte and has the same owned-or-frozen rule.
+def byteArrayExterns : List Extern :=
+  let utf8 := "#1.dup.force_encoding(Encoding::UTF_8)"
+  [ ext "lean_byte_array_mk" "#1.pack(\"C*\")",
+    ext "lean_byte_array_data" "#1.bytes",
+    ext "lean_mk_empty_byte_array" "String.new",
+    ext "lean_byte_array_push" "+#1 << #2",
+    ext "lean_byte_array_size" "#1.bytesize",
+    ext "lean_sarray_size" "#1.bytesize",
+    ext "lean_byte_array_uget" "#1.getbyte(#2)",
+    ext "lean_byte_array_fget" "#1.getbyte(#2)",
+    -- Not Lean's silent 0 when out of bounds: IndexError, as `xs[i]!` on an Array.
+    ext "lean_byte_array_get" "(#2 < #1.bytesize && #1.getbyte(#2)) || raise(IndexError, format(\"index %d outside of byte array bounds: %d\", #2, #1.bytesize))",
+    ext "lean_byte_array_set" "#2 < #1.bytesize ? (+#1).tap { |s| s.setbyte(#2, #3) } : #1",
+    ext "lean_byte_array_fset" "(+#1).tap { |s| s.setbyte(#2, #3) }",
+    ext "lean_byte_array_uset" "(+#1).tap { |s| s.setbyte(#2, #3) }",
+    ext "lean_sarray_dec_eq" "#1 == #2 ? 1 : 0",
+    ext "lean_byte_array_dec_lt" "#1 < #2 ? 1 : 0",
+    ext "lean_byte_array_compare" "(#1 <=> #2) + 1",
+    ext "lean_byte_array_hash" "Lydite.string_hash(#1)" [.stringHash],
+    ext "lean_byte_array_copy_slice" "Lydite.copy_slice(#1, #2, #3, #4, #5)" [.copySlice],
+    ext "lean_sarray_mark_linear" "#1",
+    ext "lean_sarray_propagate_mark" "#2",
+    ext "lean_string_to_utf8" "#1.b",
+    ext "lean_string_from_utf8_unchecked" utf8,
+    ext "lean_string_validate_utf8" s!"{utf8}.valid_encoding? ? 1 : 0" ]
+
 def externs : List Extern := [
   ext "lean_nat_add" "#1 + #2",
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
@@ -208,7 +235,7 @@ def externs : List Extern := [
   ext "lean_thunk_pure" "Lydite::Thunk.new(nil, #1.freeze)" [.thunk],
   ext "lean_thunk_get_own" "#1.get" [.thunk]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
 
