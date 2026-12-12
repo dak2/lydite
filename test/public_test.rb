@@ -427,6 +427,43 @@ class PublicTest < Minitest::Test
     refute_respond_to Fixture, :aliases_hidden
   end
 
+  def test_float_is_a_ruby_float
+    assert_equal 0.625, Fixture.floats_arith(1.5, 2.0)
+    assert_equal "1.500000", Fixture.floats_show_(1.5)
+    assert_predicate Fixture.floats_arith(0.0, 0.0), :nan?
+    assert_equal Float::INFINITY, Fixture.floats_scale(1.0, 5000)
+    assert_equal [0.5, 4], Fixture.floats_split(8.0)
+    assert_equal 3.0, Fixture.floats_mean([1.5, 2.5, 5.0])
+    assert_nil Fixture.floats_mean([])
+    assert_equal 0.5, Fixture.floats_halve(1.0)
+    assert_equal "nan", assert_raises(Fixture::Lydite::Error) { Fixture.floats_halve(Float::NAN) }.value
+    error = assert_raises(ArgumentError) { Fixture.floats_arith(1, 2.0) }
+    assert_match "a must be a Float, got 1", error.message
+  end
+
+  def test_float_math_matches_ruby
+    close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
+    x = 0.5
+    close.([Math.sin(x), Math.cos(x), Math.tan(x), Math.atan(x), Math.sinh(x), Math.cosh(x), Math.tanh(x), Math.asinh(x)], Fixture.floats_trig(x))
+    close.([Math.log(x), Math.log2(x), Math.log10(x), Math.exp(x), 2**x], Fixture.floats_logs(x))
+    close.([8.0, 8.0, Math.atan2(2.0, 3.0)], Fixture.floats_power(2.0, 3.0))
+    close.([Float::NAN, Float::NAN, Math.atan2(-8.0, 0.5)], Fixture.floats_power(-8.0, 0.5))
+    assert_equal [Float::INFINITY, Float::INFINITY], Fixture.floats_power(-Float::INFINITY, 0.5).first(2)
+    assert_equal [0.0, 0.0], Fixture.floats_power(-Float::INFINITY, -0.5).first(2)
+    assert_equal [-Float::INFINITY, -Float::INFINITY], Fixture.floats_power(-Float::INFINITY, 3.0).first(2)
+    close.([Float::NAN, Float::NAN, Float::NAN, Math.exp(-1.0), 0.5], Fixture.floats_logs(-1.0))
+    assert_equal(-Float::INFINITY, Fixture.floats_logs(0.0).first)
+    assert_in_epsilon(-2.0, Fixture.floats_cube(-8.0), 1e-12)
+  end
+
+  def test_float_fields_are_scalars_in_a_data
+    vec = Fixture::Floats::Vec.new(x: 3.0, y: 4.0, label: "v")
+    assert_equal 5.0, Fixture.floats_vec_norm(vec)
+    assert_equal vec.with(x: 1.5, y: 2.0), Fixture.floats_vec_scale(vec, 0.5)
+    error = assert_raises(ArgumentError) { Fixture::Floats::Vec.new(x: 3, y: 4.0, label: "v") }
+    assert_match "x must be a Float, got 3", error.message
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)
@@ -558,6 +595,8 @@ class PublicTest < Minitest::Test
     assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
     assert_nil methods[:pos_get]
     assert_equal "(String s) -> Integer", methods[:errors_parse]
+    assert_equal "(Float a, Float b) -> Float", methods[:floats_arith]
+    assert_equal "(Array[Float] xs) -> Float?", methods[:floats_mean]
     assert_equal "(Array[[ Integer, String ]] t, Integer arg1) -> String?", methods[:aliases_find]
     assert_equal "(Array[String] names, String sep) -> String", methods[:aliases_join]
     assert_equal "(Integer arg0, Array[String] arg1) -> Aliases::User", methods[:aliases_build]

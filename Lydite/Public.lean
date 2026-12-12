@@ -6,7 +6,7 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | int | bool | string | char | unit
+  | nat | int | bool | string | char | unit | float
   | uint (lean : String) (bits : Nat)
   | struct (ruby : String)
   | enum (lean : String) (syms : List String)
@@ -28,6 +28,7 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .string | .char => "String"
   | .bool => "bool"
   | .unit => "nil"
+  | .float => "Float"
   | .struct r => r
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
@@ -187,6 +188,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``UInt64 [] => return some (.uint "UInt64" 64)
   | .const ``USize [] => return some (.uint "USize" 64)
   | .const ``Bool [] => return some .bool
+  | .const ``Float [] => return some .float
   | .const ``Unit [] | .const ``PUnit _ => return some .unit
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
@@ -320,7 +322,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .lit (.strVal v) ← Meta.whnf e | return none
       return some (rubyStr v)
     | .char => return (← natLit (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
-    | .struct _ | .list _ | .array _ | .prod .. => return none
+    | .float | .struct _ | .list _ | .array _ | .prod .. => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -403,6 +405,8 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
+  -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
+  | .float => fail s!"{v}.is_a?(Float)" "a Float"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
@@ -422,7 +426,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v => v
+  | .nat, v | .int, v | .uint .., v | .float, v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
@@ -446,7 +450,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v => v
+  | .nat, v | .int, v | .uint .., v | .float, v => v
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
   | .string, v => s!"{v}.dup"

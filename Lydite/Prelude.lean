@@ -39,6 +39,49 @@ def uintExterns (t : String) (bits : Nat) : List Extern :=
   (widths.filter (·.1 != t)).map fun (u, ubits) =>
     ext s!"lean_{t}_to_{u}" (if ubits < bits then s!"#1 & {hexMask ubits}" else "#1")
 
+-- Not `Math` alone: outside a function's domain Ruby raises and C returns NaN.
+def floatExterns : List Extern :=
+  let plain := ["sin", "cos", "tan", "atan", "sinh", "cosh", "tanh", "asinh", "exp", "cbrt"]
+  let partialFns := ["asin", "acos", "acosh", "atanh", "log", "log2", "log10"]
+  let widths := [("uint8", 8), ("uint16", 16), ("uint32", 32), ("uint64", 64), ("usize", 64)]
+  [ ext "lean_float_add" "#1 + #2",
+    ext "lean_float_sub" "#1 - #2",
+    ext "lean_float_mul" "#1 * #2",
+    ext "lean_float_div" "#1 / #2",
+    ext "lean_float_negate" "-#1",
+    ext "lean_float_decLt" "#1 < #2 ? 1 : 0",
+    ext "lean_float_decLe" "#1 <= #2 ? 1 : 0",
+    ext "lean_float_beq" "#1 == #2 ? 1 : 0",
+    ext "lean_float_to_string" "Lydite.float_str(#1)" [.floatStr],
+    ext "lean_float_isnan" "#1.nan? ? 1 : 0",
+    ext "lean_float_isfinite" "#1.finite? ? 1 : 0",
+    ext "lean_float_isinf" "#1.infinite? ? 1 : 0",
+    ext "lean_float_of_bits" "[#1].pack(\"Q\").unpack1(\"D\")",
+    -- Not the bits Ruby holds for NaN: Lean reports one NaN, whatever produced it.
+    ext "lean_float_to_bits" "(#1.nan? ? 0x7ff8000000000000 : [#1].pack(\"D\").unpack1(\"Q\"))",
+    -- Not the exponent as is: `ldexp` rejects one outside a C int, and past ±10000 the result no longer changes.
+    ext "lean_float_scaleb" "Math.ldexp(#1, #2.clamp(-10000, 10000))",
+    ext "lean_float_frexp" "Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
+    ext "lean_float_maximum" "Lydite.float_pick(#1, #2, true, false)" [.floatPick],
+    ext "lean_float_minimum" "Lydite.float_pick(#1, #2, false, false)" [.floatPick],
+    ext "lean_float_maximum_number" "Lydite.float_pick(#1, #2, true, true)" [.floatPick],
+    ext "lean_float_minimum_number" "Lydite.float_pick(#1, #2, false, true)" [.floatPick],
+    -- Not `Math.sqrt` alone: it raises below zero and drops the sign of -0.0.
+    ext "sqrt" "(#1 > 0 ? Math.sqrt(#1) : #1.zero? ? #1 : Float::NAN)",
+    ext "atan2" "Math.atan2(#1, #2)",
+    ext "exp2" "2.0**#1",
+    ext "pow" "Lydite.float_pow(#1, #2)" [.floatPow],
+    ext "fabs" "#1.abs",
+    ext "ceil" "Lydite.whole(#1) { #1.ceil }" [.whole],
+    ext "floor" "Lydite.whole(#1) { #1.floor }" [.whole],
+    ext "round" "Lydite.whole(#1) { #1.round }" [.whole] ] ++
+  plain.map (fun f => ext f s!"Math.{f}(#1)") ++
+  partialFns.map (fun f => ext f s!"Lydite.domain \{ Math.{f}(#1) }" [.domain]) ++
+  widths.flatMap fun (t, bits) =>
+    [ ext s!"lean_{t}_to_float" "#1.to_f",
+      -- Not `to_i` alone: C saturates, and maps NaN and negatives to 0.
+      ext s!"lean_float_to_{t}" s!"(#1 >= 0 ? (#1 < 2**{bits} ? #1.to_i : 2**{bits} - 1) : 0)" ]
+
 def externs : List Extern := [
   ext "lean_nat_add" "#1 + #2",
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
@@ -135,7 +178,7 @@ def externs : List Extern := [
   ext "lean_string_propagate_mark" "#2"
 ] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"]
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
 

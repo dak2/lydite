@@ -25,6 +25,7 @@ def jsonText (s : String) : String :=
 
 instance : Observe String := ⟨jsonStr "string", jsonText⟩
 instance : Observe Char := ⟨jsonStr "nat", fun c => toString c.toNat⟩
+instance : Observe Float := ⟨jsonStr "float", fun a => toString a.toBits⟩
 instance : Observe Bool := ⟨jsonStr "bool", fun b => if b then "true" else "false"⟩
 
 -- Not covering scalar constructor fields (Bool, UInt*): the Ruby decoder reads object fields only.
@@ -362,6 +363,42 @@ def ownedCases : List Case := [
   ⟨``Owned.join, [v "ab", v "語"], v (Owned.join "ab" "語")⟩,
   ⟨``Owned.mapped, [v ""], v (Owned.mapped "")⟩
 ]
+
+def floatSamples : List Float := [0.0, -0.0, 1.5, -2.25, 0.3, 1e21, 5e-324, 1e-7, 2.5, -2.5, 300.7, -3.0, 1e308, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 123456789.123456789]
+
+def floatCases : List Case :=
+  floatSamples.flatMap (fun a => [
+    ⟨``Floats.show_, [v a], v (Floats.show_ a)⟩,
+    ⟨``Floats.literal, [v a], v (Floats.literal a)⟩,
+    ⟨``Floats.toU8, [v a], v (Floats.toU8 a)⟩,
+    ⟨``Floats.toU64, [v a], v (Floats.toU64 a)⟩,
+    ⟨``Floats.toSize, [v a], v (Floats.toSize a)⟩,
+    ⟨``Floats.classify, [v a], v (Floats.classify a)⟩,
+    ⟨``Floats.bits, [v a], v (Floats.bits a)⟩,
+    ⟨``Floats.split, [v a], v (Floats.split a)⟩,
+    ⟨``Floats.roots, [v a], v (Floats.roots a)⟩,
+    ⟨``Floats.whole, [v a], v (Floats.whole a)⟩,
+    ⟨``Floats.inverse, [v a], v (Floats.inverse a)⟩,
+    ⟨``Floats.scale, [v a, v (3 : Int)], v (Floats.scale a 3)⟩,
+    ⟨``Floats.scale, [v a, v (-100000 : Int)], v (Floats.scale a (-100000))⟩,
+    ⟨``Floats.scale, [v a, v (100000 : Int)], v (Floats.scale a 100000)⟩]) ++
+  (floatSamples.flatMap fun a => floatSamples.flatMap fun b => [
+    ⟨``Floats.arith, [v a, v b], v (Floats.arith a b)⟩,
+    ⟨``Floats.lt, [v a, v b], v (Floats.lt a b)⟩,
+    ⟨``Floats.le, [v a, v b], v (Floats.le a b)⟩,
+    ⟨``Floats.eq, [v a, v b], v (Floats.eq a b)⟩,
+    ⟨``Floats.maxOf, [v a, v b], v (Floats.maxOf a b)⟩]) ++ [
+  ⟨``Floats.ofNat, [v 0], v (Floats.ofNat 0)⟩,
+  ⟨``Floats.ofNat, [v 7], v (Floats.ofNat 7)⟩,
+  ⟨``Floats.ofNat, [v (2 ^ 53 + 1)], v (Floats.ofNat (2 ^ 53 + 1))⟩,
+  ⟨``Floats.ofNat, [v (10 ^ 400)], v (Floats.ofNat (10 ^ 400))⟩,
+  ⟨``Floats.ofInt, [v (-7 : Int)], v (Floats.ofInt (-7))⟩,
+  ⟨``Floats.ofInt, [v (-(10 : Int) ^ 30)], v (Floats.ofInt (-(10 : Int) ^ 30))⟩,
+  ⟨``Floats.ofU8, [v (255 : UInt8)], v (Floats.ofU8 255)⟩,
+  ⟨``Floats.ofU64, [v (18446744073709551615 : UInt64)], v (Floats.ofU64 18446744073709551615)⟩,
+  ⟨``Floats.ofBits, [v (4609434218613702656 : UInt64)], v (Floats.ofBits 4609434218613702656)⟩,
+  ⟨``Floats.mean, [v (#[1.5, 2.5, 5.0] : Array Float)], v (Floats.mean #[1.5, 2.5, 5.0])⟩,
+  ⟨``Floats.mean, [v (#[] : Array Float)], v (Floats.mean #[])⟩]
 
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
@@ -1019,6 +1056,7 @@ def publicRoots : List Name :=
    ``Variants.firstQuit, ``Variants.Log.area,
    ``Errors.parse, ``Errors.checked, ``Errors.half, ``Errors.sumAll, ``Errors.flag, ``Errors.nested, ``Errors.badError,
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
+   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve,
    ``Errors.units, ``Errors.maybeUnit, ``Errors.Marked.check, ``Errors.mustBeSmall,
    ``Tuples.swap, ``Tuples.rotate, ``Tuples.leftNested, ``Tuples.minMax, ``Tuples.total, ``Tuples.zipped, ``Tuples.mixed, ``Tuples.middle,
    ``Tuples.Span.width, ``Tuples.Span.shift,
@@ -1030,6 +1068,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
