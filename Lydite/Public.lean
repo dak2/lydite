@@ -60,6 +60,8 @@ structure PubStruct where
   tag : Nat := 0
   -- Not a class of its own: a constructor of an inductive is one case of the module `variant`.
   variant : Option String := none
+  -- Not fields: a proof has no Ruby value; `new` runs its condition on the first `arity` fields.
+  conditions : Array (Name × String × Nat) := #[]
 
 structure PubVariant where
   decl : Name
@@ -161,14 +163,31 @@ def methodName (n : Name) : String := n.mangle
 
 -- Not trusting the caller: Ruby cannot supply the proof, so the condition is compiled and run at the
 -- entry. Not every condition: one without a `Decidable` instance cannot be run.
-def checkFn (prop : Expr) (x : Expr) : MetaM (Option Expr) := do
+def checkFn (prop : Expr) (xs : Array Expr) : MetaM (Option Expr) := do
   let some inst ← Meta.synthInstance? (mkApp (mkConst ``Decidable) prop) | return none
-  let body ← instantiateMVars (← Meta.mkLambdaFVars #[x] (mkApp2 (mkConst ``Decidable.decide) prop inst))
-  return if body.hasMVar then none else some body
+  let body ← instantiateMVars (← Meta.mkLambdaFVars xs (mkApp2 (mkConst ``Decidable.decide) prop inst))
+  return if body.hasMVar || body.hasFVar then none else some body
 
 -- Not the pretty-printer's line breaks: the condition goes into a one-line error message.
 def propText (prop : Expr) : MetaM String :=
   return " ".intercalate (((toString (← Meta.ppExpr prop)).splitOn "\n").map (·.trimAscii.toString))
+
+-- Not the proofs themselves: Ruby has none to give. Each proof field becomes its condition over the
+-- data fields before it, or `none` when it cannot be run.
+def fieldConditions (ctorType : Expr) : MetaM (Array (Option (Option (Expr × String × Nat)))) :=
+  Meta.forallTelescope ctorType fun xs _ => do
+    let mut out := #[]
+    let mut dataXs := #[]
+    for x in xs do
+      -- Not the `autoParam` wrapper: it names the tactic that fills the proof in Lean, not the condition.
+      let t := (← Meta.inferType x).cleanupAnnotations
+      if ← Meta.isProp t then
+        let fn ← try checkFn t dataXs catch _ => pure none
+        out := out.push (some (fn.map (·, ← propText t, dataXs.size)))
+      else
+        dataXs := dataXs.push x
+        out := out.push none
+    return out
 
 def natValue? (e : Expr) : MetaM (Option Nat) := do
   if let .lit (.natVal n) ← Meta.whnf e then return some n
@@ -239,9 +258,12 @@ partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
   let (fn?, prop) ← (Meta.withLocalDeclD binder α fun x => do
     let prop := (mkApp p x).headBeta
-    return (← try checkFn prop x catch _ => pure none, ← propText prop)).run'
+    return (← try checkFn prop #[x] catch _ => pure none, ← propText prop)).run'
   if let some (_, name) := (← get).checks.find? (·.1 == ty) then return some (name, prop)
   let some value := fn? | return none
+  return (← addCheck ty value).map (·, prop)
+
+partial def addCheck (key value : Expr) : PubM (Option Name) := do
   -- Not a name a user can declare: a numeric component cannot be written in source.
   let name := Name.mkNum ((← get).mod ++ `lyditeCheck) (← get).checks.size
   let type ← (Meta.inferType value).run'
@@ -255,15 +277,15 @@ partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   unless ok do
     setEnv saved
     return none
-  modify fun a => { a with checks := a.checks.push (ty, name) }
-  return some (name, prop)
+  modify fun a => { a with checks := a.checks.push (key, name) }
+  return some name
 
 -- Not unfolding first: a type matched above keeps its mapping even when it is an abbreviation (`Unit`).
 partial def pubAlias (ty : Expr) : PubM (Option PubType) := do
   let unfolded ← unfoldAbbrev ty
   if unfolded == ty then return none else pubType unfolded
 
--- Not exposing parameterized or proof-carrying structures yet: each needs its own Ruby mapping.
+-- Not exposing parameterized structures yet: they need their own Ruby mapping.
 partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
   if let some s := (← get).structs.find? (·.decl == n) then return some s
   let env ← getEnv
@@ -307,9 +329,16 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   let mut fields := #[]
   let mut leanNames : Array (String × Name) := #[]
   let mut ty := ci.type
-  for f in layout.fieldInfo do
+  let proofs ← try (fieldConditions ci.type).run' catch _ => return none
+  let mut conditions := #[]
+  for f in layout.fieldInfo, proof in proofs do
     let .forallE b t body _ := ty | return none
     ty := body
+    if let some cond := proof then
+      let some (value, prop, arity) := cond | return none
+      let some check ← addCheck value value | return none
+      conditions := conditions.push (check, prop, arity)
+      continue
     unless !t.hasLooseBVars do return none
     -- Not skipping a constructor with unnamed fields (`| node : Tree → Tree`): they are common in
     -- inductives, and a structure's fields are always named.
@@ -334,7 +363,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   if let some other := (← get).structs.find? (·.ruby == ruby) then
     throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   checkHelperName decl ruby
-  let s : PubStruct := { decl, ruby, fields, trivial, tag := ci.cidx, variant }
+  let s : PubStruct := { decl, ruby, fields, trivial, tag := ci.cidx, variant, conditions }
   modify fun a => { a with structs := a.structs.push s }
   return some s
 end
@@ -577,6 +606,9 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
       out := out ++ if f.ty.hasCondition then
         s!"      {rubyPath mod}.instance_exec do\n{f.ty.check mod f.name "        "}      end\n"
       else f.ty.check mod f.name "      "
+    for (check, prop, arity) in s.conditions do
+      let args := ", ".intercalate ((s.fields.extract 0 arity).map fun f => f.ty.toLean f.name).toList
+      out := out ++ s!"      {rubyPath mod}.instance_exec do\n        raise ArgumentError, \"{r} must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({args}) == 1\n      end\n"
     for f in s.fields do
       let copy := f.ty.frozen f.name
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"

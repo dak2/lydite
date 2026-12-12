@@ -34,7 +34,7 @@ A trailing default argument can be omitted in Ruby when its value is a literal `
 
 An `abbrev` is read as the type it stands for (`abbrev UserId := Nat` is `Integer`); a plain `def` of a type is not.
 
-Structures and inductives must be declared in the compiled module, take no type parameters and carry no proofs. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
+Structures and inductives must be declared in the compiled module and take no type parameters. A proof field (`pos : n > 0`) is not a Ruby field: `new` runs its condition on the other fields and raises `ArgumentError` when it fails. A condition without a `Decidable` instance keeps the type internal. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
 
 Arrays and Strings are copied in both directions. A `Data` holds frozen copies of its Strings and Arrays.
 
@@ -50,4 +50,4 @@ Beyond the public types, compiled code may use closures, `Std.HashMap`, `Std.Has
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, structures with proof fields, type parameters on structures, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, type parameters on structures, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

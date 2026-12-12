@@ -821,6 +821,32 @@ structure Stock where
   count : PosNat
   sizes : List { n : Nat // n < 5 }
 
+structure Range where
+  lo : Nat
+  hi : Nat
+  ordered : lo ≤ hi
+  label : String := "r"
+  short : hi - lo < 100 ∧ label.length < 5 := by decide
+
+def Range.width (r : Range) : Nat := r.hi - r.lo
+def Range.grow (r : Range) (h : r.hi - r.lo < 99) : Range :=
+  { r with hi := r.hi + 1, ordered := Nat.le_succ_of_le r.ordered, short := ⟨by omega, r.short.2⟩ }
+def Range.unit (n : Nat) : Range := { lo := n, hi := n, ordered := Nat.le_refl n, short := ⟨by omega, by decide⟩ }
+
+inductive Token where
+  | word (s : String) (h : s ≠ "")
+  | num (n : Nat)
+
+def Token.size : Token → Nat
+  | .word s _ => s.length
+  | .num n => n
+
+structure Opaque where
+  n : Nat
+  h : ∀ m, m + n ≥ n
+
+def Opaque.get (o : Opaque) : Nat := o.n
+
 def Stock.take (s : Stock) : Stock := { s with count := ⟨s.count.val + 1, Nat.succ_pos _⟩, sizes := s.sizes.drop 1 }
 def undecidable (f : { n : Nat // ∀ m, m + n ≥ n }) : Nat := f.val
 
