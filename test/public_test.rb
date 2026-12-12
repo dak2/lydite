@@ -557,6 +557,35 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_byte_array_is_a_binary_string
+    bin = "\xFF\x00".b
+    joined = Fixture.bytes_join(bin, "é")
+    assert_equal "\xFF\x00\xC3\xA9\x00".b, joined
+    assert_equal Encoding::BINARY, joined.encoding
+    refute_predicate joined, :frozen?
+    assert_equal "\xFF\x00".b, bin
+    assert_equal 2, Fixture.bytes_size("é")
+    assert_equal "h\xC3\xA9!".b, Fixture.bytes_utf8("hé", "!")
+    assert_equal "a".b, Fixture.bytes_utf8("a", nil)
+    assert_equal ["ab".b, "c".b], Fixture.bytes_chunks("abc")
+    assert_equal ["abc".b, "".b], Fixture.bytes_chunks("abc", 5)
+    body = +"ab"
+    packet = Fixture::Bytes::Packet.new(id: 99, body: body)
+    body << "z"
+    assert_equal "ab".b, packet.body
+    assert_predicate packet.body, :frozen?
+    assert_equal "abc".b, Fixture.bytes_packet_grow(packet).body
+    assert_equal 12, Fixture.bytes_byte_at([5, 6], 1)
+    assert_equal "index 2 outside of byte array bounds: 2", assert_raises(IndexError) { Fixture.bytes_byte_at([5, 6], 2) }.message
+    assert_raises(IndexError) { Fixture.bytes_byte_at([5, 6], 2**70) }
+    assert_equal [[3], [], [3]], Fixture.bytes_slice([1, 2], [3], 2**70, 0, 1)
+    assert_equal [[1, 2], [1, 2, 3], [3]], Fixture.bytes_slice([1, 2], [3], 0, 0, 2**70)
+    assert_equal [[3, 2], [2, 3], [3]], Fixture.bytes_slice([1, 2], [3], 1, 2**70, 2**70)
+    assert_includes assert_raises(ArgumentError) { Fixture.bytes_size(1) }.message, "a must be a String (ByteArray), got 1"
+    assert_includes assert_raises(ArgumentError) { Fixture::Bytes::Packet.new(id: 1, body: nil) }.message, "body must be a String (ByteArray), got nil"
+    assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.bytes_join: (String a, String b) -> String"
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5

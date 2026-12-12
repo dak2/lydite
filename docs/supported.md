@@ -20,6 +20,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Float` | `Float` | `Float` | a Float; an Integer is rejected |
 | `Bool` | `true` / `false` | `bool` | |
 | `String` | `String` | `String` | valid UTF-8 |
+| `ByteArray` | binary `String` | `String` | a String of any encoding; its bytes are taken |
 | `Unit` | `nil` | `nil` | `nil`; `Option Unit` is not public |
 | `Char` | one-character `String` | `String` | one character |
 | `Option α` | the value or `nil` | `T?` | `Option (Option α)` is not public |
@@ -45,10 +46,10 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 
 ## Differences from native Lean
 
-- `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value.
+- `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value. `ByteArray.get!` raises `IndexError` too, where native Lean returns 0 without a message.
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
 - Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `ByteArray`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, `FloatArray`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

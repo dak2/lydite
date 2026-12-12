@@ -660,7 +660,7 @@ def Log.area (l : Log) : Nat := l.shapes.foldl (fun n s => n + s.area) 0
 
 inductive Half where
   | whole (n : Nat)
-  | part (f : ByteArray)
+  | part (f : Nat → Nat)
 
 def Half.count : Half → Nat
   | .whole n => n
@@ -955,9 +955,45 @@ def Shelf.grow (s : Shelf) : Shelf := { s with box := ⟨s.box.val + 1⟩, tags 
 
 end Generics
 
+namespace Bytes
+
+def of (xs : List Nat) : ByteArray := (xs.map (·.toUInt8)).toByteArray
+def nats (a : ByteArray) : List Nat := a.toList.map (·.toNat)
+
+def edit (xs : List Nat) (i b : Nat) : List Nat × List Nat × List Nat :=
+  let a := of xs
+  (nats ((a.set! i b.toUInt8).push 7), nats a, nats (ByteArray.mk (a.data.push 9)))
+def slice (xs ys : List Nat) (srcOff destOff len : Nat) : List Nat × List Nat × List Nat :=
+  let a := of xs
+  let b := of ys
+  (nats (a.copySlice srcOff b destOff len), nats ((a ++ b).extract srcOff len), nats b)
+def order (xs ys : List Nat) : Bool × Bool × Bool × Nat × UInt64 × USize :=
+  let a := of xs
+  let b := of ys
+  (a == b, a < b, a ≤ b, (match compare a b with | .lt => 0 | .eq => 1 | .gt => 2), hash a, a.usize)
+def total (xs : List Nat) : Nat × Nat × Bool := Id.run do
+  let a := of xs
+  let mut sum := 0
+  for b in a do sum := sum + b.toNat
+  return (sum, a.foldl (fun acc b => acc * 3 + b.toNat) 1, a.isEmpty)
+def text (s : String) : List Nat × Nat × String := (nats s.toUTF8, s.utf8ByteSize, String.fromUTF8! (s.toUTF8.push 33))
+def decode (xs : List Nat) : Option String := String.fromUTF8? (of xs)
+def byteAt (xs : List Nat) (i : Nat) : Nat := ((of xs).get! i).toNat + ((of xs)[i]?.getD 0).toNat
+
+def join (a b : ByteArray) : ByteArray := (a ++ b).push 0
+def size (a : ByteArray) : Nat := a.size
+def utf8 (s : String) (extra : Option ByteArray) : ByteArray := s.toUTF8 ++ extra.getD .empty
+structure Packet where
+  id : Nat
+  body : ByteArray
+def Packet.grow (p : Packet) : Packet := { p with body := p.body.push p.id.toUInt8 }
+def chunks (a : ByteArray) (n : Nat := 2) : List ByteArray := [a.extract 0 n, a.extract n a.size]
+
+end Bytes
+
 namespace Unsupported
 
-def size (s : String) : Nat := s.toUTF8.size
+def size (xs : Array Float) : Nat := (FloatArray.mk xs).size
 initialize counter : Nat ← pure 5
 def add' (a b : Nat) : Nat := a + b
 def useCounter (n : Nat) : Nat := counter + n

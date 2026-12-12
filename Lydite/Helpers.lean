@@ -3,7 +3,7 @@ namespace Lydite
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
-  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile
+  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain
   | closure | apply | thunk
   deriving BEq, Repr
@@ -12,7 +12,7 @@ namespace Helper
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .floatStr, .floatPow, .floatPick, .whole, .domain,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain,
    .closure, .apply, .thunk]
 
 def deps : Helper → List Helper
@@ -24,7 +24,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .apply]
   | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -111,6 +111,16 @@ def code : Helper → String
       return \"\" unless b < e && char_start?(s, b)
 
       s.byteslice(b, (char_start?(s, e) ? e : s.bytesize) - b)
+    end
+"
+  | .copySlice => "    def copy_slice(src, from, dest, at, len)
+      # Not `byteslice(from, len)` alone: a Nat may be too large for it.
+      size = src.bytesize
+      part = from < size ? src.byteslice(from, [len, size].min) : \"\"
+      at = dest.bytesize if at > dest.bytesize
+      dest = +dest
+      dest.bytesplice(at, [part.bytesize, dest.bytesize - at].min, part)
+      dest
     end
 "
   -- Not `bytesplice`: on a multibyte String it takes time in the String's length.
