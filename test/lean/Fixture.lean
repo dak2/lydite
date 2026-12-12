@@ -323,6 +323,9 @@ def wrapped (a : UInt8) (b : UInt8 := 300) : UInt8 := a + b
 def middle (a : Nat := 1) (b : Nat) (c : Nat := 2) : Nat := a + b + c
 def dependent (a : Nat) (b : Nat := a) : Nat := a + b
 def succ (a : Nat) (b : Nat := Nat.succ 4) : Nat := a + b
+def text (xs : List String) (sep : String := ", ") (last : Char := '.') : String := (sep.intercalate xs).push last
+def tricky (s : String) (quote : String := "\"#{x}\"\n語") (mark : Char := '語') (nul : Char := '\x00') : String := s ++ quote ++ mark.toString ++ nul.toString
+def joined (a : String) (b : String := "x" ++ "y") : String := a ++ b
 
 end Defaults
 

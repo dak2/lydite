@@ -288,6 +288,9 @@ end
 def notPublic (what : String) (ty : Expr) : PubM String :=
   return s!"{what} `{← (Meta.ppExpr ty).run'}` is not a public type yet"
 
+-- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
+def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
+
 -- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
 def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
   let natLit (e : Expr) : MetaM (Option Nat) := do
@@ -313,7 +316,11 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       return syms[ci.cidx]?.map (":" ++ ·)
     | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
     | .unit => return if (← Meta.whnf e).isConstOf ``PUnit.unit then some "nil" else none
-    | .string | .char | .struct _ | .list _ | .array _ | .prod .. => return none
+    | .string =>
+      let .lit (.strVal v) ← Meta.whnf e | return none
+      return some (rubyStr v)
+    | .char => return (← natLit (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
+    | .struct _ | .list _ | .array _ | .prod .. => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.

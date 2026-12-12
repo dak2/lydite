@@ -75,9 +75,6 @@ def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
   need .ctor
   return s!"Lydite::Ctor.new({i.cidx}, [{argsStr ys}])"
 
--- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
-def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
-
 def exprStr : IR.Expr → EmitM String
   | .fap c ys => callStr c ys
   | .box _ x | .unbox x => return varName x
