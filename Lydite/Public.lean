@@ -16,6 +16,10 @@ inductive PubType where
   | array (elem : PubType)
   | prod (fst snd : PubType)
   | subtype (base : PubType) (check : Name) (prop : String)
+  -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
+  -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
+  | generic (ruby ident rbs copy : String)
+  | param (name : String)
   deriving BEq, Inhabited
 
 -- Not nested pairs: Lean's `a × b × c` is `a × (b × c)`, which Ruby callers expect as `[a, b, c]`.
@@ -32,6 +36,8 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .unit => "nil"
   | .float => "Float"
   | .struct r => r
+  | .generic _ _ rbs _ => rbs
+  | .param n => n
   | .subtype b .. => b.rbs
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
@@ -62,6 +68,12 @@ structure PubStruct where
   variant : Option String := none
   -- Not fields: a proof has no Ruby value; `new` runs its condition on the first `arity` fields.
   conditions : Array (Name × String × Nat) := #[]
+  -- Not always the class name: each instance of a parameterized structure has its own helpers.
+  ident : String
+  -- Not the instance's field types: RBS declares the class once, over these parameter names.
+  generic : Option (List String × Array String) := none
+  -- Not one class per instance: only the first instance of a parameterized structure defines it.
+  emitClass : Bool := true
 
 structure PubVariant where
   decl : Name
@@ -85,6 +97,9 @@ structure Api where
   mod : Name
   -- Not one check per use: the same subtype in two signatures shares its compiled condition.
   checks : Array (Expr × Name) := #[]
+  generics : Array (Expr × PubType) := #[]
+  genericCount : Nat := 0
+  typeParams : Array (Expr × String) := #[]
   fns : Array PubFn := #[]
   structs : Array PubStruct := #[]
   variants : Array PubVariant := #[]
@@ -217,6 +232,27 @@ def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Opt
   | .usize i => some (.scalar (i * 8))
   | _ => none
 
+-- Not keeping the caller's Array or String in a Data: changing it later would get past the checks
+-- in `initialize`.
+def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : String :=
+  match t, v with
+  | .string, v | .char, v => s!"-{v}"
+  | .list e, v | .array e, v =>
+    let x := e.frozen "e"
+    (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
+  | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
+  | .subtype b .., v => b.frozen v
+  | .generic _ _ _ copy, v => v ++ copy
+  | .prod a b, v =>
+    let k := tail.getD 0
+    let rest := match b with
+      | .prod .. => b.frozen v (some (k + 1))
+      | _ => b.frozen s!"{v}[{k + 1}]"
+    let els := s!"{a.frozen s!"{v}[{k}]"}, {rest}"
+    if tail.isSome then els else s!"[{els}].freeze"
+  | _, v => v
+
+
 mutual
 partial def pubType (ty : Expr) : PubM (Option PubType) := do
   match ty with
@@ -252,7 +288,49 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     if let some e := pubEnum (← getEnv) n then return some e
     if let some v ← pubVariant n then return some (.struct v)
     pubAlias ty
-  | _ => pubAlias ty
+  | .fvar _ => return ((← get).typeParams.find? (·.1 == ty)).map (.param ·.2)
+  | _ =>
+    if let some g ← pubGeneric ty then return some g
+    pubAlias ty
+
+-- Not a class per instance (`BoxNat`): Ruby callers expect one `Box`, as RBS's `Box[Integer]`.
+partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
+  if let some (_, t) := (← get).generics.find? (·.1 == ty) then return some t
+  let .const n _ := ty.getAppFn | return none
+  let args := ty.getAppArgs
+  let env ← getEnv
+  let some (.inductInfo i) := env.find? n | return none
+  let [c] := i.ctors | return none
+  unless !args.isEmpty && i.numParams == args.size && i.numIndices == 0 && !i.isRec && isStructure env n do
+    return none
+  let some path ← constPath n | return none
+  let mut argRbs := #[]
+  for a in args do
+    let some t ← pubType a | return none
+    argRbs := argRbs.push t.rbs
+  let ruby := "::".intercalate path
+  let trivial := (← Compiler.LCNF.hasTrivialImpureStructure? n).isSome
+  -- Not the instance's field types: the class is declared once, over its type parameters.
+  let names := (List.range args.size).map fun k => String.singleton (Char.ofNat (65 + k))
+  let fvars ← args.mapM fun _ => return Expr.fvar (← mkFreshFVarId)
+  let saved ← get
+  modify fun a => { a with typeParams := fvars.zip names.toArray }
+  let decl? ← pubCtor n c path trivial none fvars (some ("", (names, #[])))
+  -- Not the whole state: a condition compiled meanwhile stays in the environment under its name.
+  set { saved with checks := (← get).checks }
+  let some decl := decl? | return none
+  let ident := s!"g{saved.genericCount}_{structIdent ruby}"
+  modify fun a => { a with genericCount := a.genericCount + 1 }
+  let some s ← pubCtor n c path trivial none args (some (ident, (names, decl.fields.map (·.ty.rbs)))) | return none
+  -- Not the caller's object in a Data: its Arrays and Strings could change after the check.
+  let copies := s.fields.filterMap fun f =>
+    let v := s!"g.{f.name}"
+    let c := f.ty.frozen v
+    if c == v then none else some s!"{f.name}: {c}"
+  let copy := if copies.isEmpty then "" else s!".then \{ |g| g.with({", ".intercalate copies.toList}) }"
+  let t := PubType.generic ruby s.ident s!"{ruby}[{", ".intercalate argRbs.toList}]" copy
+  modify fun a => { a with generics := a.generics.push (ty, t) }
+  return some t
 
 partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
@@ -320,7 +398,8 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
     { a with variants := a.variants.map fun v => if v.decl == n then { v with ctors } else v }
   return some ruby
 
-partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant : Option String) :
+partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant : Option String)
+    (args : Array Expr := #[]) (generic : Option (String × List String × Array String) := none) :
     PubM (Option PubStruct) := do
   let ruby := "::".intercalate path
   let decl := if variant.isSome then c else n
@@ -329,7 +408,13 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   let mut fields := #[]
   let mut leanNames : Array (String × Name) := #[]
   let mut ty := ci.type
-  let proofs ← try (fieldConditions ci.type).run' catch _ => return none
+  for a in args do
+    let .forallE _ _ body _ := ty | return none
+    ty := body.instantiate1 a
+  -- Not conditions on a parameterized structure: `new` cannot tell which instance it builds.
+  let proofs? ← if args.isEmpty then (try some <$> (fieldConditions ty).run' catch _ => pure none)
+    else pure (some (layout.fieldInfo.map fun _ => none))
+  let some proofs := proofs? | return none
   let mut conditions := #[]
   for f in layout.fieldInfo, proof in proofs do
     let .forallE b t body _ := ty | return none
@@ -360,10 +445,14 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   unless path.all isConstName do throwError "`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
   if let some g := path.head?.filter generatedConsts.contains then
     throwError "`{n}` would clash with the generated `{g}` constant in Ruby; rename it"
-  if let some other := (← get).structs.find? (·.ruby == ruby) then
+  let sameClass := (← get).structs.any fun o => o.ruby == ruby && o.decl == decl && generic.isSome
+  if let some other := (← get).structs.find? fun o => o.ruby == ruby && !sameClass then
     throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
-  checkHelperName decl ruby
-  let s : PubStruct := { decl, ruby, fields, trivial, tag := ci.cidx, variant, conditions }
+  unless sameClass do checkHelperName decl ruby
+  let s : PubStruct :=
+    { decl, ruby, fields, trivial, tag := ci.cidx, variant, conditions,
+      ident := (generic.map (·.1)).getD (structIdent ruby), generic := generic.map (·.2),
+      emitClass := !sameClass }
   modify fun a => { a with structs := a.structs.push s }
   return some s
 end
@@ -400,7 +489,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .lit (.strVal v) ← Meta.whnf e | return none
       return some (rubyStr v)
     | .char => return (← natValue? (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
-    | .float | .struct _ | .list _ | .array _ | .prod .. | .subtype .. => return none
+    | .float | .struct _ | .list _ | .array _ | .prod .. | .subtype .. | .generic .. | .param _ => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -478,6 +567,8 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .bool, v => s!"{v} ? 1 : 0"
   | .unit, _ => "0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
+  | .generic _ id .., v => s!"encode_{id}({v})"
+  | .param _, v => v
   | .subtype b .., v => b.toLean v
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
@@ -514,6 +605,10 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
   | .float => fail s!"{v}.is_a?(Float)" "a Float"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
+  | .generic r id .. =>
+    fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}" ++
+      s!"{ind}check_{id}({v}, \"{label}\"){if orNil then s!" unless {v}.nil?" else ""}\n"
+  | .param _ => ""
   -- Not the converted argument itself: the condition may take ownership of what it is given.
   | .subtype b c prop =>
     b.check mod v ind label depth orNil ++
@@ -543,6 +638,8 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .bool, v => s!"{v} == 1"
   | .unit, _ => "nil"
   | .struct r, v => s!"decode_{structIdent r}({v})"
+  | .generic _ id .., v => s!"decode_{id}({v})"
+  | .param _, v => v
   | .subtype b .., v => b.ofLean v
   | .enum _ syms, v => s!"[{symbolList syms}].freeze[{v}]"
   | .option e, v =>
@@ -557,25 +654,6 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
     let els := s!"{a.ofLean s!"{c}.objs[0]"}, {b.ofLean s!"{c}.objs[1]" (b matches .prod ..)}"
     if tail then els else s!"{v}.then \{ |t| [{els}] }"
 
--- Not keeping the caller's Array or String in a Data: changing it later would get past the checks
--- in `initialize`.
-def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : String :=
-  match t, v with
-  | .string, v | .char, v => s!"-{v}"
-  | .list e, v | .array e, v =>
-    let x := e.frozen "e"
-    (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
-  | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
-  | .subtype b .., v => b.frozen v
-  | .prod a b, v =>
-    let k := tail.getD 0
-    let rest := match b with
-      | .prod .. => b.frozen v (some (k + 1))
-      | _ => b.frozen s!"{v}[{k + 1}]"
-    let els := s!"{a.frozen s!"{v}[{k}]"}, {rest}"
-    if tail.isSome then els else s!"[{els}].freeze"
-  | _, v => v
-
 def PubType.helpers : PubType → List Helper
   | .option e => [.ctor, .some] ++ e.helpers
   | .list e => [.listOf, .arrayOf] ++ e.helpers
@@ -585,18 +663,26 @@ def PubType.helpers : PubType → List Helper
   | _ => []
 
 def PubType.hasCondition : PubType → Bool
-  | .subtype .. => true
+  -- Not only subtypes: the field checks of a parameterized structure are a method of the module too.
+  | .subtype .. | .generic .. => true
   | .option e | .list e | .array e => e.hasCondition
   | .prod a b => a.hasCondition || b.hasCondition
   | _ => false
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
-  let id := structIdent r
+  let id := s.ident
   let names := s.fields.map (·.name)
   let mut out := ""
   let incl := match s.variant with | some v => s!"    include {v}\n" | none => ""
-  if names.isEmpty then
+  if s.generic.isSome then
+    -- Not checking in `new`: the class does not know which instance it holds, so each function
+    -- that takes one checks its fields.
+    if s.emitClass then
+      out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList})\n\n"
+    let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.name}" "    " s!"#\{label}.{f.name}").toList
+    out := out ++ s!"  private def check_{id}(v, label)\n{checks}  end\n"
+  else if names.isEmpty then
     out := if incl.isEmpty then s!"  {r} = Data.define\n" else s!"  {r} = Data.define do\n{incl}  end\n"
   else
     out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
@@ -616,7 +702,9 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let read (f : PubField) : String := match f.slot with
     | .obj i => if s.trivial then "c" else s!"c.objs[{i}]"
     | .scalar k => s!"c.scalars[{k}]"
-  let decodeArgs := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {f.ty.ofLean (read f)}").toList
+  -- Not unfrozen in a parameterized structure: its `new` does not freeze, so the conversion does.
+  let decoded (f : PubField) := if s.generic.isSome then f.ty.frozen (f.ty.ofLean (read f)) else f.ty.ofLean (read f)
+  let decodeArgs := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {decoded f}").toList
   out := out ++ s!"\n  private def decode_{id}(c) = {r}.new({decodeArgs})\n"
   let field (f : PubField) := f.ty.toLean s!"v.{f.name}"
   if s.trivial then
@@ -683,6 +771,15 @@ def Api.ruby (a : Api) : String :=
     String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
 
 def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
+  if let some (params, types) := s.generic then
+    unless s.emitClass do return ""
+    let ps := s!"[{", ".intercalate params}]"
+    let fields := s.fields.zip types
+    let pos := ", ".intercalate (fields.map fun (f, t) => s!"{t} {f.name}").toList
+    let kw := ", ".intercalate (fields.map fun (f, t) => s!"{f.name}: {t}").toList
+    return s!"{ind}class {s.ruby}{ps} < Data\n" ++
+      String.join (fields.map fun (f, t) => s!"{ind}  attr_reader {f.name}: {t}\n").toList ++
+      s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n{ind}end\n"
   let mut out := s!"{ind}class {s.ruby} < Data\n"
   if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
   for f in s.fields do

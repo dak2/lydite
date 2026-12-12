@@ -26,6 +26,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `List α`, `Array α` | `Array` | `Array[T]` | each element |
 | `α × β × γ` | `[a, b, c]` | `[A, B, C]` | size and each element |
 | `structure` | `Data` class | `class < Data` | each field |
+| `structure` with type parameters (`Box Nat`) | one `Data` class for every instance | `Box[Integer]` | each field, at the function that takes it |
 | inductive without fields | `Symbol` (`:red`) | `:red \| :green` | one of the names |
 | inductive with fields | module + a `Data` per constructor | `module`, `class < Data` | each field |
 | `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
@@ -34,7 +35,7 @@ A trailing default argument can be omitted in Ruby when its value is a literal `
 
 An `abbrev` is read as the type it stands for (`abbrev UserId := Nat` is `Integer`); a plain `def` of a type is not.
 
-Structures and inductives must be declared in the compiled module and take no type parameters. A proof field (`pos : n > 0`) is not a Ruby field: `new` runs its condition on the other fields and raises `ArgumentError` when it fails. A condition without a `Decidable` instance keeps the type internal. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
+Structures and inductives must be declared in the compiled module. A structure may take type parameters when every use in a signature names them (`Box Nat`, not `Box α`) and it has no proof field: `Box.new` accepts any value and the function that receives the `Box` checks it. An inductive with type parameters stays internal. A proof field (`pos : n > 0`) is not a Ruby field: `new` runs its condition on the other fields and raises `ArgumentError` when it fails. A condition without a `Decidable` instance keeps the type internal. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
 
 Arrays and Strings are copied in both directions. A `Data` holds frozen copies of its Strings and Arrays.
 
@@ -50,4 +51,4 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, type parameters on structures, `ByteArray`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, `ByteArray`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

@@ -521,6 +521,42 @@ class PublicTest < Minitest::Test
     assert_equal ["1.500000some 1.500000", "((some 3), ([], (some (some 1))))"], Fixture.internals_shown(1.5, 3, [])
   end
 
+  def test_parameterized_structure_is_one_class_checked_at_the_entry
+    box = Fixture::Generics::Box
+    pair = Fixture::Generics::Pair
+    assert_equal 4, Fixture.generics_box_get(box.new(val: 3))
+    assert_equal box.new(val: "a!"), Fixture.generics_box_wrap("a")
+    assert_predicate Fixture.generics_box_wrap("a").val, :frozen?
+    assert_equal box.new(val: 5), Fixture.generics_box_map(box.new(val: "héllo"))
+    assert_equal [box.new(val: false), box.new(val: 0), box.new(val: 3.0)],
+                 Fixture.generics_box_flag(box.new(val: true), box.new(val: 255), box.new(val: 1.5))
+    assert_equal box.new(val: box.new(val: 6)), Fixture.generics_box_nested(box.new(val: box.new(val: 3)))
+    items = ["a"]
+    assert_equal box.new(val: %w[a x]), Fixture.generics_box_items(box.new(val: items))
+    assert_equal ["a"], items
+    assert_equal pair.new(fst: "s", snd: 1, tags: %w[2 3]), Fixture.generics_pair_swap(pair.new(fst: 1, snd: "s", tags: [2, 3]))
+    assert_equal 9, Fixture.generics_pair_all([pair.new(fst: 1, snd: true, tags: [0, 0]), pair.new(fst: 2, snd: false, tags: [])], box.new(val: 4))
+    assert_equal 0, Fixture.generics_pair_all([], nil)
+    tags = ["t"]
+    shelf = Fixture::Generics::Shelf.new(name: "s", box: box.new(val: 1), tags: box.new(val: tags))
+    tags << 1
+    assert_equal ["t"], shelf.tags.val
+    assert_predicate shelf.tags.val, :frozen?
+    grown = Fixture.generics_shelf_grow(shelf)
+    assert_equal [box.new(val: 2), box.new(val: %w[t s])], [grown.box, grown.tags]
+    { -> { Fixture.generics_box_get(box.new(val: "x")) } => 'b.val must be a non-negative Integer (Nat), got "x"',
+      -> { Fixture.generics_box_get(3) } => "b must be a Fixture::Generics::Box, got 3",
+      -> { Fixture.generics_box_flag(box.new(val: true), box.new(val: 256), box.new(val: 1.5)) } => "c.val must be an Integer in 0...2**8 (UInt8), got 256",
+      -> { Fixture.generics_box_nested(box.new(val: box.new(val: -1))) } => "b.val.val must be a non-negative Integer (Nat), got -1",
+      -> { Fixture.generics_box_nested(box.new(val: 1)) } => "b.val must be a Fixture::Generics::Box, got 1",
+      -> { Fixture.generics_pair_swap(pair.new(fst: 1, snd: "s", tags: [2, "3"])) } => 'p.tags[1] must be a non-negative Integer (Nat), got "3"',
+      -> { Fixture.generics_pair_all([pair.new(fst: 1, snd: 1, tags: [])], nil) } => "ps[0].snd must be true or false (Bool), got 1",
+      -> { Fixture.generics_pair_all([], box.new(val: nil)) } => "extra.val must be a non-negative Integer (Nat), got nil",
+      -> { Fixture::Generics::Shelf.new(name: "s", box: box.new(val: "1"), tags: box.new(val: [])) } => 'box.val must be a non-negative Integer (Nat), got "1"' }.each do |call, message|
+      assert_includes assert_raises(ArgumentError, &call).message, message
+    end
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5
@@ -668,6 +704,11 @@ class PublicTest < Minitest::Test
     assert_equal "(Integer a, Integer b) -> Integer", methods[:add]
     assert_equal "(bool a, bool b) -> bool", methods[:both]
     assert_equal "(Integer h, ?Integer by_) -> Integer", methods[:fins_later]
+    assert_equal "(Generics::Pair[Integer, String] p) -> Generics::Pair[String, Integer]", methods[:generics_pair_swap]
+    assert_equal "(Array[Generics::Pair[Integer, bool]] ps, Generics::Box[Integer]? extra) -> Integer", methods[:generics_pair_all]
+    pair = decls.first.members.grep(RBS::AST::Declarations::Class).find { _1.name.to_s == "Generics::Pair" }
+    assert_equal %i[A B], pair.type_params.map(&:name)
+    assert_equal({ fst: "A", snd: "B", tags: "Array[A]" }, pair.members.grep(RBS::AST::Members::AttrReader).to_h { [_1.name, _1.type.to_s] })
     assert_equal "(Array[Integer] ns, Integer? extra) -> Integer", methods[:proofs_total]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
     assert_equal "(Array[Integer?] xs) -> Array[Integer]", methods[:containers_firsts]

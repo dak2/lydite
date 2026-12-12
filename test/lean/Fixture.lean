@@ -927,6 +927,34 @@ def unforced (n : Nat) (t : Thunk Nat := Thunk.mk fun _ => panic! "forced") : Na
 
 end Thunks
 
+namespace Generics
+
+structure Box (α : Type) where
+  val : α
+
+structure Pair (α β : Type) where
+  fst : α
+  snd : β
+  tags : List α
+
+structure Shelf where
+  name : String
+  box : Box Nat
+  tags : Box (Array String)
+
+def Box.get (b : Box Nat) : Nat := b.val + 1
+def Box.wrap (s : String) : Box String := ⟨s ++ "!"⟩
+def Box.map (b : Box String) : Box Nat := ⟨b.val.length⟩
+def Box.flag (b : Box Bool) (c : Box UInt8) (f : Box Float) : Box Bool × Box UInt8 × Box Float := (⟨!b.val⟩, ⟨c.val + 1⟩, ⟨f.val * 2⟩)
+def Box.nested (b : Box (Box Nat)) : Box (Box Nat) := ⟨⟨b.val.val * 2⟩⟩
+def Box.items (b : Box (Array String)) : Box (Array String) := ⟨b.val.push "x"⟩
+def Pair.swap (p : Pair Nat String) : Pair String Nat := ⟨p.snd, p.fst, p.tags.map toString⟩
+def Pair.all (ps : List (Pair Nat Bool)) (extra : Option (Box Nat)) : Nat :=
+  ps.foldl (fun acc p => acc + p.fst + p.tags.length) (extra.map (·.val) |>.getD 0)
+def Shelf.grow (s : Shelf) : Shelf := { s with box := ⟨s.box.val + 1⟩, tags := ⟨s.tags.val.push s.name⟩ }
+
+end Generics
+
 namespace Unsupported
 
 def size (s : String) : Nat := s.toUTF8.size
