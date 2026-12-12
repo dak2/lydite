@@ -56,6 +56,11 @@ class PublicTest < Minitest::Test
     assert_equal 45, Fixture.defaults_wrapped(1)
     assert_equal 6, Fixture.defaults_succ(1)
     assert_raises(ArgumentError) { Fixture.defaults_nat(1, -1) }
+    assert_equal "a, b.", Fixture.defaults_text(%w[a b])
+    assert_equal "a-b.", Fixture.defaults_text(%w[a b], "-")
+    assert_equal "a-b!", Fixture.defaults_text(%w[a b], "-", "!")
+    assert_equal "s\"\#{x}\"\n語語\u0000", Fixture.defaults_tricky("s")
+    assert_equal "a, b.", Fixture.defaults_text(%w[a b])
   end
 
   def test_only_trailing_literal_defaults_are_optional
@@ -570,6 +575,8 @@ class PublicTest < Minitest::Test
     assert_includes rbs, "def self.defaults_int: (Integer a, ?Integer b, ?Integer c) -> Integer"
     assert_includes rbs, "def self.defaults_middle: (Integer a, Integer b, ?Integer c) -> Integer"
     assert_includes rbs, "def self.defaults_dependent: (Integer a, Integer b) -> Integer"
+    assert_includes rbs, "def self.defaults_text: (Array[String] xs, ?String sep, ?String last) -> String"
+    assert_includes rbs, "def self.defaults_joined: (String a, String b) -> String"
   end
 
   def test_rbs_declares_data_classes

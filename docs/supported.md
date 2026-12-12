@@ -27,6 +27,8 @@ A function gets a Ruby method when every parameter and its result has one of the
 | inductive with fields | module + a `Data` per constructor | `module`, `class < Data` | each field |
 | `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
 
+A trailing default argument can be omitted in Ruby when its value is a literal `Nat`, `Int`, `UIntN`, `Bool`, `String`, `Char`, `Unit`, `none` or constructor without fields.
+
 An `abbrev` is read as the type it stands for (`abbrev UserId := Nat` is `Integer`); a plain `def` of a type is not.
 
 Structures and inductives must be declared in the compiled module, take no type parameters and carry no proofs. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
