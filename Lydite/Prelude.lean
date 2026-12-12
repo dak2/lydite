@@ -82,6 +82,33 @@ def floatExterns : List Extern :=
       -- Not `to_i` alone: C saturates, and maps NaN and negatives to 0.
       ext s!"lean_float_to_{t}" s!"(#1 >= 0 ? (#1 < 2**{bits} ? #1.to_i : 2**{bits} - 1) : 0)" ]
 
+-- Not Lean's own definitions: core calls these `String.Internal` externs (in `repr`, `toString`)
+-- instead of the functions they stand for.
+def stringInternals : List Extern :=
+  let char := "[#2].pack(\"U\")"
+  [ ext "lean_string_posof" s!"(#1.byteindex({char}) || #1.bytesize)",
+    -- Not `length` of the slice: a position inside a character counts that character too.
+    ext "lean_string_offsetofpos" "#1.byteslice(0, #2).each_byte.count { |b| b & 0xC0 != 0x80 }",
+    ext "lean_string_pushn" s!"+#1 << {char} * #3",
+    ext "lean_string_isempty" "#1.empty? ? 1 : 0",
+    ext "lean_string_foldl" "#3.each_char.reduce(#2) { |a, c| Lydite.apply(#1, a, c.ord) }" [.apply],
+    ext "lean_string_isprefixof" "#2.start_with?(#1) ? 1 : 0",
+    ext "lean_string_any" "#1.each_char.any? { |c| Lydite.apply(#2, c.ord) == 1 } ? 1 : 0" [.apply],
+    ext "lean_string_contains" s!"#1.include?({char}) ? 1 : 0",
+    -- Not `capitalize`: Lean changes only an ASCII first letter and leaves the rest as is.
+    ext "lean_string_capitalize" "#1.sub(/\\A[a-z]/, &:upcase)",
+    ext "lean_string_nextwhile" "Lydite.next_while(#1, #2, #3)" [.nextWhile],
+    -- Not `strip`: Lean's whitespace is space, tab, CR and LF only.
+    ext "lean_string_trim" "#1.gsub(/\\A[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z/, \"\")",
+    -- Not `join` alone: it gives a US-ASCII String for an empty Array.
+    ext "lean_string_intercalate" "Lydite.array_of(#2).join(#1).force_encoding(Encoding::UTF_8)" [.arrayOf],
+    ext "lean_string_front" "Lydite.char_at(#1, 0)" [.charAt],
+    -- Not `#1[#2..]`: a count past the end gives nil, and one past 64 bits raises.
+    ext "lean_string_drop" "#1[[#2, #1.length].min..]",
+    ext "lean_string_dropright" "#1[0, [#1.length - #2, 0].max]",
+    ext "lean_string_pos_sub" "#1 > #2 ? #1 - #2 : 0",
+    ext "lean_string_pos_min" "[#1, #2].min" ]
+
 def externs : List Extern := [
   ext "lean_nat_add" "#1 + #2",
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
@@ -176,7 +203,7 @@ def externs : List Extern := [
   ext "lean_string_hash" "Lydite.string_hash(#1)" [.stringHash],
   ext "lean_uint64_mix_hash" "Lydite.mix_hash(#1, #2)" [.mixHash],
   ext "lean_string_propagate_mark" "#2"
-] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
+] ++ stringInternals ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
   uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns
 

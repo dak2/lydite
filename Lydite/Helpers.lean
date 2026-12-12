@@ -3,7 +3,7 @@ namespace Lydite
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
-  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash
+  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile
   | floatStr | floatPow | floatPick | whole | domain
   | closure | apply
   deriving BEq, Repr
@@ -12,7 +12,7 @@ namespace Helper
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .floatStr, .floatPow, .floatPick, .whole, .domain,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .floatStr, .floatPow, .floatPick, .whole, .domain,
    .closure, .apply]
 
 def deps : Helper → List Helper
@@ -21,6 +21,7 @@ def deps : Helper → List Helper
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
+  | .nextWhile => [.nextPos, .apply]
   | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash
   | .floatStr | .floatPow | .floatPick | .whole | .domain => []
 
@@ -143,6 +144,11 @@ def code : Helper → String
       m = 0xc6a4a7935bd1e995
       k = k * m & 0xffffffffffffffff
       (h ^ k ^ (k >> 47) ^ m) * m & 0xffffffffffffffff
+    end
+"
+  | .nextWhile => "    def next_while(s, f, i)
+      i = next_pos(s, i) while i < s.bytesize && apply(f, char_at(s, i)) == 1
+      i
     end
 "
   -- Not `to_s`: Lean prints six decimals, and spells infinity `inf`.

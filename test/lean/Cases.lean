@@ -364,6 +364,16 @@ def ownedCases : List Case := [
   ⟨``Owned.mapped, [v ""], v (Owned.mapped "")⟩
 ]
 
+def internalSamples : List String := ["", "a", "abc", "  héllo wörld \n", "é", "aé🎉b", "日本語", "x1 y", " \n ", "é.é"]
+
+def internalCases : List Case :=
+  (internalSamples.flatMap fun s => ["", "a", "é", "  h"].flatMap fun t => [
+    ⟨``Internals.strings, [v s, v t], v (Internals.strings s t)⟩,
+    ⟨``Internals.numbers, [v s, v t], v (Internals.numbers s t)⟩,
+    ⟨``Internals.flags, [v s, v t], v (Internals.flags s t)⟩]) ++ [
+  ⟨``Internals.shown, [v (1.5 : Float), v (some 3), v [(some "a", (-2.0 : Float)), (none, (0.0 : Float))]], v (Internals.shown 1.5 (some 3) [(some "a", -2.0), (none, 0.0)])⟩,
+  ⟨``Internals.shown, [v (-0.25 : Float), v (none : Option Nat), v ([] : List (Option String × Float))], v (Internals.shown (-0.25) none [])⟩]
+
 def floatSamples : List Float := [0.0, -0.0, 1.5, -2.25, 0.3, 1e21, 5e-324, 1e-7, 2.5, -2.5, 300.7, -3.0, 1e308, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 123456789.123456789]
 
 def floatCases : List Case :=
@@ -1070,6 +1080,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
