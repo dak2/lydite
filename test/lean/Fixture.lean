@@ -780,6 +780,25 @@ def halve (a : Float) : Except String Float := if a.isNaN then .error "nan" else
 
 end Floats
 
+namespace Fins
+
+abbrev Hour := Fin 24
+
+structure Slot where
+  day : Fin 7
+  hour : Hour
+
+def next (i : Fin 10) : Fin 10 := i + 1
+def pick (xs : Array String) (i : Fin 3) : Option String := xs[i.val]?
+def later (h : Hour) (by_ : Fin 24 := 1) : Hour := h + by_
+def computed (i : Fin (2 * 3)) : Nat := i.val
+def all (is : List (Fin 4)) : Nat := is.foldl (· + ·.val) 0
+def last : Fin 5 := Fin.last 4
+def Slot.shift (s : Slot) : Slot := { s with day := s.day + 1, hour := s.hour + 23 }
+def empty (i : Fin 0) : Nat := i.val
+
+end Fins
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0
