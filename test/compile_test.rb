@@ -63,9 +63,9 @@ class CompileTest < Minitest::Test
   end
 
   def test_unsupported_extern_fails_with_its_name
-    out, status = compile("Fixture.Unsupported.square")
+    out, status = compile("Fixture.Unsupported.size")
     refute status.success?
-    assert_match "unsupported externs: lean_float_mul", out
+    assert_match "unsupported externs: lean_string_to_utf8", out
   end
 
   def test_apply_under_exact_and_over

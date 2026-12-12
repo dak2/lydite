@@ -636,7 +636,7 @@ def Log.area (l : Log) : Nat := l.shapes.foldl (fun n s => n + s.area) 0
 
 inductive Half where
   | whole (n : Nat)
-  | part (f : Float)
+  | part (f : ByteArray)
 
 def Half.count : Half → Nat
   | .whole n => n
@@ -739,6 +739,47 @@ def takes (f : Lookup) : Nat := (f 0).elim 0 (·.length)
 
 end Aliases
 
+namespace Floats
+
+def arith (a b : Float) : Float := (a + b) * (a - b) / b - -a
+def lt (a b : Float) : Bool := a < b
+def le (a b : Float) : Bool := a ≤ b
+def eq (a b : Float) : Bool := a == b
+def maxOf (a b : Float) : List Float := [max a b, min a b, a.maximumNumber b, a.minimumNumber b]
+def show_ (a : Float) : String := toString a
+def literal (a : Float) : Float := a * 1.5 + 2.5e-3 - 1e21 + 0.1
+def ofNat (n : Nat) : Float := n.toFloat
+def ofInt (i : Int) : Float := Float.ofInt i
+def ofU8 (a : UInt8) : Float := a.toFloat
+def ofU64 (a : UInt64) : Float := a.toFloat
+def toU8 (a : Float) : UInt8 := a.toUInt8
+def toU64 (a : Float) : UInt64 := a.toUInt64
+def toSize (a : Float) : USize := a.toUSize
+def classify (a : Float) : Nat := (if a.isNaN then 1 else 0) + (if a.isFinite then 2 else 0) + (if a.isInf then 4 else 0)
+def bits (a : Float) : UInt64 := a.toBits
+def ofBits (a : UInt64) : Float := Float.ofBits a
+def scale (a : Float) (i : Int) : Float := a.scaleB i
+def split (a : Float) : Float × Int := a.frExp
+def roots (a : Float) : List Float := [a.sqrt, a.abs]
+def cube (a : Float) : Float := a.cbrt
+def whole (a : Float) : List Float := [a.ceil, a.floor, a.round]
+def trig (a : Float) : List Float := [a.sin, a.cos, a.tan, a.atan, a.sinh, a.cosh, a.tanh, a.asinh]
+def inverse (a : Float) : List Float := [a.asin, a.acos, a.acosh, a.atanh]
+def logs (a : Float) : List Float := [a.log, a.log2, a.log10, a.exp, a.exp2]
+def power (a b : Float) : List Float := [a.pow b, a ^ b, Float.atan2 a b]
+def mean (xs : Array Float) : Option Float := if xs.isEmpty then none else some (xs.foldl (· + ·) 0 / xs.size.toFloat)
+
+structure Vec where
+  x : Float
+  y : Float
+  label : String
+
+def Vec.scale (v : Vec) (k : Float) : Vec := { v with x := v.x * k, y := v.y * k }
+def Vec.norm (v : Vec) : Float := (v.x * v.x + v.y * v.y).sqrt
+def halve (a : Float) : Except String Float := if a.isNaN then .error "nan" else .ok (a / 2)
+
+end Floats
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0
@@ -765,7 +806,7 @@ end Containers
 
 namespace Unsupported
 
-def square (a : Float) : Float := a * a
+def size (s : String) : Nat := s.toUTF8.size
 initialize counter : Nat ← pure 5
 def add' (a b : Nat) : Nat := a + b
 def useCounter (n : Nat) : Nat := counter + n

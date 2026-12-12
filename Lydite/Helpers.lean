@@ -4,6 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash
+  | floatStr | floatPow | floatPick | whole | domain
   | closure | apply
   deriving BEq, Repr
 
@@ -11,7 +12,8 @@ namespace Helper
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .closure, .apply]
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .floatStr, .floatPow, .floatPick, .whole, .domain,
+   .closure, .apply]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
@@ -19,7 +21,8 @@ def deps : Helper → List Helper
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
-  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash => []
+  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash
+  | .floatStr | .floatPow | .floatPick | .whole | .domain => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -140,6 +143,29 @@ def code : Helper → String
       m = 0xc6a4a7935bd1e995
       k = k * m & 0xffffffffffffffff
       (h ^ k ^ (k >> 47) ^ m) * m & 0xffffffffffffffff
+    end
+"
+  -- Not `to_s`: Lean prints six decimals, and spells infinity `inf`.
+  | .floatStr => "    def float_str(x) = x.nan? ? \"NaN\" : x.infinite? ? (x > 0 ? \"inf\" : \"-inf\") : format(\"%f\", x)
+"
+  -- Not `**` alone: Ruby answers a negative base with a fractional exponent in Complex, C with NaN,
+  -- or with what +infinity gives when the base is -infinity.
+  | .floatPow => "    def float_pow(x, y) = (x**y).then { |r| r.is_a?(Float) ? r : x.infinite? ? x.abs**y : Float::NAN }
+"
+  -- Not `[a, b].max`: IEEE 754 orders -0.0 below 0.0, and the `number` forms skip a NaN.
+  | .floatPick => "    def float_pick(a, b, max, number)
+      return number ? (a.nan? ? b : a) : Float::NAN if a.nan? || b.nan?
+
+      (a == b ? 1.0 / a > 0 : a > b) == max ? a : b
+    end
+"
+  -- Not the Integer `ceil`, `floor` and `round` give: Lean keeps a Float, NaN, infinity and the sign of zero.
+  | .whole => "    def whole(x) = x.finite? ? yield.to_f.then { |r| r.zero? ? x * 0.0 : r } : x
+"
+  | .domain => "    def domain
+      yield
+    rescue Math::DomainError
+      Float::NAN
     end
 "
   | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
