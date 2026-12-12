@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain
-  | closure | apply | thunk
+  | closure | apply | thunk | stream | ref
   deriving BEq, Repr
 
 namespace Helper
@@ -13,18 +13,19 @@ namespace Helper
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain,
-   .closure, .apply, .thunk]
+   .closure, .apply, .thunk, .stream, .ref]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
   | .thunk => [.apply]
+  | .stream => [.ctor, .closure]
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .apply]
   | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -195,6 +196,45 @@ def code : Helper → String
       return f.fn.call(*all) if all.size == f.arity
 
       apply(f.fn.call(*all.first(f.arity)), *all.drop(f.arity))
+    end
+"
+  -- Not one shared result: IR writes into a result it owns, so each call builds its own.
+  | .stream => "    def stream(io)
+      ok = ->(value = 0) { Ctor.new(0, [value]) }
+      Ctor.new(0, [
+        Closure.new(->(_) { io.flush; ok.() }, 1, []),
+        Closure.new(->(n, _) { ok.((io.read(n) || \"\").b) }, 2, []),
+        Closure.new(->(bytes, _) { io.write(bytes); ok.() }, 2, []),
+        # Not handing over any bytes read: Lean code relies on a String being valid UTF-8.
+        Closure.new(lambda { |_|
+          line = (io.gets || \"\").dup.force_encoding(Encoding::UTF_8)
+          line.valid_encoding? ? ok.(line) : Ctor.new(1, [Ctor.new(" ++ toString (IO.userError "").ctorIdx ++ ", [\"invalid UTF-8 encoding\"])])
+        }, 1, []),
+        Closure.new(->(s, _) { io.write(s); ok.() }, 2, []),
+        Closure.new(->(_) { io.tty? ? 1 : 0 }, 1, [])
+      ])
+    end
+"
+  | .ref => "    class Ref
+      attr_reader :value
+
+      def initialize(value)
+        @value = value
+      end
+
+      # Not freezing: `freeze` marks a value as shared, and a shared reference is still written.
+      def freeze = self
+
+      def put(value)
+        @value = value
+        0
+      end
+
+      def swap(value)
+        old = @value
+        @value = value
+        old
+      end
     end
 "
   -- Not a Closure called on each `get`: Lean runs a thunk once and keeps the value.

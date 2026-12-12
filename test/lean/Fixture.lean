@@ -991,6 +991,69 @@ def chunks (a : ByteArray) (n : Nat := 2) : List ByteArray := [a.extract 0 n, a.
 
 end Bytes
 
+namespace Effects
+
+def stSum (xs : List Nat) : Nat × List Nat := runST fun σ => do
+  let sum : ST.Ref σ Nat ← ST.mkRef 0
+  let seen : ST.Ref σ (Array Nat) ← ST.mkRef #[]
+  for x in xs do
+    sum.modify (· + x)
+    let before ← seen.get
+    seen.modify (·.push x)
+    if before.size > 2 then seen.set (before.push 0)
+  let total ← sum.get
+  let all ← seen.get
+  return (total, all.toList)
+
+def hello (name : String) : IO Unit := IO.println s!"hello {name}"
+def count (n : Nat) : IO Nat := do
+  let mut sum := 0
+  for i in [0:n] do
+    IO.print s!"{i} "
+    sum := sum + i
+  IO.eprintln "done"
+  (← IO.getStdout).flush
+  return sum
+def checked (n : Nat) : IO Nat := do
+  if n == 0 then throw (IO.userError "zero")
+  try
+    if n == 1 then throw (IO.userError "one")
+    pure n
+  catch e => IO.println s!"caught {e}"; pure 100
+def counter (n : Nat) : IO (List Nat) := do
+  let r ← IO.mkRef (#[] : Array Nat)
+  for i in [0:n] do r.modify (·.push i)
+  let first ← r.get
+  r.modify (·.push 99)
+  return first.toList ++ (← r.get).toList
+def elapsed : BaseIO Bool := do
+  let a ← IO.monoMsNow
+  let b ← IO.monoNanosNow
+  return a ≤ b
+def parse (s : String) : EIO String Nat :=
+  match s.toNat? with
+  | some n => pure n
+  | none => throw s!"not a number: {s}"
+def echo : IO String := do
+  let line ← (← IO.getStdin).getLine
+  return line.trimAsciiEnd.toString.toUpper
+structure Report where
+  lines : Nat
+  ok : Bool
+def report (xs : List String) (loud : Bool := false) : IO Report := do
+  for x in xs do if loud then IO.println x
+  return { lines := xs.length, ok := true }
+abbrev App := IO
+def viaAlias (n : Nat) : App Nat := pure (n + 1)
+def bytes (b : ByteArray) : IO Unit := do (← IO.getStdout).write b
+structure IOError where
+  code : Nat
+def missing (code : Nat) : IO IOError := do
+  if code == 0 then throw (IO.Error.noFileOrDirectory "f.txt" 2 "missing")
+  pure ⟨code⟩
+
+end Effects
+
 namespace Unsupported
 
 def size (xs : Array Float) : Nat := (FloatArray.mk xs).size

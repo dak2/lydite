@@ -387,6 +387,7 @@ def byteCases : List Case :=
   (["", "abc", "héllo", "日本語🎉"].map fun s => ⟨``Bytes.text, [v s], v (Bytes.text s)⟩) ++
   ([[237, 160, 128], [192, 128], [244, 144, 128, 128], [240, 159, 142, 137], [97, 255], [239, 187, 191, 97]].map fun xs =>
     ⟨``Bytes.decode, [v xs], v (Bytes.decode xs)⟩) ++
+  ([[], [4], [1, 2, 3, 4, 5]].map fun xs => ⟨``Effects.stSum, [v xs], v (Effects.stSum xs)⟩) ++
   [⟨``Bytes.byteAt, [v [5, 6, 7], v 2], v (Bytes.byteAt [5, 6, 7] 2)⟩,
    ⟨``Bytes.edit, [v [1, 2], v (2 ^ 70), v 1], v (Bytes.edit [1, 2] (2 ^ 70) 1)⟩]
 
@@ -1097,7 +1098,8 @@ def publicRoots : List Name :=
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
    ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
-   ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
+   ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
+   ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
    ``Proofs.noncomputableCheck, ``Proofs.long, ``Proofs.pred, ``Proofs.name, ``Proofs.sorted, ``Proofs.mk, ``Proofs.total, ``Proofs.both, ``Proofs.hidden, ``Proofs.undecidable, ``Proofs.Stock.take, ``Proofs.Range.width, ``Proofs.Range.unit, ``Proofs.Token.size, ``Proofs.Opaque.get,
    ``Errors.units, ``Errors.maybeUnit, ``Errors.Marked.check, ``Errors.mustBeSmall,
    ``Tuples.swap, ``Tuples.rotate, ``Tuples.leftNested, ``Tuples.minMax, ``Tuples.total, ``Tuples.zipped, ``Tuples.mixed, ``Tuples.middle,

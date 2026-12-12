@@ -31,6 +31,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | inductive without fields | `Symbol` (`:red`) | `:red \| :green` | one of the names |
 | inductive with fields | module + a `Data` per constructor | `module`, `class < Data` | each field |
 | `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
+| `IO α`, `EIO ε α`, `BaseIO α` (result only) | runs when the method is called and returns the `α`; an `IO.Error` raises `IOError` with Lean's message, an `ε` raises `<Module>::Lydite::Error` | `A` | |
 
 A trailing default argument can be omitted in Ruby when its value is a literal `Nat`, `Int`, `UIntN`, `Bool`, `String`, `Char`, `Unit`, `none` or constructor without fields.
 
@@ -42,14 +43,15 @@ Arrays and Strings are copied in both directions. A `Data` holds frozen copies o
 
 ## Inside functions
 
-Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `toString`, `s!"..."` and `panic!`.
+Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `IO.println`/`IO.print`/`IO.eprintln` and the standard streams (Ruby's `$stdout`, `$stderr`, `$stdin`), `IO.Ref`/`ST.Ref`, `runST`, `IO.monoMsNow`, `try`/`catch`, `toString`, `s!"..."` and `panic!`.
 
 ## Differences from native Lean
 
 - `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value. `ByteArray.get!` raises `IndexError` too, where native Lean returns 0 without a message.
+- A Ruby exception from a stream (a closed `$stdout`) is not an `IO.Error`: Lean's `try`/`catch` does not see it. The same holds for a panic, which also skips `finally` blocks; native Lean continues and runs them.
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
 - Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `FloatArray`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, `FloatArray`, files, environment variables, processes, tasks, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
