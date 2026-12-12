@@ -1099,6 +1099,7 @@ def publicRoots : List Name :=
    ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
+   ``Files.roundTrip, ``Files.append, ``Files.info, ``Files.read, ``Files.readOr, ``Files.binary, ``Files.create, ``Files.tree, ``Files.env, ``Files.cwd, ``Files.joined, ``Files.nap,
    ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
    ``Proofs.noncomputableCheck, ``Proofs.long, ``Proofs.pred, ``Proofs.name, ``Proofs.sorted, ``Proofs.mk, ``Proofs.total, ``Proofs.both, ``Proofs.hidden, ``Proofs.undecidable, ``Proofs.Stock.take, ``Proofs.Range.width, ``Proofs.Range.unit, ``Proofs.Token.size, ``Proofs.Opaque.get,
    ``Errors.units, ``Errors.maybeUnit, ``Errors.Marked.check, ``Errors.mustBeSmall,

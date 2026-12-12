@@ -155,6 +155,41 @@ def ioExterns : List Extern :=
     ext "lean_io_mono_ms_now" "Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)",
     ext "lean_io_mono_nanos_now" "Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)" ]
 
+-- Not text mode: Lean reads and writes bytes and checks UTF-8 itself.
+def fileExterns : List Extern :=
+  let modes := "[\"rb\", \"wb\", ::File::WRONLY | ::File::CREAT | ::File::EXCL | ::File::BINARY, \"r+b\", \"ab\"]"
+  let utf8 := ".dup.force_encoding(::Encoding::UTF_8)"
+  let platform (name pattern : String) := ext s!"lean_system_platform_{name}" s!"RUBY_PLATFORM.match?(/{pattern}/) ? 1 : 0"
+  [ ext "lean_io_prim_handle_mk" s!"Lydite.io(#1) \{ Lydite::Handle.new(#1, {modes}[#2]) }" [.io, .handle],
+    ext "lean_io_prim_handle_flush" "Lydite.io { #1.io.flush; 0 }" [.io],
+    ext "lean_io_prim_handle_rewind" "Lydite.io { #1.io.rewind; 0 }" [.io],
+    ext "lean_io_prim_handle_truncate" "Lydite.io { #1.io.truncate(#1.io.pos); 0 }" [.io],
+    ext "lean_io_prim_handle_is_tty" "#1.io.tty? ? 1 : 0",
+    ext "lean_io_prim_handle_read" "Lydite.io { (#1.io.read(#2) || \"\").b }" [.io],
+    ext "lean_io_prim_handle_write" "Lydite.io { #1.io.write(#2); 0 }" [.io],
+    ext "lean_io_prim_handle_get_line" "Lydite.get_line(#1.io)" [.getLine],
+    ext "lean_io_prim_handle_put_str" "Lydite.io { #1.io.write(#2); 0 }" [.io],
+    ext "lean_io_metadata" "Lydite.metadata(#1, true)" [.metadata],
+    ext "lean_io_symlink_metadata" "Lydite.metadata(#1, false)" [.metadata],
+    ext "lean_io_remove_file" "Lydite.io(#1) { ::File.delete(#1); 0 }" [.io],
+    ext "lean_io_create_dir" "Lydite.io(#1) { ::Dir.mkdir(#1); 0 }" [.io],
+    ext "lean_io_remove_dir" "Lydite.io(#1) { ::Dir.rmdir(#1); 0 }" [.io],
+    ext "lean_io_rename" "Lydite.io(#1) { ::File.rename(#1, #2); 0 }" [.io],
+    ext "lean_io_realpath" s!"Lydite.io(#1) \{ ::File.realpath(#1){utf8} }" [.io],
+    ext "lean_io_read_dir" s!"Lydite.io(#1) \{ ::Dir.children(#1).sort.map \{ |n| Lydite::Ctor.new(0, [#1.dup, n{utf8}]) } }" [.io],
+    ext "lean_io_current_dir" s!"Lydite.io \{ ::Dir.pwd{utf8} }" [.io],
+    ext "lean_io_app_path" s!"Lydite.io \{ ::File.expand_path($PROGRAM_NAME){utf8} }" [.io],
+    ext "lean_io_getenv" s!"::ENV[#1].then \{ |v| v ? Lydite::Ctor.new(1, [v{utf8}]) : 0 }" [.ctor],
+    ext "lean_io_process_get_pid" "::Process.pid",
+    ext "lean_io_exit" "exit(#1)",
+    ext "lean_dbg_sleep" "(sleep(#1 / 1000.0); Lydite.apply(#2, 0))" [.apply],
+    ext "lean_dbg_trace" "($stderr.puts(#1); Lydite.apply(#2, 0))" [.apply],
+    ext "lean_dbg_trace_if_shared" "#2",
+    platform "windows" "mswin|mingw|cygwin",
+    platform "osx" "darwin",
+    platform "linux" "linux",
+    ext "lean_system_platform_emscripten" "0" ]
+
 def externs : List Extern := [
   ext "lean_nat_add" "#1 + #2",
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
@@ -254,7 +289,7 @@ def externs : List Extern := [
   ext "lean_thunk_pure" "Lydite::Thunk.new(nil, #1.freeze)" [.thunk],
   ext "lean_thunk_get_own" "#1.get" [.thunk]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns ++ fileExterns
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
 

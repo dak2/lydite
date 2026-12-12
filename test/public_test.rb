@@ -612,6 +612,37 @@ class PublicTest < Minitest::Test
     $stdin = stdin if stdin
   end
 
+  def test_files_and_environment
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "a.txt")
+      assert_equal "héllo\n", Fixture.files_round_trip(path, "héllo\n")
+      assert_equal "héllo\n", File.read(path, encoding: "UTF-8")
+      assert_equal %w[héllo more], Fixture.files_append(path, "more")
+      assert_equal [true, false, 12], Fixture.files_info(path)
+      assert_equal [true, true], Fixture.files_info(dir).first(2)
+      assert_equal [false, false, 0], Fixture.files_info(File.join(dir, "none"))
+      missing = File.join(dir, "none.txt")
+      assert_equal "no such file or directory (error code: 2)\n  file: #{missing}", assert_raises(IOError) { Fixture.files_read(missing) }.message
+      assert_equal "missing #{missing}", Fixture.files_read_or(missing)
+      assert_match "inappropriate type", assert_raises(IOError) { Fixture.files_read_or(dir) }.message
+      File.binwrite(path, "\xFF")
+      assert_raises(IOError) { Fixture.files_read(path) }
+      assert_equal "\x00\xFF\n".b, Fixture.files_binary(path, "\x00\xFF\n".b)
+      fresh = File.join(dir, "new.txt")
+      assert_nil Fixture.files_create(fresh)
+      assert_equal "new", File.read(fresh)
+      assert_match(/\Aalready exists \(error code: \d+, file exists\)\n  file: /, assert_raises(IOError) { Fixture.files_create(fresh) }.message)
+      assert_equal %w[a.txt c.txt false], Fixture.files_tree(File.join(dir, "sub"))
+    end
+    assert_equal ENV["PATH"], Fixture.files_env("PATH")
+    assert_nil Fixture.files_env("LYDITE_NOT_SET")
+    assert_equal Dir.pwd, Fixture.files_cwd
+    assert_equal "a/b", Fixture.files_joined("a", "b")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_nil Fixture.files_nap(20)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :>=, 0.02
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5

@@ -1054,6 +1054,48 @@ def missing (code : Nat) : IO IOError := do
 
 end Effects
 
+namespace Files
+
+def roundTrip (path text : String) : IO String := do
+  IO.FS.writeFile path text
+  IO.FS.readFile path
+def append (path line : String) : IO (Array String) := do
+  IO.FS.withFile path .append fun h => h.putStrLn line
+  IO.FS.lines path
+def info (path : String) : IO (Bool × Bool × Nat) := do
+  let p : System.FilePath := path
+  if !(← p.pathExists) then return (false, false, 0)
+  return (true, ← p.isDir, (← p.metadata).byteSize.toNat)
+def read (path : String) : IO String := IO.FS.readFile path
+def readOr (path : String) : IO String := do
+  try IO.FS.readFile path
+  catch
+    | .noFileOrDirectory file _ _ => pure s!"missing {file}"
+    | e => throw e
+def binary (path : String) (bytes : ByteArray) : IO ByteArray := do
+  IO.FS.writeBinFile path bytes
+  IO.FS.readBinFile path
+def create (path : String) : IO Unit := do
+  let h ← IO.FS.Handle.mk path .writeNew
+  h.putStr "new"
+def tree (dir : String) : IO (List String) := do
+  let d : System.FilePath := dir
+  IO.FS.createDir d
+  IO.FS.writeFile (d / "b.txt") "b"
+  IO.FS.writeFile (d / "a.txt") "a"
+  IO.FS.rename (d / "b.txt") (d / "c.txt")
+  let names := (← d.readDir).toList.map (·.fileName)
+  IO.FS.removeFile (d / "a.txt")
+  IO.FS.removeFile (d / "c.txt")
+  IO.FS.removeDir d
+  return names ++ [toString (← d.pathExists)]
+def env (key : String) : IO (Option String) := IO.getEnv key
+def cwd : IO String := do return (← IO.currentDir).toString
+def joined (a b : String) : String := (System.FilePath.mk a / b).toString
+def nap (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
+
+end Files
+
 namespace Unsupported
 
 def size (xs : Array Float) : Nat := (FloatArray.mk xs).size
