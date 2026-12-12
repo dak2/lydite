@@ -450,6 +450,30 @@ def checked (n : Nat) : Nat := if n > 3 then panic! "too big" else n
 
 end Strings
 
+namespace Internals
+
+open String.Internal in
+def strings (s t : String) : List String :=
+  [pushn s 'é' 3, pushn s 'x' 0, foldl (fun a c => a.push c |>.push '.') t s, capitalize s, trim s,
+   intercalate s [t, s, t], intercalate s [], intercalate s [t], drop s 2, drop s (2 ^ 70), dropRight s 2,
+   dropRight s 100]
+
+open String.Internal in
+def numbers (s t : String) : List Nat :=
+  [(posOf s 'é').byteIdx, (posOf s 'z').byteIdx, offsetOfPos s ⟨0⟩, offsetOfPos s ⟨2⟩, offsetOfPos s ⟨3⟩,
+   offsetOfPos s ⟨1000⟩, (nextWhile s Char.isAlpha ⟨0⟩).byteIdx, (nextWhile s Char.isWhitespace ⟨1⟩).byteIdx,
+   (nextWhile s (fun _ => true) ⟨2⟩).byteIdx, (front s).toNat, (String.Pos.Raw.Internal.sub ⟨t.utf8ByteSize⟩ ⟨s.utf8ByteSize⟩).byteIdx,
+   (String.Pos.Raw.Internal.min ⟨t.utf8ByteSize⟩ ⟨s.utf8ByteSize⟩).byteIdx]
+
+open String.Internal in
+def flags (s t : String) : List Bool :=
+  [isEmpty s, isPrefixOf t s, isPrefixOf s s, any s Char.isDigit, any s (· == 'é'), contains s 'é', contains s ' ']
+
+def shown (a : Float) (o : Option Nat) (xs : List (Option String × Float)) : String × String :=
+  (reprStr a ++ reprStr (some a), toString (o, xs, some (some 1)))
+
+end Internals
+
 namespace Owned
 
 def fork (s : String) : String :=

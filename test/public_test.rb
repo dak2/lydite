@@ -516,6 +516,11 @@ class PublicTest < Minitest::Test
     assert_match 'Proofs::Token::Word must satisfy s ≠ ""', error.message
   end
 
+  def test_internal_string_helpers_follow_lean_whitespace
+    assert_equal "a\u00a0", Fixture.internals_strings("\t a\u00a0\r\n", "")[4]
+    assert_equal ["1.500000some 1.500000", "((some 3), ([], (some (some 1))))"], Fixture.internals_shown(1.5, 3, [])
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5
