@@ -390,6 +390,23 @@ class PublicTest < Minitest::Test
     assert_equal false, assert_raises(Fixture::Lydite::Error) { Fixture.errors_flag(false) }.value
   end
 
+  def test_unit_is_nil
+    assert_nil Fixture.errors_validate(3)
+    error = assert_raises(Fixture::Lydite::Error) { Fixture.errors_validate(4) }
+    assert_equal "too big: 4", error.value
+    assert_nil Fixture.errors_nothing(nil)
+    assert_equal [[nil, nil], 2], Fixture.errors_units(2)
+    assert_equal [[nil], 1], Fixture.errors_units(1, nil)
+    error = assert_raises(ArgumentError) { Fixture.errors_nothing(0) }
+    assert_match "arg0 must be nil (Unit), got 0", error.message
+    marked = Fixture::Errors::Marked
+    assert_equal marked.new(n: 1, u: nil), Fixture.errors_marked_check(marked.new(n: 2, u: nil))
+    assert_nil assert_raises(Fixture::Lydite::Error) { Fixture.errors_marked_check(marked.new(n: 0, u: nil)) }.value
+    assert_nil Fixture.errors_must_be_small(3)
+    assert_raises(Fixture::Lydite::Panic) { Fixture.errors_must_be_small(4) }
+    refute_respond_to Fixture, :errors_maybe_unit
+  end
+
   def test_option_is_nil_or_the_value
     assert_equal 0, Fixture.containers_or_zero(nil)
     assert_equal 7, Fixture.containers_or_zero(7)
@@ -521,9 +538,11 @@ class PublicTest < Minitest::Test
     assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
     assert_nil methods[:pos_get]
     assert_equal "(String s) -> Integer", methods[:errors_parse]
+    assert_equal "(Integer n) -> nil", methods[:errors_validate]
+    assert_equal "(Integer n, ?nil u) -> [ Array[nil], Integer ]", methods[:errors_units]
     error = decls.first.members.grep(RBS::AST::Declarations::Module).find { |m| m.name.to_s == "Lydite" }.members.first
     assert_equal "StandardError", error.super_class.name.to_s
-    assert_equal "String | Errors::Problem | Integer | bool", error.members.first.type.to_s
+    assert_equal "String | Errors::Problem | Integer | bool | nil", error.members.first.type.to_s
     assert_nil methods[:errors_nested]
     assert_equal "(Shape arg0) -> Integer", methods[:shape_area]
   end

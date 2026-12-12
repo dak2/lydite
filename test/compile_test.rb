@@ -43,6 +43,11 @@ class CompileTest < Minitest::Test
     assert_equal "# Requires Ruby 4.0+.\n", File.foreach(File.join(OUT_DIR, "fixture.rb")).to_a[1]
   end
 
+  def test_output_has_no_void_context_warning
+    out, = Open3.capture2e("ruby", "-wc", File.join(OUT_DIR, "fixture.rb"))
+    refute_match "void context", out
+  end
+
   def test_output_is_self_contained
     refute_match(/\brequire/, File.read(File.join(OUT_DIR, "fixture.rb")))
     refute File.exist?(File.join(OUT_DIR, "lydite"))

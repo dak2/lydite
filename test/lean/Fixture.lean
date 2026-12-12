@@ -675,6 +675,22 @@ def flag (b : Bool) : Except Bool Bool := if b then .ok b else .error b
 
 def nested (n : Nat) : Except String (Except String Nat) := .ok (.ok n)
 
+def validate (n : Nat) : Except String Unit := if n > 3 then .error s!"too big: {n}" else .ok ()
+
+def nothing (_ : Unit) : Unit := ()
+
+def units (n : Nat) (u : Unit := ()) : List Unit × Nat := (List.replicate n u, n)
+
+structure Marked where
+  n : Nat
+  u : Unit
+
+def Marked.check (m : Marked) : Except Unit Marked := if m.n == 0 then .error m.u else .ok { m with n := m.n - 1 }
+
+@[noinline] def mustBeSmall (n : Nat) : Unit := if n > 3 then panic! "too big" else ()
+
+def maybeUnit (b : Bool) : Option Unit := if b then some () else none
+
 def badError (n : Nat) : Except (Option (Option Nat)) Nat := .ok n
 
 end Errors

@@ -6,7 +6,7 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | int | bool | string | char
+  | nat | int | bool | string | char | unit
   | uint (lean : String) (bits : Nat)
   | struct (ruby : String)
   | enum (lean : String) (syms : List String)
@@ -27,6 +27,7 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .nat | .int | .uint .. => "Integer"
   | .string | .char => "String"
   | .bool => "bool"
+  | .unit => "nil"
   | .struct r => r
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
@@ -183,6 +184,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``UInt64 [] => return some (.uint "UInt64" 64)
   | .const ``USize [] => return some (.uint "USize" 64)
   | .const ``Bool [] => return some .bool
+  | .const ``Unit [] | .const ``PUnit _ => return some .unit
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
   | .app (.const ``Array _) t => return (← pubType t).map .array
@@ -190,8 +192,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     let some a ← pubType a | return none
     return (← pubType b).map (.prod a)
   | .app (.const ``Option _) t =>
-    -- Not nesting: `nil` could not tell `none` from `some none`.
-    return (← pubType t).bind fun | .option _ => none | e => some (.option e)
+    -- Not nesting, and not `Option Unit`: `nil` could not tell `none` from `some none` or `some ()`.
+    return (← pubType t).bind fun | .option _ | .unit => none | e => some (.option e)
   | .const n [] =>
     if let some s ← pubStruct n then return some (.struct s.ruby)
     if let some e := pubEnum (← getEnv) n then return some e
@@ -301,6 +303,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let some (.ctorInfo ci) := (← getEnv).find? c | return none
       return syms[ci.cidx]?.map (":" ++ ·)
     | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
+    | .unit => return if (← Meta.whnf e).isConstOf ``PUnit.unit then some "nil" else none
     | .string | .char | .struct _ | .list _ | .array _ | .prod .. => return none
   catch _ => return none
 
@@ -379,6 +382,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .char => fail s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
   | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
+  | .unit => fail s!"{v}.nil?" "nil (Unit)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
@@ -404,6 +408,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
+  | .unit, _ => "0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
@@ -427,6 +432,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .string, v => s!"{v}.dup"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
+  | .unit, _ => "nil"
   | .struct r, v => s!"decode_{structIdent r}({v})"
   | .enum _ syms, v => s!"[{symbolList syms}].freeze[{v}]"
   | .option e, v =>
@@ -526,7 +532,8 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map fun p => p.ty.toLean p.name).toList})"
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
   let body := match f.error with
-    | none => s!"    {f.result.ofLean call}\n"
+    -- Not `nil` alone: the call that yields the unit still has to run.
+    | none => if f.result matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
     | some e =>
       -- Not a local variable: it could take the name of a parameter.
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 0\n\n" ++
