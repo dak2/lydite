@@ -151,6 +151,9 @@ def checkHelperName (decl : Name) (ruby : String) : PubM Unit := do
   if let some (other, _) := taken.find? fun (_, r) => r != ruby && structIdent r == structIdent ruby then
     throwError "`{decl}` and `{other}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
 
+-- Not `whnf`: only an `abbrev` is another name for its type; a plain `def` is meant to hide it.
+def unfoldAbbrev (ty : Expr) : PubM Expr := (Meta.whnfR ty).run'
+
 -- Not a Data per constructor: an inductive whose constructors carry no fields is a plain set of
 -- names, which Ruby spells as Symbols.
 def pubEnum (env : Environment) (n : Name) : Option PubType := do
@@ -197,8 +200,14 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const n [] =>
     if let some s ← pubStruct n then return some (.struct s.ruby)
     if let some e := pubEnum (← getEnv) n then return some e
-    return (← pubVariant n).map .struct
-  | _ => return none
+    if let some v ← pubVariant n then return some (.struct v)
+    pubAlias ty
+  | _ => pubAlias ty
+
+-- Not unfolding first: a type matched above keeps its mapping even when it is an abbreviation (`Unit`).
+partial def pubAlias (ty : Expr) : PubM (Option PubType) := do
+  let unfolded ← unfoldAbbrev ty
+  if unfolded == ty then return none else pubType unfolded
 
 -- Not exposing parameterized or proof-carrying structures yet: each needs its own Ruby mapping.
 partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
@@ -335,6 +344,10 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
     let some result ← pubType t | return .error (← notPublic "result type" t)
     return .ok (trailingDefaults params, result, some error)
   | t =>
+    -- Not `pubType` alone: an abbreviation may stand for `Except ε α` or for more parameters.
+    let unfolded ← unfoldAbbrev t
+    if unfolded != t && (unfolded.isForall || unfolded.isAppOfArity ``Except 2) then
+      return ← signature unfolded params
     let some result ← pubType t | return .error (← notPublic "result type" t)
     return .ok (trailingDefaults params, result, none)
 

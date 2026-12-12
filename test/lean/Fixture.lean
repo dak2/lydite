@@ -695,6 +695,47 @@ def badError (n : Nat) : Except (Option (Option Nat)) Nat := .ok n
 
 end Errors
 
+namespace Aliases
+
+abbrev UserId := Nat
+abbrev Names := List String
+abbrev Result := Except String
+abbrev Lookup := UserId → Option String
+abbrev Table (α : Type) := Array (UserId × α)
+def Opaque := Nat
+
+def next (id : UserId) : UserId := id + 1
+
+def join (names : Names) (sep : String) : String := sep.intercalate names
+
+def find (t : Table String) : Lookup := fun id => (t.find? (·.1 == id)).map (·.2)
+
+def parse (s : String) : Result UserId :=
+  match s.toNat? with
+  | some n => .ok n
+  | none => .error "not an id"
+
+def hidden (n : Nat) : Opaque := n
+
+structure User where
+  id : UserId
+  names : Names
+
+abbrev Member := User
+abbrev Outcome (α : Type) := Except Member α
+abbrev Curried := UserId → Names → Result Member
+
+def rename (m : Member) (name : String) : Outcome Member :=
+  if name.isEmpty then .error m else .ok { m with names := name :: m.names }
+
+def build : Curried := fun id names => if names.isEmpty then .error "no names" else .ok { id, names }
+
+def viaId (n : UserId) : Id UserId := n + 1
+
+def takes (f : Lookup) : Nat := (f 0).elim 0 (·.length)
+
+end Aliases
+
 namespace Containers
 
 def orZero (a : Option Nat) : Nat := a.getD 0

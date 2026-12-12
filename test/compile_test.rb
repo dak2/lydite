@@ -164,6 +164,13 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Errors.nested` gets no public method: result type `Except String Nat` is not a public type yet", out
   end
 
+  def test_warning_names_a_type_as_written
+    out, status = compile("Fixture.Aliases.hidden", "Fixture.Aliases.takes")
+    assert status.success?, out
+    assert_match "`Fixture.Aliases.hidden` gets no public method: result type `Fixture.Aliases.Opaque`", out
+    assert_match "`Fixture.Aliases.takes` gets no public method: parameter `f` of type `Fixture.Aliases.Lookup`", out
+  end
+
   def test_initialize_constant_fails
     out, status = compile("Fixture.Unsupported.useCounter")
     refute status.success?
