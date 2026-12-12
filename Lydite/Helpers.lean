@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile
   | floatStr | floatPow | floatPick | whole | domain
-  | closure | apply
+  | closure | apply | thunk
   deriving BEq, Repr
 
 namespace Helper
@@ -13,11 +13,12 @@ namespace Helper
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .floatStr, .floatPow, .floatPick, .whole, .domain,
-   .closure, .apply]
+   .closure, .apply, .thunk]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
+  | .thunk => [.apply]
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
   | .stringSet => [.charStart, .nextPos]
@@ -184,6 +185,26 @@ def code : Helper → String
       return f.fn.call(*all) if all.size == f.arity
 
       apply(f.fn.call(*all.first(f.arity)), *all.drop(f.arity))
+    end
+"
+  -- Not a Closure called on each `get`: Lean runs a thunk once and keeps the value.
+  | .thunk => "    class Thunk
+      def initialize(fn, value = nil)
+        @fn = fn
+        @value = value
+      end
+
+      # Not freezing: `freeze` marks a value as shared, and the first `get` still stores the value.
+      def freeze = self
+
+      def get
+        if @fn
+          # Not handing out the value as owned: every later `get` returns the same one.
+          @value = Lydite.apply(@fn, 0).freeze
+          @fn = nil
+        end
+        @value
+      end
     end
 "
 

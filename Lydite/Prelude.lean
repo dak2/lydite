@@ -203,7 +203,10 @@ def externs : List Extern := [
   ext "lean_string_hash" "Lydite.string_hash(#1)" [.stringHash],
   ext "lean_uint64_mix_hash" "Lydite.mix_hash(#1, #2)" [.mixHash],
   ext "lean_string_propagate_mark" "#2"
-] ++ stringInternals ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
+] ++ stringInternals ++ [
+  ext "lean_mk_thunk" "Lydite::Thunk.new(#1)" [.thunk],
+  ext "lean_thunk_pure" "Lydite::Thunk.new(nil, #1.freeze)" [.thunk],
+  ext "lean_thunk_get_own" "#1.get" [.thunk]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
   uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns
 
