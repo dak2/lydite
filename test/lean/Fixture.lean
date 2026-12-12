@@ -900,6 +900,33 @@ def Basket.total (b : Basket) : Nat := b.items.foldl (· + ·) 0
 
 end Containers
 
+namespace Thunks
+
+inductive Lazy where
+  | nil
+  | cons (head : Nat) (tail : Thunk Lazy)
+  deriving Inhabited
+
+partial def Lazy.from (n limit : Nat) : Lazy :=
+  if n < limit then .cons n (Thunk.mk fun _ => Lazy.from (n + 1) limit) else .nil
+
+partial def Lazy.toList : Lazy → List Nat
+  | .nil => []
+  | .cons h t => h :: t.get.toList
+
+def twice (n : Nat) : Nat := let t := Thunk.mk fun _ => n + 1; t.get + t.get
+def pure (n : Nat) : Nat := (Thunk.pure n).get
+def mapped (n : Nat) : Nat := ((Thunk.mk fun _ => n * 2).map (· + 1)).get
+def bound (n : Nat) : Nat := ((Thunk.mk fun _ => n).bind fun m => Thunk.pure (m + n)).get
+def stream (n : Nat) : List Nat := (Lazy.from 0 n).toList
+def shared (xs : Array Nat) : Array Nat × Array Nat × Array Nat :=
+  let t := Thunk.mk fun _ => xs.push 1
+  (t.get.push 2, t.get.push 3, (Thunk.pure xs).get.push 4)
+def text (s : String) : String × String := let t := Thunk.mk fun _ => s ++ "!"; (t.get ++ "a", t.get ++ "b")
+def unforced (n : Nat) (t : Thunk Nat := Thunk.mk fun _ => panic! "forced") : Nat := if n == 0 then t.get else n
+
+end Thunks
+
 namespace Unsupported
 
 def size (s : String) : Nat := s.toUTF8.size

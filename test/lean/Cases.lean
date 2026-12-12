@@ -374,6 +374,19 @@ def internalCases : List Case :=
   ⟨``Internals.shown, [v (1.5 : Float), v (some 3), v [(some "a", (-2.0 : Float)), (none, (0.0 : Float))]], v (Internals.shown 1.5 (some 3) [(some "a", -2.0), (none, 0.0)])⟩,
   ⟨``Internals.shown, [v (-0.25 : Float), v (none : Option Nat), v ([] : List (Option String × Float))], v (Internals.shown (-0.25) none [])⟩]
 
+def thunkCases : List Case :=
+  ([0, 1, 7, 2 ^ 70].flatMap fun n => [
+    ⟨``Thunks.twice, [v n], v (Thunks.twice n)⟩,
+    ⟨``Thunks.pure, [v n], v (Thunks.pure n)⟩,
+    ⟨``Thunks.mapped, [v n], v (Thunks.mapped n)⟩,
+    ⟨``Thunks.bound, [v n], v (Thunks.bound n)⟩]) ++ [
+  ⟨``Thunks.stream, [v 0], v (Thunks.stream 0)⟩,
+  ⟨``Thunks.stream, [v 5], v (Thunks.stream 5)⟩,
+  ⟨``Thunks.shared, [v (#[] : Array Nat)], v (Thunks.shared #[])⟩,
+  ⟨``Thunks.shared, [v #[7, 8]], v (Thunks.shared #[7, 8])⟩,
+  ⟨``Thunks.text, [v ""], v (Thunks.text "")⟩,
+  ⟨``Thunks.text, [v "héllo"], v (Thunks.text "héllo")⟩]
+
 def floatSamples : List Float := [0.0, -0.0, 1.5, -2.25, 0.3, 1e21, 5e-324, 1e-7, 2.5, -2.5, 300.7, -3.0, 1e308, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 123456789.123456789]
 
 def floatCases : List Case :=
@@ -1068,7 +1081,7 @@ def publicRoots : List Name :=
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
    ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
-   ``Proofs.noncomputableCheck, ``Proofs.long, ``Proofs.pred, ``Proofs.name, ``Proofs.sorted, ``Proofs.mk, ``Proofs.total, ``Proofs.both, ``Proofs.hidden, ``Proofs.undecidable, ``Proofs.Stock.take, ``Proofs.Range.width, ``Proofs.Range.unit, ``Proofs.Token.size, ``Proofs.Opaque.get,
+   ``Thunks.unforced, ``Proofs.noncomputableCheck, ``Proofs.long, ``Proofs.pred, ``Proofs.name, ``Proofs.sorted, ``Proofs.mk, ``Proofs.total, ``Proofs.both, ``Proofs.hidden, ``Proofs.undecidable, ``Proofs.Stock.take, ``Proofs.Range.width, ``Proofs.Range.unit, ``Proofs.Token.size, ``Proofs.Opaque.get,
    ``Errors.units, ``Errors.maybeUnit, ``Errors.Marked.check, ``Errors.mustBeSmall,
    ``Tuples.swap, ``Tuples.rotate, ``Tuples.leftNested, ``Tuples.minMax, ``Tuples.total, ``Tuples.zipped, ``Tuples.mixed, ``Tuples.middle,
    ``Tuples.Span.width, ``Tuples.Span.shift,
@@ -1080,6 +1093,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"

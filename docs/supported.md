@@ -40,14 +40,14 @@ Arrays and Strings are copied in both directions. A `Data` holds frozen copies o
 
 ## Inside functions
 
-Beyond the public types, compiled code may use closures, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `toString`, `s!"..."` and `panic!`.
+Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `toString`, `s!"..."` and `panic!`.
 
 ## Differences from native Lean
 
 - `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value.
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
-- Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels.
+- Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, type parameters on structures, `ByteArray`, `Thunk`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, type parameters on structures, `ByteArray`, `IO`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
