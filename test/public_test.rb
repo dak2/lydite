@@ -220,8 +220,8 @@ class PublicTest < Minitest::Test
   end
 
   def test_functions_over_other_types_get_no_public_method
-    refute_respond_to Fixture, :pos_get
-    refute Fixture.const_defined?(:Pos)
+    refute_respond_to Fixture, :proofs_opaque_get
+    refute Fixture::Proofs.const_defined?(:Opaque)
   end
 
   def test_internal_conversions_are_private
@@ -498,6 +498,24 @@ class PublicTest < Minitest::Test
     assert_match(/n must satisfy n > 0 ∧ n < 1000000000000 ∧ .* ∧ n % 17 = 0, got 7\z/, error.message)
   end
 
+  def test_proof_fields_are_conditions_on_new
+    assert_equal 3, Fixture.pos_get(Fixture::Pos.new(n: 3))
+    assert_equal [:n], Fixture::Pos.members
+    assert_match "Pos must satisfy n > 0", assert_raises(ArgumentError) { Fixture::Pos.new(n: 0) }.message
+    range = Fixture::Proofs::Range.new(lo: 2, hi: 9, label: "r")
+    assert_equal 7, Fixture.proofs_range_width(range)
+    assert_equal [4, 4, "r"], Fixture.proofs_range_unit(4).to_h.values
+    assert_match "Proofs::Range must satisfy lo ≤ hi", assert_raises(ArgumentError) { range.with(lo: 10) }.message
+    error = assert_raises(ArgumentError) { Fixture::Proofs::Range.new(lo: 0, hi: 100, label: "r") }
+    assert_match "Proofs::Range must satisfy hi - lo < 100 ∧ label.length < 5", error.message
+    assert_raises(ArgumentError) { Fixture::Proofs::Range.new(lo: 0, hi: 1, label: "label") }
+    assert_match "lo must be a non-negative Integer", assert_raises(ArgumentError) { Fixture::Proofs::Range.new(lo: -1, hi: 1, label: "r") }.message
+    assert_equal 2, Fixture.proofs_token_size(Fixture::Proofs::Token::Word.new(s: "ab"))
+    assert_equal 7, Fixture.proofs_token_size(Fixture::Proofs::Token::Num.new(n: 7))
+    error = assert_raises(ArgumentError) { Fixture::Proofs::Token::Word.new(s: "") }
+    assert_match 'Proofs::Token::Word must satisfy s ≠ ""', error.message
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5
@@ -652,7 +670,8 @@ class PublicTest < Minitest::Test
     assert_equal "([ Integer, bool, String ] t) -> [ bool, String, Integer ]", methods[:tuples_rotate]
     assert_equal "(?:low | :mid_high | :top l) -> Integer", methods[:enums_rank]
     assert_equal "((:low | :mid_high | :top)? l) -> (:low | :mid_high | :top)?", methods[:enums_maybe]
-    assert_nil methods[:pos_get]
+    assert_nil methods[:proofs_opaque_get]
+    assert_equal "(Pos p) -> Integer", methods[:pos_get]
     assert_equal "(String s) -> Integer", methods[:errors_parse]
     assert_equal "(Float a, Float b) -> Float", methods[:floats_arith]
     assert_equal "(Array[Float] xs) -> Float?", methods[:floats_mean]
