@@ -15,6 +15,7 @@ inductive PubType where
   | list (elem : PubType)
   | array (elem : PubType)
   | prod (fst snd : PubType)
+  | subtype (base : PubType) (check : Name) (prop : String)
   deriving BEq, Inhabited
 
 -- Not nested pairs: Lean's `a × b × c` is `a × (b × c)`, which Ruby callers expect as `[a, b, c]`.
@@ -31,6 +32,7 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .unit => "nil"
   | .float => "Float"
   | .struct r => r
+  | .subtype b .. => b.rbs
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
   | .list t | .array t => s!"Array[{t.rbs}]"
@@ -79,6 +81,8 @@ structure PubFn where
 
 structure Api where
   mod : Name
+  -- Not one check per use: the same subtype in two signatures shares its compiled condition.
+  checks : Array (Expr × Name) := #[]
   fns : Array PubFn := #[]
   structs : Array PubStruct := #[]
   variants : Array PubVariant := #[]
@@ -153,6 +157,19 @@ def checkHelperName (decl : Name) (ruby : String) : PubM Unit := do
   if let some (other, _) := taken.find? fun (_, r) => r != ruby && structIdent r == structIdent ruby then
     throwError "`{decl}` and `{other}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
 
+def methodName (n : Name) : String := n.mangle
+
+-- Not trusting the caller: Ruby cannot supply the proof, so the condition is compiled and run at the
+-- entry. Not every condition: one without a `Decidable` instance cannot be run.
+def checkFn (prop : Expr) (x : Expr) : MetaM (Option Expr) := do
+  let some inst ← Meta.synthInstance? (mkApp (mkConst ``Decidable) prop) | return none
+  let body ← instantiateMVars (← Meta.mkLambdaFVars #[x] (mkApp2 (mkConst ``Decidable.decide) prop inst))
+  return if body.hasMVar then none else some body
+
+-- Not the pretty-printer's line breaks: the condition goes into a one-line error message.
+def propText (prop : Expr) : MetaM String :=
+  return " ".intercalate (((toString (← Meta.ppExpr prop)).splitOn "\n").map (·.trimAscii.toString))
+
 def natValue? (e : Expr) : MetaM (Option Nat) := do
   if let .lit (.natVal n) ← Meta.whnf e then return some n
   -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
@@ -201,6 +218,10 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
   | .app (.const ``Array _) t => return (← pubType t).map .array
+  | .app (.app (.const ``Subtype _) α) p =>
+    let some base ← pubType α | return none
+    let some (check, prop) ← pubCheck ty α p | return none
+    return some (.subtype base check prop)
   | .app (.app (.const ``Prod _) a) b =>
     let some a ← pubType a | return none
     return (← pubType b).map (.prod a)
@@ -213,6 +234,29 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     if let some v ← pubVariant n then return some (.struct v)
     pubAlias ty
   | _ => pubAlias ty
+
+partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
+  let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
+  let (fn?, prop) ← (Meta.withLocalDeclD binder α fun x => do
+    let prop := (mkApp p x).headBeta
+    return (← try checkFn prop x catch _ => pure none, ← propText prop)).run'
+  if let some (_, name) := (← get).checks.find? (·.1 == ty) then return some (name, prop)
+  let some value := fn? | return none
+  -- Not a name a user can declare: a numeric component cannot be written in source.
+  let name := Name.mkNum ((← get).mod ++ `lyditeCheck) (← get).checks.size
+  let type ← (Meta.inferType value).run'
+  -- Not keeping a condition that did not compile (a noncomputable instance): its name would stay
+  -- taken for the next one, and the emitter would find no code for it.
+  let saved ← getEnv
+  let ok ← try
+      addAndCompile (.defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe })
+      pure (IR.findEnvDecl (← getEnv) name).isSome
+    catch _ => pure false
+  unless ok do
+    setEnv saved
+    return none
+  modify fun a => { a with checks := a.checks.push (ty, name) }
+  return some (name, prop)
 
 -- Not unfolding first: a type matched above keeps its mapping even when it is an abbreviation (`Unit`).
 partial def pubAlias (ty : Expr) : PubM (Option PubType) := do
@@ -327,7 +371,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .lit (.strVal v) ← Meta.whnf e | return none
       return some (rubyStr v)
     | .char => return (← natValue? (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
-    | .float | .struct _ | .list _ | .array _ | .prod .. => return none
+    | .float | .struct _ | .list _ | .array _ | .prod .. | .subtype .. => return none
   catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
@@ -365,7 +409,8 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
     let some result ← pubType t | return .error (← notPublic "result type" t)
     return .ok (trailingDefaults params, result, none)
 
-def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
+-- Not the Api alone: the compiled conditions live in the environment it was built in.
+def publicApi (mod : Name) (roots : Array Name) : CoreM (Api × Environment) := do
   let run : PubM Unit := do
     for r in roots do
       let some info := (← getEnv).find? r | continue
@@ -383,7 +428,7 @@ def publicApi (mod : Name) (roots : Array Name) : CoreM Api := do
       if let some other := (← get).fns.find? (·.name == name) then
         throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
       modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error } }
-  return (← run.run { mod }).2
+  return ((← run.run { mod }).2, ← getEnv)
 
 def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
 
@@ -392,6 +437,32 @@ def utf8 (v : String) : String :=
   s!"({v}.encoding == Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
 
 def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" ++ ·))
+
+-- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
+def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
+  match t, v with
+  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
+  -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
+  -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
+  | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
+  | .char, v => s!"{v}.ord"
+  | .bool, v => s!"{v} ? 1 : 0"
+  | .unit, _ => "0"
+  | .struct r, v => s!"encode_{structIdent r}({v})"
+  | .subtype b .., v => b.toLean v
+  | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
+  | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
+  -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
+  | .array e, v => let x := e.toLean "e"; if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .list e, v =>
+    let x := e.toLean "e"
+    s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
+  | .prod a b, v =>
+    let k := tail.getD 0
+    let rest := match b with
+      | .prod .. => b.toLean v (some (k + 1))
+      | _ => b.toLean s!"{v}[{k + 1}]"
+    s!"Lydite::Ctor.new(0, [{a.toLean s!"{v}[{k}]"}, {rest}])"
 
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
     (orNil := false) (tail : Option Nat := none) : String :=
@@ -414,6 +485,10 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
   | .float => fail s!"{v}.is_a?(Float)" "a Float"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
+  -- Not the converted argument itself: the condition may take ownership of what it is given.
+  | .subtype b c prop =>
+    b.check mod v ind label depth orNil ++
+      s!"{ind}raise ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"{v}.nil? || " else ""}{methodName c}({b.toLean v}) == 1\n"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
   | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
@@ -429,31 +504,6 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
       fail s!"{v}.is_a?(Array) && {v}.size == {t.arity}" s!"an Array of {t.arity} elements" ++
         if orNil then s!"{ind}unless {v}.nil?\n{elems}{ind}end\n" else elems
 
--- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
-def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
-  match t, v with
-  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
-  -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
-  -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
-  | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
-  | .char, v => s!"{v}.ord"
-  | .bool, v => s!"{v} ? 1 : 0"
-  | .unit, _ => "0"
-  | .struct r, v => s!"encode_{structIdent r}({v})"
-  | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
-  | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
-  -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
-  | .array e, v => let x := e.toLean "e"; if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }"
-  | .list e, v =>
-    let x := e.toLean "e"
-    s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
-  | .prod a b, v =>
-    let k := tail.getD 0
-    let rest := match b with
-      | .prod .. => b.toLean v (some (k + 1))
-      | _ => b.toLean s!"{v}[{k + 1}]"
-    s!"Lydite::Ctor.new(0, [{a.toLean s!"{v}[{k}]"}, {rest}])"
-
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
   | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
@@ -464,6 +514,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .bool, v => s!"{v} == 1"
   | .unit, _ => "nil"
   | .struct r, v => s!"decode_{structIdent r}({v})"
+  | .subtype b .., v => b.ofLean v
   | .enum _ syms, v => s!"[{symbolList syms}].freeze[{v}]"
   | .option e, v =>
     let x := e.ofLean "e"
@@ -486,6 +537,7 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : Stri
     let x := e.frozen "e"
     (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
   | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
+  | .subtype b .., v => b.frozen v
   | .prod a b, v =>
     let k := tail.getD 0
     let rest := match b with
@@ -500,7 +552,14 @@ def PubType.helpers : PubType → List Helper
   | .list e => [.listOf, .arrayOf] ++ e.helpers
   | .array e => e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
+  | .subtype b .. => b.helpers
   | _ => []
+
+def PubType.hasCondition : PubType → Bool
+  | .subtype .. => true
+  | .option e | .list e | .array e => e.hasCondition
+  | .prod a b => a.hasCondition || b.hasCondition
+  | _ => false
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
@@ -514,7 +573,10 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
     out := out ++ s!"    def initialize({", ".intercalate (names.map (· ++ ":")).toList})\n"
     for f in s.fields do
-      out := out ++ f.ty.check mod f.name "      "
+      -- Not in the Data itself: a condition is a method of the module, where conversions are private.
+      out := out ++ if f.ty.hasCondition then
+        s!"      {rubyPath mod}.instance_exec do\n{f.ty.check mod f.name "        "}      end\n"
+      else f.ty.check mod f.name "      "
     for f in s.fields do
       let copy := f.ty.frozen f.name
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"

@@ -463,6 +463,41 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_subtype_condition_is_checked_at_the_entry
+    assert_equal 4, Fixture.proofs_pred(5)
+    assert_equal "abc!", Fixture.proofs_name("abc")
+    assert_equal 3, Fixture.proofs_sorted([1, 2, 9])
+    assert_equal 1, Fixture.proofs_mk(0)
+    assert_equal 6, Fixture.proofs_total([1, 2], 3)
+    assert_equal 3, Fixture.proofs_total([1, 2], nil)
+    assert_equal 5, Fixture.proofs_both(2, 3)
+    { -> { Fixture.proofs_pred(0) } => "n must satisfy n > 0, got 0",
+      -> { Fixture.proofs_pred(-1) } => "n must be a non-negative Integer (Nat), got -1",
+      -> { Fixture.proofs_name("") } => 's must satisfy s.length ≤ 3 ∧ s ≠ "", got ""',
+      -> { Fixture.proofs_name("abcd") } => "s must satisfy",
+      -> { Fixture.proofs_sorted([1]) } => "xs must satisfy xs.size ≥ 2, got [1]",
+      -> { Fixture.proofs_total([1, 0], nil) } => "ns[1] must satisfy n > 0, got 0",
+      -> { Fixture.proofs_total([], 0) } => "extra must satisfy n > 0, got 0",
+      -> { Fixture.proofs_both(1, 0) } => "b must satisfy n > 0, got 0" }.each do |call, message|
+      assert_includes assert_raises(ArgumentError, &call).message, message
+    end
+    stock = Fixture.proofs_stock_take(Fixture::Proofs::Stock.new(item: "x", count: 1, sizes: [4, 0]))
+    assert_equal ["x", 2, [0]], [stock.item, stock.count, stock.sizes]
+    error = assert_raises(ArgumentError) { Fixture::Proofs::Stock.new(item: "x", count: 0, sizes: []) }
+    assert_includes error.message, "count must satisfy n > 0, got 0"
+    error = assert_raises(ArgumentError) { Fixture::Proofs::Stock.new(item: "x", count: 1, sizes: [1, 5]) }
+    assert_includes error.message, "sizes[1] must satisfy n < 5, got 5"
+    xs = [3, 4]
+    Fixture.proofs_sorted(xs)
+    refute_predicate xs, :frozen?
+    refute_respond_to Fixture, :proofs_hidden
+    refute_respond_to Fixture, :proofs_undecidable
+    refute_respond_to Fixture, :proofs_noncomputable_check
+    assert_equal 510510, Fixture.proofs_long(510510)
+    error = assert_raises(ArgumentError) { Fixture.proofs_long(7) }
+    assert_match(/n must satisfy n > 0 ∧ n < 1000000000000 ∧ .* ∧ n % 17 = 0, got 7\z/, error.message)
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5
@@ -610,6 +645,7 @@ class PublicTest < Minitest::Test
     assert_equal "(Integer a, Integer b) -> Integer", methods[:add]
     assert_equal "(bool a, bool b) -> bool", methods[:both]
     assert_equal "(Integer h, ?Integer by_) -> Integer", methods[:fins_later]
+    assert_equal "(Array[Integer] ns, Integer? extra) -> Integer", methods[:proofs_total]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]
     assert_equal "(Array[Integer?] xs) -> Array[Integer]", methods[:containers_firsts]
     assert_equal "(Integer n, ?Integer? by_) -> Integer", methods[:containers_bump]

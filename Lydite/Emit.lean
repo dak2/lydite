@@ -9,8 +9,6 @@ namespace Lydite
 
 def version := "0.1.0"
 
-def methodName (n : Name) : String := n.mangle
-
 def varName (x : VarId) : String := s!"x_{x.idx}"
 
 def argStr : Arg → String

@@ -27,16 +27,17 @@ def initProjectSearchPath (mod : Name) : IO Unit := do
   let path ← lake #["env", "printenv", "LEAN_PATH"]
   initSearchPath sysroot (System.SearchPath.parse path)
 
-def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UInt32 := do
+unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UInt32 := do
   try initProjectSearchPath mod catch e => IO.eprintln s!"lydite: {e}"; return 1
-  let env ← try importModules #[{ module := mod }] {}
+  enableInitializersExecution
+  let env ← try importModules #[{ module := mod }] {} (loadExts := true)
     catch e => IO.eprintln s!"lydite: cannot load `{mod}`: {e}"; return 1
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
-  let api ← try (Lydite.publicApi mod roots).toIO' { fileName := "", fileMap := default } { env }
+  let (api, env) ← try (Lydite.publicApi mod roots).toIO' { fileName := "", fileMap := default } { env }
     catch e => IO.eprintln s!"lydite: {e}"; return 1
   let result := do
-    let src ← Lydite.collect env roots >>= (Lydite.emitModule mod roots · api)
+    let src ← Lydite.collect env (roots ++ api.checks.map Prod.snd) >>= (Lydite.emitModule mod roots · api)
     return (src, Lydite.emitRbs api)
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
@@ -49,7 +50,7 @@ def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UI
       IO.eprintln s!"lydite: warning: `{r}` gets no public method: {why}"
     return 0
 
-def main : List String → IO UInt32
+unsafe def main : List String → IO UInt32
   | "compile" :: args => do
     let (outDir, args) := match args.reverse with
       | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
