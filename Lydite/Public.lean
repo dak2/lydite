@@ -8,6 +8,7 @@ namespace Lydite
 inductive PubType where
   | nat | int | bool | string | char | unit | float
   | uint (lean : String) (bits : Nat)
+  | sint (lean : String) (bits : Nat)
   | fin (bound : Nat)
   | struct (ruby : String)
   | enum (lean : String) (syms : List String)
@@ -31,7 +32,7 @@ def PubType.arity : PubType → Nat
 
 def PubType.rbs (t : PubType) (tail := false) : String :=
   match t with
-  | .nat | .int | .uint .. | .fin _ => "Integer"
+  | .nat | .int | .uint .. | .sint .. | .fin _ => "Integer"
   | .string | .char | .bytes => "String"
   | .bool => "bool"
   | .unit => "nil"
@@ -274,6 +275,11 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``UInt32 [] => return some (.uint "UInt32" 32)
   | .const ``UInt64 [] => return some (.uint "UInt64" 64)
   | .const ``USize [] => return some (.uint "USize" 64)
+  | .const ``Int8 [] => return some (.sint "Int8" 8)
+  | .const ``Int16 [] => return some (.sint "Int16" 16)
+  | .const ``Int32 [] => return some (.sint "Int32" 32)
+  | .const ``Int64 [] => return some (.sint "Int64" 64)
+  | .const ``ISize [] => return some (.sint "ISize" 64)
   | .const ``Bool [] => return some .bool
   | .const ``Float [] => return some .float
   -- Not a bound that depends on an argument: the entry check needs a number known at compile time.
@@ -480,6 +486,12 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .nat => return (← natValue? e).map toString
     | .uint l _ => return (← natValue? (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
     | .fin _ => return (← natValue? (← Meta.mkAppM ``Fin.val #[e])).map toString
+    | .sint l b =>
+      -- Not `toInt`: it does not reduce to a literal; the bits as a Nat do.
+      let u := if l == "ISize" then "USize" else "U" ++ l
+      let bits := mkApp (mkConst (.str (.mkSimple l) s!"to{u}")) e
+      let some n ← natValue? (mkApp (mkConst (.str (.mkSimple u) "toNat")) bits) | return none
+      return some (toString (if n < 2 ^ (b - 1) then (n : Int) else (n : Int) - 2 ^ b))
     | .int =>
       match_expr ← Meta.whnf e with
       | Int.ofNat a => return (← natValue? a).map toString
@@ -587,6 +599,8 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
   | .bytes, v => s!"{v}.b"
+  -- Not the Integer itself: generated code holds a signed value as its two's complement bits.
+  | .sint _ b, v => s!"({v} & (2**{b} - 1))"
   | .char, v => s!"{v}.ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .unit, _ => "0"
@@ -623,6 +637,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .string => fail s!"{v}.is_a?(String) && {utf8 v}" "a valid UTF-8 String"
   | .char => fail s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
   | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
+  | .sint l b => fail s!"{v}.is_a?(Integer) && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
   | .fin n => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
@@ -660,6 +675,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
   | .string, v | .bytes, v => s!"{v}.dup"
+  | .sint _ b, v => s!"(({v} ^ 2**{b - 1}) - 2**{b - 1})"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
   | .unit, _ => "nil"

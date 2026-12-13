@@ -1106,6 +1106,58 @@ end Files
 def sleep (n : Nat) : Nat := n + 1
 def exit (n : Nat) : Nat := n + 2
 
+namespace Signed
+
+def arith8 (a b : Int) : List Int :=
+  let x := a.toInt8
+  let y := b.toInt8
+  [x + y, x - y, x * y, x / y, x % y, -x, x.abs, x &&& y, x ||| y, x ^^^ y, ~~~x, x <<< y, x >>> y].map (·.toInt)
+def facts8 (a b : Int) (f : Float) : List Bool × List Int × Float :=
+  let x := a.toInt8
+  let y := b.toInt8
+  ([x < y, x ≤ y, x == y, x != y], [x.toInt16.toInt, x.toInt32.toInt, x.toInt64.toInt, x.toISize.toInt, (Int8.ofNat a.toNat).toInt, f.toInt8.toInt, (x == y).toInt8.toInt], x.toFloat)
+def arith16 (a b : Int) : List Int :=
+  let x := a.toInt16
+  let y := b.toInt16
+  [x + y, x - y, x * y, x / y, x % y, -x, x.abs, x &&& y, x ||| y, x ^^^ y, ~~~x, x <<< y, x >>> y].map (·.toInt)
+def facts16 (a b : Int) (f : Float) : List Bool × List Int × Float :=
+  let x := a.toInt16
+  let y := b.toInt16
+  ([x < y, x ≤ y, x == y, x != y], [x.toInt8.toInt, x.toInt32.toInt, x.toInt64.toInt, x.toISize.toInt, (Int16.ofNat a.toNat).toInt, f.toInt16.toInt, (x == y).toInt16.toInt], x.toFloat)
+def arith32 (a b : Int) : List Int :=
+  let x := a.toInt32
+  let y := b.toInt32
+  [x + y, x - y, x * y, x / y, x % y, -x, x.abs, x &&& y, x ||| y, x ^^^ y, ~~~x, x <<< y, x >>> y].map (·.toInt)
+def facts32 (a b : Int) (f : Float) : List Bool × List Int × Float :=
+  let x := a.toInt32
+  let y := b.toInt32
+  ([x < y, x ≤ y, x == y, x != y], [x.toInt8.toInt, x.toInt16.toInt, x.toInt64.toInt, x.toISize.toInt, (Int32.ofNat a.toNat).toInt, f.toInt32.toInt, (x == y).toInt32.toInt], x.toFloat)
+def arith64 (a b : Int) : List Int :=
+  let x := a.toInt64
+  let y := b.toInt64
+  [x + y, x - y, x * y, x / y, x % y, -x, x.abs, x &&& y, x ||| y, x ^^^ y, ~~~x, x <<< y, x >>> y].map (·.toInt)
+def facts64 (a b : Int) (f : Float) : List Bool × List Int × Float :=
+  let x := a.toInt64
+  let y := b.toInt64
+  ([x < y, x ≤ y, x == y, x != y], [x.toInt8.toInt, x.toInt16.toInt, x.toInt32.toInt, x.toISize.toInt, (Int64.ofNat a.toNat).toInt, f.toInt64.toInt, (x == y).toInt64.toInt], x.toFloat)
+def arithSize (a b : Int) : List Int :=
+  let x := a.toISize
+  let y := b.toISize
+  [x + y, x - y, x * y, x / y, x % y, -x, x.abs, x &&& y, x ||| y, x ^^^ y, ~~~x, x <<< y, x >>> y].map (·.toInt)
+def factsSize (a b : Int) (f : Float) : List Bool × List Int × Float :=
+  let x := a.toISize
+  let y := b.toISize
+  ([x < y, x ≤ y, x == y, x != y], [x.toInt8.toInt, x.toInt16.toInt, x.toInt32.toInt, x.toInt64.toInt, (ISize.ofNat a.toNat).toInt, f.toISize.toInt, (x == y).toISize.toInt], x.toFloat)
+
+structure Delta where
+  dx : Int8
+  dy : Int64
+def Delta.flip (d : Delta) : Delta := ⟨-d.dx, -d.dy⟩
+def clamp (xs : List Int16) (lo : Int16 := -5) : List Int16 := xs.map (max lo)
+def widen (a : Int8) (b : ISize) : Int32 × Option Int64 := (a.toInt32 * 1000, if b < 0 then none else some b.toInt64)
+
+end Signed
+
 namespace Unsupported
 
 def size (xs : Array Float) : Nat := (FloatArray.mk xs).size
