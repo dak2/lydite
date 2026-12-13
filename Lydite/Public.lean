@@ -153,8 +153,9 @@ def isMethodName (s : String) : Bool :=
 -- generated code (`method(:...)` for closures) rely on.
 def moduleMethods : List String :=
   ["class", "clone", "const_get", "define_method", "display", "dup", "extend", "freeze", "hash",
-   "include", "inspect", "instance_method", "instance_variable_get", "instance_variables",
-   "is_a?", "method", "methods", "name", "object_id", "public_send", "respond_to?", "send", "tap",
+   "include", "inspect", "instance_exec", "instance_method", "instance_variable_get", "instance_variables",
+   "is_a?", "method", "methods", "name", "object_id", "private", "public_send", "raise", "respond_to?",
+   "send", "tap",
    "then", "to_s"]
 
 -- Not accepting every Ruby constant: RBS rejects non-ASCII names such as `Pπ`.
