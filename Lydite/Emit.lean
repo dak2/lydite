@@ -67,8 +67,6 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   | some (.fdecl ..) => return s!"{methodName c}({argsStr ys})"
   | none => throw s!"`{c}` was not collected"
 
-def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
-
 def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
   need .ctor
   return s!"Lydite::Ctor.new({i.cidx}, [{argsStr ys}])"
