@@ -654,6 +654,17 @@ class PublicTest < Minitest::Test
     $stdout = stdout if stdout
   end
 
+  def test_deep_recursion_names_the_function_and_the_stack_setting
+    error = assert_raises(SystemStackError) { Fixture.climb(1_000_000) }
+    assert_equal "`Fixture.climb` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit", error.message
+    out, status = Open3.capture2e({ "RUBY_THREAD_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fixture.climb(100_000)")
+    assert status.success?, out
+    assert_equal "100000\n", out
+    nested = Fixture::Variants::Expr::Num.new(arg0: 1)
+    30_000.times { nested = Fixture::Variants::Expr::Neg.new(e: nested) }
+    assert_match "`Fixture.Variants.Expr.double` ran out of", assert_raises(SystemStackError) { Fixture.variants_expr_double(nested) }.message
+  end
+
   def test_signed_fixed_width_integers_are_range_checked
     delta = Fixture::Signed::Delta
     assert_equal delta.new(dx: 127, dy: 2**63 - 1), Fixture.signed_delta_flip(delta.new(dx: -127, dy: -2**63 + 1))
