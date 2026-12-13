@@ -79,7 +79,7 @@ def exprStr : IR.Expr → EmitM String
   | .ctor i ys =>
     if i.isScalar && ys.isEmpty then return toString i.cidx
     else ctorStr i ys
-  -- Not reusing cells: `isShared` is always 1, so reset/reuse just allocates.
+  -- Not reusing cells: a Ruby allocation is as cheap as rewriting one.
   | .reset _ _ => return "nil"
   | .reuse _ i _ ys => ctorStr i ys
   | .proj i x => return s!"{varName x}.objs[{i}]"
@@ -94,8 +94,8 @@ def exprStr : IR.Expr → EmitM String
   | .ap x ys => do
     need .apply
     return s!"Lydite.apply({varName x}, {argsStr ys})"
-  -- Not tracking reference counts: every value counts as shared.
-  | .isShared _ => return "1"
+  -- Not a reference count: a constructor is shared once `inc` has marked it, and stays so.
+  | .isShared x => return s!"({varName x}.frozen? ? 1 : 0)"
 
 def pad (ind : Nat) : String := "".pushn ' ' ind
 
@@ -106,6 +106,13 @@ def assignParams (ind : Nat) (xs : Array Param) (ys : Array Arg) : String :=
 def retStr (ind : Nat) (v : String) : EmitM String := do
   return if (← read).loop then s!"{pad ind}return {v}\n" else s!"{pad ind}{v}\n"
 
+-- Not any later `dec`: between the projection and the `dec` nothing else may see the constructor.
+partial def dropsNext (p : VarId) : FnBody → Bool
+  | .dec q _ _ _ b => q == p || dropsNext p b
+  | .inc q _ _ _ b => q != p && dropsNext p b
+  | .vdecl _ _ (.proj ..) b => dropsNext p b
+  | _ => false
+
 partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ (.fap c ys) (.ret (.var r)) => do
     let ctx ← read
@@ -114,6 +121,13 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
       return assignParams ind ctx.params ys ++ restart ++ s!"{pad ind}next\n"
     if r == x then return ← retStr ind (← callStr c ys)
     return s!"{pad ind}{varName x} = {← callStr c ys}\n" ++ (← retStr ind (varName r))
+  -- Not marking a field taken out of a constructor that is dropped right after: unless the
+  -- constructor is shared, the field then has one owner again, as its count has in Lean.
+  | .vdecl x _ (.proj i p) (.inc y n _ _ b) => do
+    let field := s!"{pad ind}{varName x} = {varName p}.objs[{i}]\n"
+    if x == y && n == 1 && dropsNext p b then
+      return field ++ s!"{pad ind}{varName x}.freeze if {varName p}.frozen?\n" ++ (← emitBody ind b)
+    return field ++ s!"{pad ind}{varName y}.freeze\n" ++ (← emitBody ind b)
   | .vdecl x _ e b => do
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b

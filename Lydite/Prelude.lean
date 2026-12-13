@@ -266,8 +266,10 @@ def externs : List Extern := [
   ext "lean_int_dec_nonneg" "#1 >= 0 ? 1 : 0",
   -- Not always copying on push: a frozen value is one that may be shared (see `inc` in Emit).
   ext "lean_mk_empty_array_with_capacity" "[]",
-  ext "lean_array_push" "#1.frozen? ? [*#1, #2] : #1.push(#2)",
-  ext "lean_array_to_list" "Lydite.list_of(#1)" [.listOf],
+  ext "lean_array_push" "Lydite.own(#1).push(#2)" [.own],
+  -- Not moving the elements out: a copy of the Array may hold them too, so they leave it shared,
+  -- as they do through `fget`.
+  ext "lean_array_to_list" "Lydite.list_of(#1.each(&:freeze))" [.listOf],
   ext "lean_array_mk" "Lydite.array_of(#1)" [.arrayOf],
   ext "lean_mk_array" "Array.new(#1, #2.freeze)",
   ext "lean_array_get_size" "#1.size",

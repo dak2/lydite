@@ -362,7 +362,13 @@ def ownedCases : List Case := [
   ⟨``Owned.digits, [v 12, v '語'], v (Owned.digits 12 '語')⟩,
   ⟨``Owned.mapped, [v "banana é語"], v (Owned.mapped "banana é語")⟩,
   ⟨``Owned.join, [v "ab", v "語"], v (Owned.join "ab" "語")⟩,
-  ⟨``Owned.mapped, [v ""], v (Owned.mapped "")⟩
+  ⟨``Owned.mapped, [v ""], v (Owned.mapped "")⟩,
+  ⟨``Owned.grow, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.grow (#[1], 2))⟩,
+  ⟨``Owned.growTwice, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.growTwice (#[1], 2))⟩,
+  ⟨``Owned.relisted, [v 7], v (Owned.relisted 7)⟩,
+  ⟨``Owned.sieve, [v 60], v (Owned.sieve 60)⟩,
+  ⟨``Owned.sortedBoth, [v (#[5, 3, 9, 1, 3, 0] : Array Nat)], v (Owned.sortedBoth #[5, 3, 9, 1, 3, 0])⟩,
+  ⟨``Owned.rows, [v 3], v (Owned.rows 3)⟩
 ]
 
 def internalSamples : List String := ["", "a", "abc", "  héllo wörld \n", "é", "aé🎉b", "日本語", "x1 y", " \n ", "é.é"]

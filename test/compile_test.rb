@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "fileutils"
+require "timeout"
 
 class CompileTest < Minitest::Test
   def compile(*decls)
@@ -215,6 +216,21 @@ class CompileTest < Minitest::Test
     rows = [[1], [2]]
     assert_equal [2, 1], Fixture.l_Fixture_Arrays_rowBang(rows, 1)
     assert_equal [[1], [2]], rows
+  end
+
+  def test_array_in_a_constructor_is_updated_only_when_the_constructor_is_not_shared
+    require File.join(OUT_DIR, "fixture.rb")
+    owned = [1]
+    assert_same owned, Fixture.l_Fixture_Owned_grow(Fixture::Lydite::Ctor.new(0, [owned, 2])).objs[0]
+    assert_equal [1, 2], owned
+    shared = Fixture::Lydite::Ctor.new(0, [owned, 3]).freeze
+    assert_equal [1, 2, 3], Fixture.l_Fixture_Owned_grow(shared).objs[0]
+    assert_equal [1, 2], owned
+  end
+
+  def test_array_updates_in_a_loop_stay_linear
+    require File.join(OUT_DIR, "fixture.rb")
+    assert_equal 17_984, Timeout.timeout(20) { Fixture.l_Fixture_Owned_sieve(200_000).size }
   end
 
   def test_tail_call_runs_in_constant_stack
