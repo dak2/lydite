@@ -1133,6 +1133,10 @@ def quit (code : Nat) : IO Unit := do
 
 end Files
 
+def climb : Nat → Nat
+  | 0 => 0
+  | n + 1 => climb n + 1
+
 def sleep (n : Nat) : Nat := n + 1
 def exit (n : Nat) : Nat := n + 2
 def format (n : Nat) : Nat := n + 3

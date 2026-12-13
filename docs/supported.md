@@ -53,7 +53,7 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 - A failed system call becomes the `IO.Error` constructor for the common error numbers (`ENOENT`, `EEXIST`, `EACCES`, `EPERM`, `EISDIR`, `ENOTDIR`, `EINVAL`, `ENOSPC`, `EMFILE`, `ENOTEMPTY`) and `otherError` for the rest.
 - A panic is a Ruby exception: Lean's `try`/`catch` does not see it and `finally` blocks are skipped; native Lean continues and runs them.
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
-- Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels. A chain of thunks, each forcing the previous one, overflows near 1,800.
+- Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels; starting Ruby with `RUBY_THREAD_VM_STACK_SIZE=268435456` (bytes) raises that past 100,000. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 

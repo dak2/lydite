@@ -801,7 +801,10 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
       -- Not a local variable: it could take the name of a parameter.
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 0\n\n" ++
         s!"      {f.result.ofLean "r.objs[0]"}\n    end\n"
-  s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}  end\n"
+  -- Not Ruby's own message: it names neither the Lean function nor the setting that helps.
+  let deep := s!"  rescue ::SystemStackError\n    raise ::SystemStackError, \"`{f.decl}` ran out of Ruby's stack (deep recursion or deeply nested data); " ++
+    "set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit\"\n"
+  s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}{deep}  end\n"
 
 def PubStruct.path (s : PubStruct) : List String := s.ruby.splitOn "::"
 
