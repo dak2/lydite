@@ -49,7 +49,7 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     catch e => IO.eprintln s!"lydite: {e}"; return 1
   if whole then roots := api.fns.map (·.decl)
   let result := do
-    let src ← Lydite.collect env (roots ++ api.roots) >>= (Lydite.emitModule mod roots · api)
+    let src ← Lydite.collect env (roots ++ api.roots) >>= (Lydite.emitModule mod roots · api (Lean.getInitFnNameFor? env))
     return (src, Lydite.emitRbs api)
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1

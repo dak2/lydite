@@ -586,6 +586,29 @@ class PublicTest < Minitest::Test
     assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.bytes_join: (String a, String b) -> String"
   end
 
+  def test_initialize_declarations_run_on_first_use
+    assert_equal 8, Fixture.init_use_counter(3)
+    assert_equal [0, 2, 4, 6, 8], Fixture.init_table
+    assert_equal [1, 2], [Fixture.init_bump, Fixture.init_bump].map { |n| n - 5 }
+    assert_equal "ok3", Fixture.init_use_mode(3)
+    script = "begin; Fixture.init_use_mode(1); rescue IOError => e; puts e.message; end; puts Fixture.init_use_counter(1)"
+    out, = Open3.capture2e({ "LYDITE_FIXTURE_FAIL" => "1" }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", script)
+    assert_equal "no config\n6\n", out
+  end
+
+  def test_initializer_runs_once_across_threads
+    assert_equal [1] * 8, Array.new(8) { Thread.new { Fixture.init_use_slow(0) } }.map(&:value)
+    assert_equal [false, 0], Fixture.init_use_off(0)
+    assert_equal [false, 0], Fixture.init_use_off(0)
+    assert_equal 11, Fixture.init_run_count
+  end
+
+  def test_random_numbers
+    rolls = Array.new(500) { Fixture.init_roll(3, 9) }
+    assert_equal [3, 9], rolls.minmax
+    assert_equal [25, 56, 82, 80, 77, 44, 38, 77], Fixture.init_seeded(42, 8)
+  end
+
   def test_io_function_runs_when_called_and_raises_on_failure
     assert_output("hello wörld\n") { assert_nil Fixture.effects_hello("wörld") }
     assert_output("0 1 2 ", "done\n") { assert_equal 3, Fixture.effects_count(3) }

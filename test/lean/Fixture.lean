@@ -1221,11 +1221,38 @@ end Signed
 namespace Unsupported
 
 def size (xs : Array Float) : Nat := (FloatArray.mk xs).size
-initialize counter : Nat ← pure 5
 def add' (a b : Nat) : Nat := a + b
-def useCounter (n : Nat) : Nat := counter + n
 
 end Unsupported
+
+namespace Init
+
+initialize counter : Nat ← pure 5
+def useCounter (n : Nat) : Nat := counter + n
+initialize table : Array Nat ← pure ((List.range 5).toArray.map (· * 2))
+initialize hits : IO.Ref Nat ← IO.mkRef 0
+def bump : IO Nat := do hits.modify (· + 1); return (← hits.get) + table.size
+initialize mode : String ← do
+  if (← IO.getEnv "LYDITE_FIXTURE_FAIL").isSome then throw (IO.userError "no config")
+  return "ok"
+def useMode (n : Nat) : String := s!"{mode}{n}"
+initialize runs : IO.Ref Nat ← IO.mkRef 0
+initialize slow : Nat ← do IO.sleep 50; runs.modify (· + 1); runs.get
+def useSlow (n : Nat) : Nat := slow + n
+initialize off : Bool ← do runs.modify (· + 10); return false
+def useOff (n : Nat) : Bool × Nat := (off, n)
+def runCount : IO Nat := runs.get
+def roll (lo hi : Nat) : IO Nat := IO.rand lo hi
+def seeded (seed n : Nat) : List Nat := Id.run do
+  let mut g := mkStdGen seed
+  let mut out := []
+  for _ in [0:n] do
+    let (x, g') := randNat g 0 100
+    g := g'
+    out := x :: out
+  return out
+
+end Init
 
 structure Encoding where
   bits : Nat

@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -18,7 +18,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once]
 
 def deps : Helper → List Helper
   | .listOf => [.ctor]
@@ -32,7 +32,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref | .handle => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref | .handle | .once => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -286,6 +286,12 @@ def code : Helper → String
       # Not freezing: `freeze` marks a value as shared, and a frozen File cannot be read or written.
       def freeze = self
     end
+"
+  | .once => "    # Not Monitor: it is a library, and generated code loads none.
+    ONCE = ::Thread::Mutex.new
+
+    # Not a lock per declaration: one initializer may read another, and one reentrant lock cannot deadlock on that.
+    def once(&) = ONCE.owned? ? yield : ONCE.synchronize(&)
 "
   | .metadata => "    def metadata(path, follow)
       io(path) do

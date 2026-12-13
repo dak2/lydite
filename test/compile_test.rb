@@ -200,12 +200,6 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Aliases.takes` gets no public method: parameter `f` of type `Fixture.Aliases.Lookup`", out
   end
 
-  def test_initialize_constant_fails
-    out, status = compile("Fixture.Unsupported.useCounter")
-    refute status.success?
-    assert_match "`Fixture.Unsupported.counter` is set by `initialize`", out
-  end
-
   def test_unknown_decl_fails
     out, status = compile("Fixture.nope")
     refute status.success?
