@@ -559,25 +559,66 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
     let some result ← pubType t | return .error (← notPublic "result type" t)
     return .ok (trailingDefaults params, result, none, .pure)
 
+-- Not every definition of the module: Lean adds projections, recursors and instance helpers of its
+-- own, which have no source position or share their parent's. Not types or proofs: they are erased.
+def moduleRoots (mod : Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? mod | return #[]
+  let mut found : Array (Position × Name) := #[]
+  for n in env.header.moduleData[idx]!.constNames do
+    let some info := env.find? n | continue
+    unless info matches .defnInfo _ | .opaqueInfo _ do continue
+    if n.isInternalDetail || isPrivateName n || Meta.isInstanceCore env n || env.isProjectionFn n then continue
+    if ← Meta.forallTelescopeReducing info.type fun _ b => return b.isSort || (← Meta.isProp b) then continue
+    let some range ← findDeclarationRanges? n | continue
+    let pos := range.selectionRange.pos
+    if (← findDeclarationRanges? n.getPrefix).any (·.selectionRange.pos == pos) then continue
+    found := found.push (pos, n)
+  return (found.qsort fun a b => a.1.lt b.1).map (·.2)
+
+-- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
+def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option String) := do
+  let reject (why : MessageData) : PubM (Option String) := do
+    unless lenient do throwError "`{r}` {why}; rename it"
+    return some (← why.toString)
+  let (params, result, error, effect) ← match ← signature (dropDependentDefaults info.type) with
+    | .ok sig => pure sig
+    | .error why => return some why
+  let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
+  let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
+  unless isMethodName name do return ← reject m!"cannot be a Ruby method name (`{name}`)"
+  if moduleMethods.contains name then return ← reject m!"would replace the module's `{name}` method in Ruby"
+  if let some other := (← get).fns.find? (·.name == name) then
+    unless lenient do throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
+    return some s!"`{other.decl}` already is the Ruby method `{name}`"
+  modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect } }
+  return none
+
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
-def publicApi (mod : Name) (roots : Array Name) : CoreM (Api × Environment) := do
+-- Not always failing on a root Ruby cannot take: in a whole module nobody asked for that function.
+-- `accept` sees the root with the checks it added, so code the emitter rejects skips only that root.
+def publicApi (mod : Name) (roots : Array Name) (lenient := false)
+    (accept : Environment → Array Name → Except String Unit := fun _ _ => .ok ()) :
+    CoreM (Api × Environment) := do
   let run : PubM Unit := do
     for r in roots do
       let some info := (← getEnv).find? r | continue
       let saved ← get
-      let (params, result, error, effect) ← match ← signature (dropDependentDefaults info.type) with
-        | .ok sig => pure sig
-        | .error why =>
-          set { saved with skipped := saved.skipped.push (r, why) }
-          continue
-      let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
-      let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
-      unless isMethodName name do throwError "`{r}` cannot be a Ruby method name (`{name}`); rename it"
-      if moduleMethods.contains name then
-        throwError "`{r}` would replace the module's `{name}` method in Ruby; rename it"
-      if let some other := (← get).fns.find? (·.name == name) then
-        throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
-      modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect } }
+      let env ← getEnv
+      let why? ← if lenient then
+          try addFn mod r info lenient catch e => pure (some (← e.toMessageData.toString))
+        else addFn mod r info lenient
+      let why? ← match why? with
+        | some why => pure (some why)
+        | none =>
+          let added := ((← get).checks.extract saved.checks.size).map (·.2)
+          match accept (← getEnv) (#[r] ++ added) with
+          | .ok () => pure none
+          | .error why => pure (some why)
+      if let some why := why? then
+        -- Not keeping the environment: a check compiled for a skipped root would take its name from the next one.
+        setEnv env
+        set { saved with skipped := saved.skipped.push (r, why) }
   return ((← run.run { mod }).2, ← getEnv)
 
 -- Not only the listed roots: a raised `IO.Error` is turned into its message by Lean's own function.

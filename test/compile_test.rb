@@ -13,6 +13,31 @@ class CompileTest < Minitest::Test
     end
   end
 
+  def test_module_without_names_gets_every_definition_it_can
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Whole", "-o", dir, chdir: FIXTURE_DIR)
+      out.force_encoding(Encoding::UTF_8)
+      assert status.success?, out
+      assert_includes out, "6 public methods"
+      { "add'" => "cannot be a Ruby method name (`add'`)", "raise" => "would replace the module's `raise` method in Ruby",
+        "sum_squares" => "`Fixture.Whole.sumSquares` already is the Ruby method `sum_squares`",
+        "spawned" => "unsupported externs: lean_task_spawn", "twice" => "is not a public type yet",
+        "Clash.sum" => "both become the Ruby field `foo_bar`", "chosen" => "it is noncomputable",
+        "unwrap" => "unsupported externs: lean_task_spawn", "half'" => "cannot be a Ruby method name (`half'`)" }.each do |name, why|
+        assert_match(/warning: `Fixture\.Whole\.#{Regexp.escape(name)}` gets no public method: .*#{Regexp.escape(why)}/, out)
+      end
+      assert_equal 9, out.scan("warning:").size, out
+      require File.join(dir, "fixture/whole.rb")
+      whole = Fixture::Whole
+      ann = whole::Player.new(name: "ann", score: 3)
+      assert_equal %i[best describe half player_bump sum_squares visible], whole.instance_methods(false).grep_v(/\Al_|\Ainit_/).sort
+      assert_equal whole::Player.new(name: "ann", score: 5), whole.player_bump(ann, 2)
+      assert_equal ann, whole.best([whole::Player.new(name: "bob", score: 1), ann])
+      assert_equal 'ann: 3 { name := "ann", score := 3 }', whole.describe(ann)
+      assert_equal [10, 9, 3], [whole.visible(4), whole.sum_squares(3), whole.half(6)]
+    end
+  end
+
   def test_nested_module_loads_on_its_own
     Dir.mktmpdir do |dir|
       _, status = Open3.capture2e("lake", "exe", "lydite", "compile", "Fixture.Nested", "Fixture.Nested.triple", "-o", dir, chdir: FIXTURE_DIR)

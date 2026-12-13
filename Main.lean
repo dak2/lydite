@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> <decl>... [-o DIR]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -34,8 +34,20 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     catch e => IO.eprintln s!"lydite: cannot load `{mod}`: {e}"; return 1
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
-  let (api, env) ← try (Lydite.publicApi mod roots).toIO' { fileName := "", fileMap := default } { env }
+  let ctx : Core.Context := { fileName := "", fileMap := default }
+  -- Not failing on what cannot be compiled: with no names given, such a definition is left out.
+  let whole := roots.isEmpty
+  let mut roots := roots
+  let mut left : Array (Name × String) := #[]
+  if whole then
+    let found ← (Lydite.moduleRoots mod).run'.toIO' ctx { env }
+    roots := #[]
+    for r in found do
+      if (IR.findEnvDecl env r).isNone then left := left.push (r, "it is noncomputable") else roots := roots.push r
+  let accept env names := discard <| Lydite.collect env names >>= Lydite.checkExterns
+  let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
     catch e => IO.eprintln s!"lydite: {e}"; return 1
+  if whole then roots := api.fns.map (·.decl)
   let result := do
     let src ← Lydite.collect env (roots ++ api.roots) >>= (Lydite.emitModule mod roots · api)
     return (src, Lydite.emitRbs api)
@@ -46,7 +58,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     IO.FS.writeFile file src
     IO.FS.writeFile (file.withExtension "rbs") rbs
     IO.println s!"wrote {file} and {file.withExtension "rbs"}"
-    for (r, why) in api.skipped do
+    if whole then IO.println s!"{api.fns.size} public methods"
+    for (r, why) in left ++ api.skipped do
       IO.eprintln s!"lydite: warning: `{r}` gets no public method: {why}"
     return 0
 
@@ -55,7 +68,7 @@ unsafe def main : List String → IO UInt32
     let (outDir, args) := match args.reverse with
       | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
       | _ => ("lydite_out", args)
-    let mod :: roots@(_ :: _) := args | IO.eprintln usage; return 2
+    let mod :: roots := args | IO.eprintln usage; return 2
     compile mod.toName (roots.toArray.map String.toName) outDir
   | ["--version"] => do
     -- Not the version alone: a project on another Lean cannot be compiled, so say which one this is.
