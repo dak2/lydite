@@ -28,11 +28,10 @@ def deps : Helper → List Helper
   | .getLine => [.io]
   | .io | .nameEq => [.ctor]
   | .metadata => [.io]
-  | .charAt | .extract => [.charStart]
-  | .nextPos => [.charAt]
+  | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
-  | .nextWhile => [.nextPos, .apply]
-  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .prevPos | .stringHash | .mixHash
+  | .nextWhile => [.nextPos, .charAt, .apply]
+  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
   | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref | .handle => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
@@ -101,15 +100,21 @@ def code : Helper → String
 "
   -- Not raising off a character start: Lean returns its default Char, 'A'.
   | .charAt => "    def char_at(s, i)
-      return 65 unless char_start?(s, i)
+      return 65 unless i < s.bytesize
 
       b = s.getbyte(i)
-      s.byteslice(i, b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4).ord
+      return b if b < 0x80
+      return 65 if b < 0xC0
+
+      s.byteslice(i, b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4).ord
     end
 "
+  -- Not through `char_at`: the first byte alone gives the width, and most text is ASCII.
   | .nextPos => "    def next_pos(s, i)
-      c = char_at(s, i)
-      i + (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4)
+      return i + 1 unless i < s.bytesize
+
+      b = s.getbyte(i)
+      i + (b < 0xC0 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4)
     end
 "
   | .prevPos => "    def prev_pos(s, i)
