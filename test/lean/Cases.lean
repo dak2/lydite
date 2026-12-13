@@ -399,6 +399,12 @@ def byteCases : List Case :=
 
 def signedSamples : List Int := [-129, -128, -1, 0, 1, 7, 9, 127, 128, -2147483648, 2147483647, 9223372036854775807, -9223372036854775808, 18446744073709551621]
 
+def derivedCases : List Case :=
+  ["{\"name\":\"a\",\"age\":3,\"tags\":[\"x\",\"y\"]}", "{\"name\":\"a\"}", "{\"age\":-1,\"name\":1,\"tags\":[]}", "[", "7"].map
+    (fun s => ⟨``Derived.member, [v s], v (Derived.member s)⟩) ++
+  ["{\"circle\":{\"r\":2}}", "{\"rect\":{\"w\":1,\"h\":2}}", "\"dot\"", "{\"blob\":1}", "\"circle\""].map
+    (fun s => ⟨``Derived.figure, [v s], v (Derived.figure s)⟩)
+
 def signedCases : List Case :=
   signedSamples.flatMap fun a => signedSamples.flatMap fun b => [
     ⟨``Signed.arith8, [v a, v b], v (Signed.arith8 a b)⟩,
@@ -1142,6 +1148,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"

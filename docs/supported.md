@@ -44,7 +44,7 @@ Arrays and Strings are copied in both directions. A `Data` holds frozen copies o
 
 ## Inside functions
 
-Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `for` loops, `Id.run do` blocks, `IO.println`/`IO.print`/`IO.eprintln` and the standard streams (Ruby's `$stdout`, `$stderr`, `$stdin`), `IO.Ref`/`ST.Ref`, `runST`, `IO.monoMsNow`, files and directories (`IO.FS.readFile`, `writeFile`, `lines`, `Handle`, `withFile`, `readDir`, `createDir`, `removeFile`, `rename`, `metadata`, `pathExists`), `IO.getEnv`, `IO.currentDir`, `IO.sleep`, `IO.Process.exit`, `dbgTrace`, `try`/`catch`, `toString`, `s!"..."` and `panic!`.
+Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `Lean.Json` with derived `ToJson`/`FromJson`, `for` loops, `Id.run do` blocks, `IO.println`/`IO.print`/`IO.eprintln` and the standard streams (Ruby's `$stdout`, `$stderr`, `$stdin`), `IO.Ref`/`ST.Ref`, `runST`, `IO.monoMsNow`, files and directories (`IO.FS.readFile`, `writeFile`, `lines`, `Handle`, `withFile`, `readDir`, `createDir`, `removeFile`, `rename`, `metadata`, `pathExists`), `IO.getEnv`, `IO.currentDir`, `IO.sleep`, `IO.Process.exit`, `dbgTrace`, `try`/`catch`, `toString`, `s!"..."` and `panic!`.
 
 ## Differences from native Lean
 
