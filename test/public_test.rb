@@ -654,6 +654,16 @@ class PublicTest < Minitest::Test
     $stdout = stdout if stdout
   end
 
+  def test_structures_named_like_ruby_classes_do_not_hide_them
+    f = Fixture
+    args = [f::Encoding.new(bits: 8), f::Process.new(pid: 1, name: "a"), f::Data.new(bytes: "xy".b), f::Math::Add.new(a: 2, b: 3),
+            f::ArgumentError.new(code: 4), f::IndexError.new(pos: 5), f::Struct.new(ok: true)]
+    assert_equal ["a!", 26], f.shadowed(*args)
+    assert_kind_of ::Data, args[2]
+    assert_raises(::ArgumentError) { f.shadowed(*args.reverse) }
+    assert_raises(::IndexError) { f.bytes_byte_at([5, 6], 2) }
+  end
+
   def test_deep_recursion_names_the_function_and_the_stack_setting
     error = assert_raises(SystemStackError) { Fixture.climb(1_000_000) }
     assert_equal "`Fixture.climb` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit", error.message
@@ -852,7 +862,7 @@ class PublicTest < Minitest::Test
     assert_equal "(Integer n) -> nil", methods[:errors_validate]
     assert_equal "(Integer n, ?nil u) -> [ Array[nil], Integer ]", methods[:errors_units]
     error = decls.first.members.grep(RBS::AST::Declarations::Module).find { |m| m.name.to_s == "Lydite" }.members.first
-    assert_equal "StandardError", error.super_class.name.to_s
+    assert_equal "::StandardError", error.super_class.name.to_s
     assert_equal "String | Errors::Problem | Integer | bool | Aliases::User | nil", error.members.first.type.to_s
     assert_nil methods[:errors_nested]
     assert_equal "(Shape arg0) -> Integer", methods[:shape_area]

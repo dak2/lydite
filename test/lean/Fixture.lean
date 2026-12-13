@@ -1227,4 +1227,30 @@ def useCounter (n : Nat) : Nat := counter + n
 
 end Unsupported
 
+structure Encoding where
+  bits : Nat
+
+structure Process where
+  pid : Nat
+  name : String
+
+structure Data where
+  bytes : ByteArray
+
+inductive Math where
+  | add (a b : Nat)
+  | neg (a : Int)
+
+structure ArgumentError where
+  code : Nat
+
+structure IndexError where
+  pos : Nat
+
+structure Struct where
+  ok : Bool
+
+def shadowed (e : Encoding) (p : Process) (d : Data) (m : Math) (a : ArgumentError) (i : IndexError) (s : Struct) : String × Nat :=
+  (p.name ++ "!", e.bits + p.pid + d.bytes.size + a.code + i.pos + (if s.ok then 1 else 0) + match m with | .add a b => a + b | .neg _ => 0)
+
 end Fixture
