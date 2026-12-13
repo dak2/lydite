@@ -642,7 +642,7 @@ class PublicTest < Minitest::Test
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     assert_nil Fixture.files_nap(20)
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :>=, 0.02
-    assert_equal [2, 3], [Fixture.sleep(1), Fixture.exit(1)]
+    assert_equal [2, 3, 4], [Fixture.sleep(1), Fixture.exit(1), Fixture.format(1)]
     stdout = $stdout
     $stdout = StringIO.new.tap(&:close)
     said = Fixture.files_say("x")

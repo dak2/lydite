@@ -91,6 +91,9 @@ class CompileTest < Minitest::Test
     out, status = compile("Fixture.method")
     refute status.success?
     assert_match "`Fixture.method` would replace the module's `method` method", out
+    out, status = compile("Fixture.raise")
+    refute status.success?
+    assert_match "`Fixture.raise` would replace the module's `raise` method", out
   end
 
   def test_method_name_clash_fails

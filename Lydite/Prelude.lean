@@ -156,7 +156,7 @@ def byteArrayExterns : List Extern :=
     ext "lean_byte_array_uget" "#1.getbyte(#2)",
     ext "lean_byte_array_fget" "#1.getbyte(#2)",
     -- Not Lean's silent 0 when out of bounds: IndexError, as `xs[i]!` on an Array.
-    ext "lean_byte_array_get" "(#2 < #1.bytesize && #1.getbyte(#2)) || raise(IndexError, format(\"index %d outside of byte array bounds: %d\", #2, #1.bytesize))",
+    ext "lean_byte_array_get" "(#2 < #1.bytesize && #1.getbyte(#2)) || raise(IndexError, ::Kernel.format(\"index %d outside of byte array bounds: %d\", #2, #1.bytesize))",
     ext "lean_byte_array_set" "#2 < #1.bytesize ? (+#1).tap { |s| s.setbyte(#2, #3) } : #1",
     ext "lean_byte_array_fset" "(+#1).tap { |s| s.setbyte(#2, #3) }",
     ext "lean_byte_array_uset" "(+#1).tap { |s| s.setbyte(#2, #3) }",

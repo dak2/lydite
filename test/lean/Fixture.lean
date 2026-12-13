@@ -1134,6 +1134,8 @@ end Files
 
 def sleep (n : Nat) : Nat := n + 1
 def exit (n : Nat) : Nat := n + 2
+def format (n : Nat) : Nat := n + 3
+def raise (n : Nat) : Nat := n
 
 namespace Signed
 
