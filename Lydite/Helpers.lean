@@ -46,10 +46,16 @@ def code : Helper → String
         @tag = tag
         @objs = objs
         @scalars = {}
+        @shared = false
       end
 
-      # Not freezing: `freeze` marks a value as shared, and IR still writes a shared constructor's tag.
-      def freeze = self
+      # Not really freezing: IR still writes the tag and scalars of a constructor it has shared.
+      def freeze
+        @shared = true
+        self
+      end
+
+      def frozen? = @shared
 
       def ==(other)
         other.is_a?(Ctor) && tag == other.tag && objs == other.objs && scalars == other.scalars

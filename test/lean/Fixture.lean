@@ -511,6 +511,35 @@ def join (s t : String) : String := s ++ t
 
 def mapped (s : String) : String := s.map fun c => if c == 'a' then '語' else if c == 'é' then 'É' else c.toUpper
 
+@[noinline] def grow (p : Array Nat × Nat) : Array Nat × Nat := (p.1.push p.2, p.2 + 1)
+
+def growTwice (p : Array Nat × Nat) : List (Array Nat) := [(grow p).1, (grow p).1, p.1]
+
+def sieve (n : Nat) : Array Nat := Id.run do
+  let mut marks := Array.replicate (n + 1) true
+  let mut found := #[]
+  for i in [2:n + 1] do
+    if marks[i]! then
+      found := found.push i
+      let mut j := i * i
+      while j ≤ n do
+        marks := marks.set! j false
+        j := j + i
+  return found
+
+def relisted (n : Nat) : List (Array Nat) × List (Array Nat) :=
+  let xs := (List.range 4).map fun i => #[i, n]
+  (xs, (Array.mk xs).toList.map (·.push 0))
+
+def sortedBoth (xs : Array Nat) : Array Nat × Array Nat := (xs.qsort (· < ·), xs)
+
+def rows (n : Nat) : Array (Array Nat) := Id.run do
+  let mut grid := Array.replicate n #[]
+  for i in [0:n] do
+    for j in [0:n] do
+      grid := grid.modify j (·.push i)
+  return grid.push grid[0]!
+
 end Owned
 
 namespace Text
