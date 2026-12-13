@@ -67,13 +67,13 @@ def code : Helper → String
       def inspect = \"#<ctor #{tag} #{objs.inspect}#{scalars.empty? ? \"\" : \" #{scalars.inspect}\"}>\"
     end
 "
-  | .tag => "    def tag(x) = x.is_a?(Integer) ? x : x.tag
+  | .tag => "    def tag(x) = x.is_a?(::Integer) ? x : x.tag
 "
   | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor.new(1, [x, tail]) }
 "
   | .arrayOf => "    def array_of(list)
       out = []
-      until list.is_a?(Integer)
+      until list.is_a?(::Integer)
         out << list.objs[0]
         list = list.objs[1]
       end
@@ -83,17 +83,17 @@ def code : Helper → String
   -- Not always copying: an Array that was never frozen has one owner, so it is updated in place.
   | .own => "    def own(arr) = arr.frozen? ? arr.dup : arr
 "
-  | .some => "    def some(o) = o.is_a?(Integer) ? nil : o.objs[0]
+  | .some => "    def some(o) = o.is_a?(::Integer) ? nil : o.objs[0]
 "
-  | .panic => "    class Panic < StandardError; end
+  | .panic => "    class Panic < ::StandardError; end
 "
   -- Not the value as the message alone: a caller needs the `Except` error itself, which may be a Data.
-  | .error => "    class Error < StandardError
+  | .error => "    class Error < ::StandardError
       attr_reader :value
 
       def initialize(value)
         @value = value
-        super(value.is_a?(String) ? value : value.inspect)
+        super(value.is_a?(::String) ? value : value.inspect)
       end
     end
 "
@@ -192,11 +192,11 @@ def code : Helper → String
 "
   -- Not `**` alone: Ruby answers a negative base with a fractional exponent in Complex, C with NaN,
   -- or with what +infinity gives when the base is -infinity.
-  | .floatPow => "    def float_pow(x, y) = (x**y).then { |r| r.is_a?(Float) ? r : x.infinite? ? x.abs**y : Float::NAN }
+  | .floatPow => "    def float_pow(x, y) = (x**y).then { |r| r.is_a?(::Float) ? r : x.infinite? ? x.abs**y : ::Float::NAN }
 "
   -- Not `[a, b].max`: IEEE 754 orders -0.0 below 0.0, and the `number` forms skip a NaN.
   | .floatPick => "    def float_pick(a, b, max, number)
-      return number ? (a.nan? ? b : a) : Float::NAN if a.nan? || b.nan?
+      return number ? (a.nan? ? b : a) : ::Float::NAN if a.nan? || b.nan?
 
       (a == b ? 1.0 / a > 0 : a > b) == max ? a : b
     end
@@ -206,11 +206,11 @@ def code : Helper → String
 "
   | .domain => "    def domain
       yield
-    rescue Math::DomainError
-      Float::NAN
+    rescue ::Math::DomainError
+      ::Float::NAN
     end
 "
-  | .closure => "    Closure = Struct.new(:fn, :arity, :fixed)
+  | .closure => "    Closure = ::Struct.new(:fn, :arity, :fixed)
 "
   -- Not handing over captured values as owned: a shared closure is called again with the same ones.
   | .apply => "    def apply(f, *args)

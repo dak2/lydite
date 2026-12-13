@@ -249,7 +249,7 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .bytes, v => s!"{v}.b.freeze"
   | .list e, v | .array e, v =>
     let x := e.frozen "e"
-    (if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
+    (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
   | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
   | .subtype b .., v => b.frozen v
   | .generic _ _ _ copy, v => v ++ copy
@@ -588,7 +588,7 @@ def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.t
 
 -- Not accepting other encodings with non-ASCII text: converting them is the caller's call, not a guess.
 def utf8 (v : String) : String :=
-  s!"({v}.encoding == Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
+  s!"({v}.encoding == ::Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
 
 def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" ++ ·))
 
@@ -598,7 +598,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
-  | .string, v => s!"({v}.encoding == Encoding::UTF_8 ? {v}.dup : {v}.encode(Encoding::UTF_8))"
+  | .string, v => s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
   | .bytes, v => s!"{v}.b"
   -- Not the Integer itself: generated code holds a signed value as its two's complement bits.
   | .sint _ b, v => s!"({v} & (2**{b} - 1))"
@@ -612,7 +612,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
-  | .array e, v => let x := e.toLean "e"; if x == "e" then s!"Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .array e, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   | .list e, v =>
     let x := e.toLean "e"
     s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
@@ -627,25 +627,25 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
     (orNil := false) (tail : Option Nat := none) : String :=
   let fail (cond what : String) :=
     let (cond, what) := if orNil then (s!"{v}.nil? || ({cond})", what ++ " or nil") else (cond, what)
-    s!"{ind}raise ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
+    s!"{ind}raise ::ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
   let (x, i) := (s!"e{depth}", s!"i{depth}")
   let each (what elem : String) :=
-    fail s!"{v}.is_a?(Array)" what ++
+    fail s!"{v}.is_a?(::Array)" what ++
       s!"{ind}{v}{if orNil then "&" else ""}.each_with_index do |{x}, {i}|\n{elem}{ind}end\n"
   match t with
-  | .nat => fail s!"{v}.is_a?(Integer) && {v} >= 0" "a non-negative Integer (Nat)"
-  | .int => fail s!"{v}.is_a?(Integer)" "an Integer (Int)"
-  | .string => fail s!"{v}.is_a?(String) && {utf8 v}" "a valid UTF-8 String"
-  | .char => fail s!"{v}.is_a?(String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
-  | .uint l b => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
-  | .sint l b => fail s!"{v}.is_a?(Integer) && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
-  | .fin n => fail s!"{v}.is_a?(Integer) && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
+  | .nat => fail s!"{v}.is_a?(::Integer) && {v} >= 0" "a non-negative Integer (Nat)"
+  | .int => fail s!"{v}.is_a?(::Integer)" "an Integer (Int)"
+  | .string => fail s!"{v}.is_a?(::String) && {utf8 v}" "a valid UTF-8 String"
+  | .char => fail s!"{v}.is_a?(::String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
+  | .uint l b => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
+  | .sint l b => fail s!"{v}.is_a?(::Integer) && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
+  | .fin n => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
-  | .float => fail s!"{v}.is_a?(Float)" "a Float"
+  | .float => fail s!"{v}.is_a?(::Float)" "a Float"
   -- Not only binary Strings: a ByteArray is the bytes of whatever String is given.
-  | .bytes => fail s!"{v}.is_a?(String)" "a String (ByteArray)"
+  | .bytes => fail s!"{v}.is_a?(::String)" "a String (ByteArray)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
   | .generic r id .. =>
     fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}" ++
@@ -654,7 +654,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   -- Not the converted argument itself: the condition may take ownership of what it is given.
   | .subtype b c prop =>
     b.check mod v ind label depth orNil ++
-      s!"{ind}raise ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"{v}.nil? || " else ""}{methodName c}({b.toLean v}) == 1\n"
+      s!"{ind}raise ::ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"{v}.nil? || " else ""}{methodName c}({b.toLean v}) == 1\n"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
   | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
@@ -667,7 +667,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
       | _ => b.check mod s!"{v}[{k + 1}]" pad s!"{label}[{k + 1}]" depth
     let elems := a.check mod s!"{v}[{k}]" pad s!"{label}[{k}]" depth ++ rest
     if tail.isSome then elems else
-      fail s!"{v}.is_a?(Array) && {v}.size == {t.arity}" s!"an Array of {t.arity} elements" ++
+      fail s!"{v}.is_a?(::Array) && {v}.size == {t.arity}" s!"an Array of {t.arity} elements" ++
         if orNil then s!"{ind}unless {v}.nil?\n{elems}{ind}end\n" else elems
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
@@ -722,13 +722,13 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     -- Not checking in `new`: the class does not know which instance it holds, so each function
     -- that takes one checks its fields.
     if s.emitClass then
-      out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList})\n\n"
+      out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList})\n\n"
     let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.name}" "    " s!"#\{label}.{f.name}").toList
     out := out ++ s!"  private def check_{id}(v, label)\n{checks}  end\n"
   else if names.isEmpty then
-    out := if incl.isEmpty then s!"  {r} = Data.define\n" else s!"  {r} = Data.define do\n{incl}  end\n"
+    out := if incl.isEmpty then s!"  {r} = ::Data.define\n" else s!"  {r} = ::Data.define do\n{incl}  end\n"
   else
-    out := s!"  {r} = Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
+    out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
     out := out ++ s!"    def initialize({", ".intercalate (names.map (· ++ ":")).toList})\n"
     for f in s.fields do
       -- Not in the Data itself: a condition is a method of the module, where conversions are private.
@@ -737,7 +737,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
       else f.ty.check mod f.name "      "
     for (check, prop, arity) in s.conditions do
       let args := ", ".intercalate ((s.fields.extract 0 arity).map fun f => f.ty.toLean f.name).toList
-      out := out ++ s!"      {rubyPath mod}.instance_exec do\n        raise ArgumentError, \"{r} must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({args}) == 1\n      end\n"
+      out := out ++ s!"      {rubyPath mod}.instance_exec do\n        raise ::ArgumentError, \"{r} must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({args}) == 1\n      end\n"
     for f in s.fields do
       let copy := f.ty.frozen f.name
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"
@@ -772,7 +772,7 @@ def PubVariant.ruby' (v : PubVariant) : String :=
   s!"  private def decode_{id}(c)\n    case Lydite.tag(c)\n{decode}    end\n  end\n\n" ++
     -- Not trusting `is_a?`: a caller's own class can include the module without being a constructor.
     s!"  private def encode_{id}(v)\n    case v\n{encode}" ++
-    s!"    else raise ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"
+    s!"    else raise ::ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"
 
 def Api.helpers (a : Api) : List Helper :=
   let types := a.structs.flatMap (·.fields.map (·.ty)) ++
@@ -831,10 +831,10 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
     let fields := s.fields.zip types
     let pos := ", ".intercalate (fields.map fun (f, t) => s!"{t} {f.name}").toList
     let kw := ", ".intercalate (fields.map fun (f, t) => s!"{f.name}: {t}").toList
-    return s!"{ind}class {s.ruby}{ps} < Data\n" ++
+    return s!"{ind}class {s.ruby}{ps} < ::Data\n" ++
       String.join (fields.map fun (f, t) => s!"{ind}  attr_reader {f.name}: {t}\n").toList ++
       s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n{ind}end\n"
-  let mut out := s!"{ind}class {s.ruby} < Data\n"
+  let mut out := s!"{ind}class {s.ruby} < ::Data\n"
   if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
   for f in s.fields do
     out := out ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
@@ -864,7 +864,7 @@ def emitRbs (api : Api) : String := Id.run do
   -- Not `untyped`: the value is one of the error types of the functions that raise.
   let errors := (api.fns.filterMap (·.error)).map (·.rbs) |>.toList.eraseDups
   unless errors.isEmpty do
-    out := out ++ s!"{ind}module Lydite\n{ind}  class Error < StandardError\n" ++
+    out := out ++ s!"{ind}module Lydite\n{ind}  class Error < ::StandardError\n" ++
       s!"{ind}    attr_reader value: {" | ".intercalate errors}\n{ind}  end\n{ind}end\n"
   for f in api.fns do
     out := out ++ f.rbs ind

@@ -95,23 +95,23 @@ def floatExterns : List Extern :=
     -- Not the bits Ruby holds for NaN: Lean reports one NaN, whatever produced it.
     ext "lean_float_to_bits" "(#1.nan? ? 0x7ff8000000000000 : [#1].pack(\"D\").unpack1(\"Q\"))",
     -- Not the exponent as is: `ldexp` rejects one outside a C int, and past ±10000 the result no longer changes.
-    ext "lean_float_scaleb" "Math.ldexp(#1, #2.clamp(-10000, 10000))",
-    ext "lean_float_frexp" "Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
+    ext "lean_float_scaleb" "::Math.ldexp(#1, #2.clamp(-10000, 10000))",
+    ext "lean_float_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
     ext "lean_float_maximum" "Lydite.float_pick(#1, #2, true, false)" [.floatPick],
     ext "lean_float_minimum" "Lydite.float_pick(#1, #2, false, false)" [.floatPick],
     ext "lean_float_maximum_number" "Lydite.float_pick(#1, #2, true, true)" [.floatPick],
     ext "lean_float_minimum_number" "Lydite.float_pick(#1, #2, false, true)" [.floatPick],
     -- Not `Math.sqrt` alone: it raises below zero and drops the sign of -0.0.
-    ext "sqrt" "(#1 > 0 ? Math.sqrt(#1) : #1.zero? ? #1 : Float::NAN)",
-    ext "atan2" "Math.atan2(#1, #2)",
+    ext "sqrt" "(#1 > 0 ? ::Math.sqrt(#1) : #1.zero? ? #1 : ::Float::NAN)",
+    ext "atan2" "::Math.atan2(#1, #2)",
     ext "exp2" "2.0**#1",
     ext "pow" "Lydite.float_pow(#1, #2)" [.floatPow],
     ext "fabs" "#1.abs",
     ext "ceil" "Lydite.whole(#1) { #1.ceil }" [.whole],
     ext "floor" "Lydite.whole(#1) { #1.floor }" [.whole],
     ext "round" "Lydite.whole(#1) { #1.round }" [.whole] ] ++
-  plain.map (fun f => ext f s!"Math.{f}(#1)") ++
-  partialFns.map (fun f => ext f s!"Lydite.domain \{ Math.{f}(#1) }" [.domain]) ++
+  plain.map (fun f => ext f s!"::Math.{f}(#1)") ++
+  partialFns.map (fun f => ext f s!"Lydite.domain \{ ::Math.{f}(#1) }" [.domain]) ++
   widths.flatMap fun (t, bits) =>
     [ ext s!"lean_{t}_to_float" "#1.to_f",
       -- Not `to_i` alone: C saturates, and maps NaN and negatives to 0.
@@ -136,7 +136,7 @@ def stringInternals : List Extern :=
     -- Not `strip`: Lean's whitespace is space, tab, CR and LF only.
     ext "lean_string_trim" "#1.gsub(/\\A[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z/, \"\")",
     -- Not `join` alone: it gives a US-ASCII String for an empty Array.
-    ext "lean_string_intercalate" "Lydite.array_of(#2).join(#1).force_encoding(Encoding::UTF_8)" [.arrayOf],
+    ext "lean_string_intercalate" "Lydite.array_of(#2).join(#1).force_encoding(::Encoding::UTF_8)" [.arrayOf],
     ext "lean_string_front" "Lydite.char_at(#1, 0)" [.charAt],
     -- Not `#1[#2..]`: a count past the end gives nil, and one past 64 bits raises.
     ext "lean_string_drop" "#1[[#2, #1.length].min..]",
@@ -146,17 +146,17 @@ def stringInternals : List Extern :=
 
 -- Not an Array of Integers: a binary String holds a byte per byte and has the same owned-or-frozen rule.
 def byteArrayExterns : List Extern :=
-  let utf8 := "#1.dup.force_encoding(Encoding::UTF_8)"
+  let utf8 := "#1.dup.force_encoding(::Encoding::UTF_8)"
   [ ext "lean_byte_array_mk" "#1.pack(\"C*\")",
     ext "lean_byte_array_data" "#1.bytes",
-    ext "lean_mk_empty_byte_array" "String.new",
+    ext "lean_mk_empty_byte_array" "::String.new",
     ext "lean_byte_array_push" "+#1 << #2",
     ext "lean_byte_array_size" "#1.bytesize",
     ext "lean_sarray_size" "#1.bytesize",
     ext "lean_byte_array_uget" "#1.getbyte(#2)",
     ext "lean_byte_array_fget" "#1.getbyte(#2)",
     -- Not Lean's silent 0 when out of bounds: IndexError, as `xs[i]!` on an Array.
-    ext "lean_byte_array_get" "(#2 < #1.bytesize && #1.getbyte(#2)) || raise(IndexError, ::Kernel.format(\"index %d outside of byte array bounds: %d\", #2, #1.bytesize))",
+    ext "lean_byte_array_get" "(#2 < #1.bytesize && #1.getbyte(#2)) || raise(::IndexError, ::Kernel.format(\"index %d outside of byte array bounds: %d\", #2, #1.bytesize))",
     ext "lean_byte_array_set" "#2 < #1.bytesize ? (+#1).tap { |s| s.setbyte(#2, #3) } : #1",
     ext "lean_byte_array_fset" "(+#1).tap { |s| s.setbyte(#2, #3) }",
     ext "lean_byte_array_uset" "(+#1).tap { |s| s.setbyte(#2, #3) }",
@@ -187,15 +187,15 @@ def ioExterns : List Extern :=
     ext "lean_st_ref_take" "#1.swap(nil)" [.ref],
     ext "lean_st_ref_put" "#1.put(#2)" [.ref],
     ext "lean_st_ref_ptr_eq" "#1.equal?(#2) ? 1 : 0",
-    ext "lean_io_mono_ms_now" "Process.clock_gettime(Process::CLOCK_MONOTONIC, :millisecond)",
-    ext "lean_io_mono_nanos_now" "Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)" ]
+    ext "lean_io_mono_ms_now" "::Process.clock_gettime(::Process::CLOCK_MONOTONIC, :millisecond)",
+    ext "lean_io_mono_nanos_now" "::Process.clock_gettime(::Process::CLOCK_MONOTONIC, :nanosecond)" ]
 
 -- Not text mode: Lean reads and writes bytes and checks UTF-8 itself.
 def fileExterns : List Extern :=
   let modes := "[\"rb\", \"wb\", ::File::WRONLY | ::File::CREAT | ::File::EXCL | ::File::BINARY, \"r+b\", \"ab\"]"
   -- Not the bytes as they are: a name or variable from the system need not be UTF-8, a Lean String must be.
   let utf8 := ".dup.force_encoding(::Encoding::UTF_8).scrub"
-  let platform (name pattern : String) := ext s!"lean_system_platform_{name}" s!"RUBY_PLATFORM.match?(/{pattern}/) ? 1 : 0"
+  let platform (name pattern : String) := ext s!"lean_system_platform_{name}" s!"::RUBY_PLATFORM.match?(/{pattern}/) ? 1 : 0"
   [ ext "lean_io_prim_handle_mk" s!"Lydite.io(#1) \{ Lydite::Handle.new(#1, {modes}[#2]) }" [.io, .handle],
     ext "lean_io_prim_handle_flush" "Lydite.io { #1.io.flush; 0 }" [.io],
     ext "lean_io_prim_handle_rewind" "Lydite.io { #1.io.rewind; 0 }" [.io],
@@ -271,7 +271,7 @@ def externs : List Extern := [
   -- as they do through `fget`.
   ext "lean_array_to_list" "Lydite.list_of(#1.each(&:freeze))" [.listOf],
   ext "lean_array_mk" "Lydite.array_of(#1)" [.arrayOf],
-  ext "lean_mk_array" "Array.new(#1, #2.freeze)",
+  ext "lean_mk_array" "::Array.new(#1, #2.freeze)",
   ext "lean_array_get_size" "#1.size",
   ext "lean_array_size" "#1.size",
   ext "lean_array_fget" "#1[#2].freeze",
