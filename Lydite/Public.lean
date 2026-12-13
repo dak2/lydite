@@ -57,6 +57,7 @@ structure PubField where
   name : String
   ty : PubType
   slot : Slot
+  default : Option String := none
   deriving Inhabited
 
 structure PubStruct where
@@ -217,6 +218,52 @@ def natValue? (e : Expr) : MetaM (Option Nat) := do
   if let .lit (.natVal n) ← Meta.whnf e then return some n
   -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
   Meta.evalNat e
+
+-- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
+def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
+
+-- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
+def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
+  -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
+  try
+    match pt with
+    | .nat => return (← natValue? e).map toString
+    | .uint l _ => return (← natValue? (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
+    | .fin _ => return (← natValue? (← Meta.mkAppM ``Fin.val #[e])).map toString
+    | .sint l b =>
+      -- Not `toInt`: it does not reduce to a literal; the bits as a Nat do.
+      let u := if l == "ISize" then "USize" else "U" ++ l
+      let bits := mkApp (mkConst (.str (.mkSimple l) s!"to{u}")) e
+      let some n ← natValue? (mkApp (mkConst (.str (.mkSimple u) "toNat")) bits) | return none
+      return some (toString (if n < 2 ^ (b - 1) then (n : Int) else (n : Int) - 2 ^ b))
+    | .int =>
+      match_expr ← Meta.whnf e with
+      | Int.ofNat a => return (← natValue? a).map toString
+      | Int.negSucc a => return (← natValue? a).map fun n => s!"-{n + 1}"
+      | _ => return none
+    | .bool =>
+      let e ← Meta.whnf e
+      return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
+    | .enum _ syms =>
+      let .const c _ ← Meta.whnf e | return none
+      let some (.ctorInfo ci) := (← getEnv).find? c | return none
+      return syms[ci.cidx]?.map (":" ++ ·)
+    | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
+    | .unit => return if (← Meta.whnf e).isConstOf ``PUnit.unit then some "nil" else none
+    | .string =>
+      let .lit (.strVal v) ← Meta.whnf e | return none
+      return some (rubyStr v)
+    | .char => return (← natValue? (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
+    -- Not a non-empty literal: its elements would need their own conversion; an empty one is by far the common default.
+    | .list _ => return if (← natValue? (← Meta.mkAppM ``List.length #[e])) == some 0 then some "[]" else none
+    | .array _ => return if (← natValue? (← Meta.mkAppM ``Array.size #[e])) == some 0 then some "[]" else none
+    | .float | .bytes | .struct _ | .prod .. | .subtype .. | .generic .. | .param _ => return none
+  catch _ => return none
+
+-- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
+def fieldDefault (pt : PubType) (d : Name) : MetaM (Option String) := do
+  let c ← mkConstWithLevelParams d
+  Meta.forallTelescope (← Meta.inferType c) fun xs _ => rubyLiteral pt (mkAppN c xs)
 
 -- Not `whnf`: only an `abbrev` is another name for its type; a plain `def` is meant to hide it.
 def unfoldAbbrev (ty : Expr) : PubM Expr := (Meta.whnfR ty).run'
@@ -457,7 +504,12 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
       match slotOf layout.ctorInfo f with
       | some s => pure s
       | none => return none
-    fields := fields.push { name, ty := fty, slot }
+    -- Not a default that reads other fields or type parameters: only a closed literal has a Ruby spelling.
+    let env ← getEnv
+    let default ← match if variant.isNone then getEffectiveDefaultFnForField? env n b else none with
+      | some d => (fieldDefault fty d).run'
+      | none => pure none
+    fields := fields.push { name, ty := fty, slot, default }
   unless path.all isConstName do throwError "`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
   if let some g := path.head?.filter generatedConsts.contains then
     throwError "`{n}` would clash with the generated `{g}` constant in Ruby; rename it"
@@ -475,44 +527,6 @@ end
 
 def notPublic (what : String) (ty : Expr) : PubM String :=
   return s!"{what} `{← (Meta.ppExpr ty).run'}` is not a public type yet"
-
--- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
-def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
-
--- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
-def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
-  -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
-  try
-    match pt with
-    | .nat => return (← natValue? e).map toString
-    | .uint l _ => return (← natValue? (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
-    | .fin _ => return (← natValue? (← Meta.mkAppM ``Fin.val #[e])).map toString
-    | .sint l b =>
-      -- Not `toInt`: it does not reduce to a literal; the bits as a Nat do.
-      let u := if l == "ISize" then "USize" else "U" ++ l
-      let bits := mkApp (mkConst (.str (.mkSimple l) s!"to{u}")) e
-      let some n ← natValue? (mkApp (mkConst (.str (.mkSimple u) "toNat")) bits) | return none
-      return some (toString (if n < 2 ^ (b - 1) then (n : Int) else (n : Int) - 2 ^ b))
-    | .int =>
-      match_expr ← Meta.whnf e with
-      | Int.ofNat a => return (← natValue? a).map toString
-      | Int.negSucc a => return (← natValue? a).map fun n => s!"-{n + 1}"
-      | _ => return none
-    | .bool =>
-      let e ← Meta.whnf e
-      return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
-    | .enum _ syms =>
-      let .const c _ ← Meta.whnf e | return none
-      let some (.ctorInfo ci) := (← getEnv).find? c | return none
-      return syms[ci.cidx]?.map (":" ++ ·)
-    | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
-    | .unit => return if (← Meta.whnf e).isConstOf ``PUnit.unit then some "nil" else none
-    | .string =>
-      let .lit (.strVal v) ← Meta.whnf e | return none
-      return some (rubyStr v)
-    | .char => return (← natValue? (mkApp (mkConst ``Char.toNat) e)).map fun n => rubyStr (String.singleton (Char.ofNat n))
-    | .float | .bytes | .struct _ | .list _ | .array _ | .prod .. | .subtype .. | .generic .. | .param _ => return none
-  catch _ => return none
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
 def trailingDefaults (ps : Array PubParam) : Array PubParam :=
@@ -753,6 +767,8 @@ def PubType.hasCondition : PubType → Bool
   | .prod a b => a.hasCondition || b.hasCondition
   | _ => false
 
+def PubField.keyword (f : PubField) : String := s!"{f.name}:{(f.default.map (" " ++ ·)).getD ""}"
+
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
   let id := s.ident
@@ -763,14 +779,17 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     -- Not checking in `new`: the class does not know which instance it holds, so each function
     -- that takes one checks its fields.
     if s.emitClass then
-      out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList})\n\n"
+      out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList})"
+      out := out ++ if s.fields.any (·.default.isSome) then
+        s!" do\n    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList}) = super\n  end\n\n"
+      else "\n\n"
     let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.name}" "    " s!"#\{label}.{f.name}").toList
     out := out ++ s!"  private def check_{id}(v, label)\n{checks}  end\n"
   else if names.isEmpty then
     out := if incl.isEmpty then s!"  {r} = ::Data.define\n" else s!"  {r} = ::Data.define do\n{incl}  end\n"
   else
     out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
-    out := out ++ s!"    def initialize({", ".intercalate (names.map (· ++ ":")).toList})\n"
+    out := out ++ s!"    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList})\n"
     for f in s.fields do
       -- Not in the Data itself: a condition is a method of the module, where conversions are private.
       out := out ++ if f.ty.hasCondition then
@@ -865,13 +884,17 @@ def Api.ruby (a : Api) : String :=
     String.join (a.variants.map (fun v => "\n" ++ v.ruby')).toList ++
     String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
 
+-- Not every default by position: Ruby fills positional arguments from the first field on.
+def PubStruct.optionalAt (s : PubStruct) (i : Nat) : String :=
+  if i + (s.fields.reverse.takeWhile (·.default.isSome)).size < s.fields.size then "" else "?"
+
 def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   if let some (params, types) := s.generic then
     unless s.emitClass do return ""
     let ps := s!"[{", ".intercalate params}]"
     let fields := s.fields.zip types
-    let pos := ", ".intercalate (fields.map fun (f, t) => s!"{t} {f.name}").toList
-    let kw := ", ".intercalate (fields.map fun (f, t) => s!"{f.name}: {t}").toList
+    let pos := ", ".intercalate (fields.mapIdx fun i (f, t) => s!"{s.optionalAt i}{t} {f.name}").toList
+    let kw := ", ".intercalate (fields.map fun (f, t) => s!"{if f.default.isSome then "?" else ""}{f.name}: {t}").toList
     return s!"{ind}class {s.ruby}{ps} < ::Data\n" ++
       String.join (fields.map fun (f, t) => s!"{ind}  attr_reader {f.name}: {t}\n").toList ++
       s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n{ind}end\n"
@@ -879,8 +902,8 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
   for f in s.fields do
     out := out ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
-  let pos := ", ".intercalate (s.fields.map fun f => s!"{f.ty.rbs} {f.name}").toList
-  let kw := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {f.ty.rbs}").toList
+  let pos := ", ".intercalate (s.fields.mapIdx fun i f => s!"{s.optionalAt i}{f.ty.rbs} {f.name}").toList
+  let kw := ", ".intercalate (s.fields.map fun f => s!"{if f.default.isSome then "?" else ""}{f.name}: {f.ty.rbs}").toList
   out := out ++ s!"{ind}  def self.new: ({pos}) -> instance\n"
   unless s.fields.isEmpty do
     out := out ++ s!"{ind}              | ({kw}) -> instance\n"
