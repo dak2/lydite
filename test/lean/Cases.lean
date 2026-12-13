@@ -441,6 +441,14 @@ def thunkCases : List Case :=
 
 def floatSamples : List Float := [0.0, -0.0, 1.5, -2.25, 0.3, 1e21, 5e-324, 1e-7, 2.5, -2.5, 300.7, -3.0, 1e308, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 123456789.123456789]
 
+def taskCases : List Case :=
+  ([0, 1, 7, 2 ^ 70].flatMap fun n => [
+    ⟨``Tasks.chain, [v n], v (Tasks.chain n)⟩,
+    ⟨``Tasks.parSum, [v [n, 2, n]], v (Tasks.parSum [n, 2, n])⟩,
+    ⟨``Tasks.shared, [v #[n, 3]], v (Tasks.shared #[n, 3])⟩]) ++ [
+  ⟨``Tasks.parSum, [v ([] : List Nat)], v (Tasks.parSum [])⟩,
+  ⟨``Tasks.shared, [v (#[] : Array Nat)], v (Tasks.shared #[])⟩]
+
 def floatCases : List Case :=
   floatSamples.flatMap (fun a => [
     ⟨``Floats.show_, [v a], v (Floats.show_ a)⟩,
@@ -1147,9 +1155,10 @@ def publicRoots : List Name :=
    ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge,
    ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
-   ``Init.useSlow, ``Init.useOff, ``Init.runCount]
+   ``Init.useSlow, ``Init.useOff, ``Init.runCount,
+   ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"

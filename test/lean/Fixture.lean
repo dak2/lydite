@@ -1218,6 +1218,36 @@ def widen (a : Int8) (b : ISize) : Int32 × Option Int64 := (a.toInt32 * 1000, i
 
 end Signed
 
+namespace Tasks
+
+def parSum (xs : List Nat) : Nat :=
+  let ts := xs.map fun x => Task.spawn fun _ => x * x
+  ts.foldl (fun acc t => acc + t.get) 0
+def chain (n : Nat) : Nat :=
+  let t := (Task.spawn fun _ => n + 1).map (· * 2)
+  (t.bind fun v => Task.spawn fun _ => v + 3).get
+def shared (xs : Array Nat) : Array Nat :=
+  let t := Task.pure xs
+  (t.get.push 1) ++ t.get
+def jobs (n : Nat) : IO (List Nat) := do
+  let ts ← (List.range n).mapM fun i => IO.asTask (do IO.println s!"job {i}"; return i * 10)
+  ts.mapM fun t => do IO.ofExcept (← IO.wait t)
+def failing : IO String := do
+  let t ← IO.asTask (throw (IO.userError "boom") : IO Nat)
+  match t.get with
+  | .ok v => return s!"ok {v}"
+  | .error e => return s!"error {e}"
+def mapped (n : Nat) : IO Nat := do
+  let t ← IO.asTask (pure n)
+  let u ← IO.mapTask (fun r => return r.toOption.getD 0 + 1) t
+  let w ← IO.bindTask u fun v => IO.asTask (pure (v.toOption.getD 0 * 2))
+  IO.cancel w
+  let any ← IO.waitAny [w, u]
+  let all ← IO.mapTasks (fun vs => pure vs.length) [t, u]
+  return any.toOption.getD 0 + all.get.toOption.getD 0 + (if ← IO.checkCanceled then 1000 else 0)
+
+end Tasks
+
 namespace Unsupported
 
 def size (xs : Array Float) : Nat := (FloatArray.mk xs).size

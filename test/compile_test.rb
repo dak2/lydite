@@ -21,9 +21,9 @@ class CompileTest < Minitest::Test
       assert_includes out, "6 public methods"
       { "add'" => "cannot be a Ruby method name (`add'`)", "raise" => "would replace the module's `raise` method in Ruby",
         "sum_squares" => "`Fixture.Whole.sumSquares` already is the Ruby method `sum_squares`",
-        "spawned" => "unsupported externs: lean_task_spawn", "twice" => "is not a public type yet",
+        "packed" => "unsupported externs: lean_float_array_mk", "twice" => "is not a public type yet",
         "Clash.sum" => "both become the Ruby field `foo_bar`", "chosen" => "it is noncomputable",
-        "unwrap" => "unsupported externs: lean_task_spawn", "half'" => "cannot be a Ruby method name (`half'`)" }.each do |name, why|
+        "unwrap" => "unsupported externs: lean_float_array_mk", "half'" => "cannot be a Ruby method name (`half'`)" }.each do |name, why|
         assert_match(/warning: `Fixture\.Whole\.#{Regexp.escape(name)}` gets no public method: .*#{Regexp.escape(why)}/, out)
       end
       assert_equal 9, out.scan("warning:").size, out
