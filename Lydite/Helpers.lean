@@ -4,7 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | own | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
-  | floatStr | floatPow | floatPick | whole | domain
+  | floatStr | floatPow | floatPick | whole | domain | nameEq
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata
   deriving BEq, Repr
 
@@ -17,7 +17,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .nameEq,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata]
 
 def deps : Helper → List Helper
@@ -26,7 +26,7 @@ def deps : Helper → List Helper
   | .thunk => [.apply]
   | .stream => [.closure, .getLine]
   | .getLine => [.io]
-  | .io => [.ctor]
+  | .io | .nameEq => [.ctor]
   | .metadata => [.io]
   | .charAt | .extract => [.charStart]
   | .nextPos => [.charAt]
@@ -178,6 +178,16 @@ def code : Helper → String
     end
 "
   -- Not `to_s`: Lean prints six decimals, and spells infinity `inf`.
+  | .nameEq => "    def name_eq(a, b)
+      until a.equal?(b)
+        return false unless a.is_a?(Ctor) && b.is_a?(Ctor) && a.tag == b.tag && a.objs[1] == b.objs[1]
+
+        a = a.objs[0]
+        b = b.objs[0]
+      end
+      true
+    end
+"
   | .floatStr => "    def float_str(x) = x.nan? ? \"NaN\" : x.infinite? ? (x > 0 ? \"inf\" : \"-inf\") : format(\"%f\", x)
 "
   -- Not `**` alone: Ruby answers a negative base with a fractional exponent in Complex, C with NaN,

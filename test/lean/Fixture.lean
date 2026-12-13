@@ -1,6 +1,7 @@
 import Fixture.Nested
 import Std.Data.HashMap
 import Std.Data.HashSet
+import Lean.Data.Json
 
 namespace Fixture
 
@@ -1136,6 +1137,30 @@ def sleep (n : Nat) : Nat := n + 1
 def exit (n : Nat) : Nat := n + 2
 def format (n : Nat) : Nat := n + 3
 def raise (n : Nat) : Nat := n
+
+namespace Derived
+
+structure Member where
+  name : String
+  age : Nat
+  tags : List String
+  deriving Lean.ToJson, Lean.FromJson
+
+inductive Figure where
+  | circle (r : Nat) | rect (w h : Nat) | dot
+  deriving Lean.ToJson, Lean.FromJson
+
+def member (s : String) : String :=
+  match Lean.Json.parse s >>= Lean.fromJson? (α := Member) with
+  | .ok m => (Lean.toJson m).compress
+  | .error e => e
+
+def figure (s : String) : String :=
+  match Lean.Json.parse s >>= Lean.fromJson? (α := Figure) with
+  | .ok f => (Lean.toJson f).compress
+  | .error e => e
+
+end Derived
 
 namespace Signed
 
