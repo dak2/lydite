@@ -15,6 +15,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Nat` | `Integer` | `Integer` | non-negative |
 | `Int` | `Integer` | `Integer` | |
 | `UInt8` `UInt16` `UInt32` `UInt64` `USize` | `Integer` | `Integer` | in range; `USize` is 64 bits everywhere |
+| `Int8` `Int16` `Int32` `Int64` `ISize` | `Integer` | `Integer` | in range; `ISize` is 64 bits everywhere |
 | `Fin n` | `Integer` | `Integer` | in `0...n`; `n` must be a number known at compile time |
 | `{ x : α // p x }` | the `α` value | as `α` | as `α`, then `p x` by running its `Decidable` instance; without one the function stays internal |
 | `Float` | `Float` | `Float` | a Float; an Integer is rejected |
@@ -33,7 +34,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
 | `IO α`, `EIO ε α`, `BaseIO α` (result only) | runs when the method is called and returns the `α`; an `IO.Error` raises `IOError` with Lean's message, an `ε` raises `<Module>::Lydite::Error` | `A` | |
 
-A trailing default argument can be omitted in Ruby when its value is a literal `Nat`, `Int`, `UIntN`, `Bool`, `String`, `Char`, `Unit`, `none` or constructor without fields.
+A trailing default argument can be omitted in Ruby when its value is a literal `Nat`, `Int`, `UIntN`, `IntN`, `Bool`, `String`, `Char`, `Unit`, `none` or constructor without fields.
 
 An `abbrev` is read as the type it stands for (`abbrev UserId := Nat` is `Integer`); a plain `def` of a type is not.
 
@@ -56,4 +57,4 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `FloatArray`, signed fixed-width integers (`Int8`..`Int64`), child processes, tasks, file locks, `IO.rand`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, `FloatArray`, child processes, tasks, file locks, `IO.rand`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

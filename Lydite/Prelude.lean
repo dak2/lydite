@@ -39,6 +39,41 @@ def uintExterns (t : String) (bits : Nat) : List Extern :=
   (widths.filter (·.1 != t)).map fun (u, ubits) =>
     ext s!"lean_{t}_to_{u}" (if ubits < bits then s!"#1 & {hexMask ubits}" else "#1")
 
+-- Not a negative Integer: IR passes a signed integer as its two's complement bits, as `UIntN`.
+def sintExterns (t : String) (bits : Nat) : List Extern :=
+  let m := hexMask bits
+  let sign := s!"0x8{"".pushn '0' (bits / 4 - 1)}"
+  let signed (x : String) := s!"(({x} ^ {sign}) - {sign})"
+  let widths := [("int8", 8), ("int16", 16), ("int32", 32), ("int64", 64), ("isize", 64)]
+  [ ext s!"lean_{t}_of_nat" s!"#1 & {m}",
+    ext s!"lean_{t}_of_int" s!"#1 & {m}",
+    -- Not `lean_int64_to_int`: in lean.h that one takes a C `int64_t`, not an `Int64`.
+    ext (if t == "int64" then "lean_int64_to_int_sint" else s!"lean_{t}_to_int") (signed "#1"),
+    ext s!"lean_bool_to_{t}" "#1",
+    ext s!"lean_{t}_to_float" s!"{signed "#1"}.to_f",
+    -- Not Ruby's FloatDomainError: C saturates and maps NaN to 0.
+    ext s!"lean_float_to_{t}" s!"#1.nan? ? 0 : #1.clamp(-{sign}, {sign} - 1).to_i & {m}",
+    ext s!"lean_{t}_add" s!"(#1 + #2) & {m}",
+    ext s!"lean_{t}_sub" s!"(#1 - #2) & {m}",
+    ext s!"lean_{t}_mul" s!"(#1 * #2) & {m}",
+    -- Not Ruby's `/` and `%`: they round down, Lean's fixed-width division rounds toward zero.
+    ext s!"lean_{t}_div" s!"#2.zero? ? 0 : ({signed "#1"} - {signed "#1"}.remainder({signed "#2"})) / {signed "#2"} & {m}",
+    ext s!"lean_{t}_mod" s!"#2.zero? ? #1 : {signed "#1"}.remainder({signed "#2"}) & {m}",
+    ext s!"lean_{t}_neg" s!"-#1 & {m}",
+    ext s!"lean_{t}_abs" s!"{signed "#1"}.abs & {m}",
+    ext s!"lean_{t}_land" "#1 & #2",
+    ext s!"lean_{t}_lor" "#1 | #2",
+    ext s!"lean_{t}_xor" "#1 ^ #2",
+    ext s!"lean_{t}_complement" s!"#1 ^ {m}",
+    -- Not shifting by the raw amount: Lean reduces it modulo the width.
+    ext s!"lean_{t}_shift_left" s!"(#1 << ({signed "#2"} % {bits})) & {m}",
+    ext s!"lean_{t}_shift_right" s!"({signed "#1"} >> ({signed "#2"} % {bits})) & {m}",
+    ext s!"lean_{t}_dec_eq" "#1 == #2 ? 1 : 0",
+    ext s!"lean_{t}_dec_lt" s!"{signed "#1"} < {signed "#2"} ? 1 : 0",
+    ext s!"lean_{t}_dec_le" s!"{signed "#1"} <= {signed "#2"} ? 1 : 0" ] ++
+  (widths.filter (·.1 != t)).map fun (u, ubits) =>
+    ext s!"lean_{t}_to_{u}" s!"{signed "#1"} & {hexMask ubits}"
+
 -- Not `Math` alone: outside a function's domain Ruby raises and C returns NaN.
 def floatExterns : List Extern :=
   let plain := ["sin", "cos", "tan", "atan", "sinh", "cosh", "tanh", "asinh", "exp", "cbrt"]
@@ -291,7 +326,8 @@ def externs : List Extern := [
   ext "lean_thunk_pure" "Lydite::Thunk.new(nil, #1.freeze)" [.thunk],
   ext "lean_thunk_get_own" "#1.get" [.thunk]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns ++ fileExterns
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns ++ fileExterns ++
+  sintExterns "int8" 8 ++ sintExterns "int16" 16 ++ sintExterns "int32" 32 ++ sintExterns "int64" 64 ++ sintExterns "isize" 64
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
 

@@ -654,6 +654,23 @@ class PublicTest < Minitest::Test
     $stdout = stdout if stdout
   end
 
+  def test_signed_fixed_width_integers_are_range_checked
+    delta = Fixture::Signed::Delta
+    assert_equal delta.new(dx: 127, dy: 2**63 - 1), Fixture.signed_delta_flip(delta.new(dx: -127, dy: -2**63 + 1))
+    assert_equal delta.new(dx: -128, dy: -2**63), Fixture.signed_delta_flip(delta.new(dx: -128, dy: -2**63))
+    assert_equal [-5, 3, -5, 32_767], Fixture.signed_clamp([-9, 3, -32_768, 32_767])
+    assert_equal [-2, 3], Fixture.signed_clamp([-9, 3], -2)
+    assert_equal [-128_000, nil], Fixture.signed_widen(-128, -1)
+    assert_equal [127_000, 2**63 - 1], Fixture.signed_widen(127, 2**63 - 1)
+    { -> { Fixture.signed_widen(128, 0) } => "a must be an Integer in -2**7...2**7 (Int8), got 128",
+      -> { Fixture.signed_widen(0, -2**63 - 1) } => "b must be an Integer in -2**63...2**63 (ISize)",
+      -> { Fixture.signed_clamp([1.0]) } => "xs[0] must be an Integer in -2**15...2**15 (Int16), got 1.0",
+      -> { delta.new(dx: -129, dy: 0) } => "dx must be an Integer in -2**7...2**7 (Int8), got -129" }.each do |call, message|
+      assert_includes assert_raises(ArgumentError, &call).message, message
+    end
+    assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.signed_clamp: (Array[Integer] xs, ?Integer lo) -> Array[Integer]"
+  end
+
   def test_float_math_matches_ruby
     close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-12) } }
     x = 0.5

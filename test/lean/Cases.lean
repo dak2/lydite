@@ -391,6 +391,29 @@ def byteCases : List Case :=
   [⟨``Bytes.byteAt, [v [5, 6, 7], v 2], v (Bytes.byteAt [5, 6, 7] 2)⟩,
    ⟨``Bytes.edit, [v [1, 2], v (2 ^ 70), v 1], v (Bytes.edit [1, 2] (2 ^ 70) 1)⟩]
 
+def signedSamples : List Int := [-129, -128, -1, 0, 1, 7, 9, 127, 128, -2147483648, 2147483647, 9223372036854775807, -9223372036854775808, 18446744073709551621]
+
+def signedCases : List Case :=
+  signedSamples.flatMap fun a => signedSamples.flatMap fun b => [
+    ⟨``Signed.arith8, [v a, v b], v (Signed.arith8 a b)⟩,
+    ⟨``Signed.facts8, [v a, v b, v (Float.ofInt b / 2)], v (Signed.facts8 a b (Float.ofInt b / 2))⟩,
+    ⟨``Signed.arith16, [v a, v b], v (Signed.arith16 a b)⟩,
+    ⟨``Signed.facts16, [v a, v b, v (Float.ofInt b / 2)], v (Signed.facts16 a b (Float.ofInt b / 2))⟩,
+    ⟨``Signed.arith32, [v a, v b], v (Signed.arith32 a b)⟩,
+    ⟨``Signed.facts32, [v a, v b, v (Float.ofInt b / 2)], v (Signed.facts32 a b (Float.ofInt b / 2))⟩,
+    ⟨``Signed.arith64, [v a, v b], v (Signed.arith64 a b)⟩,
+    ⟨``Signed.facts64, [v a, v b, v (Float.ofInt b / 2)], v (Signed.facts64 a b (Float.ofInt b / 2))⟩,
+    ⟨``Signed.arithSize, [v a, v b], v (Signed.arithSize a b)⟩,
+    ⟨``Signed.factsSize, [v a, v b, v (Float.ofInt b / 2)], v (Signed.factsSize a b (Float.ofInt b / 2))⟩]
+
+def signedFloatCases : List Case :=
+  [0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 1e30, -1e30, 127.9, -128.9, -0.5].flatMap fun (f : Float) => [
+    ⟨``Signed.facts8, [v (1 : Int), v (2 : Int), v f], v (Signed.facts8 1 2 f)⟩,
+    ⟨``Signed.facts16, [v (1 : Int), v (2 : Int), v f], v (Signed.facts16 1 2 f)⟩,
+    ⟨``Signed.facts32, [v (1 : Int), v (2 : Int), v f], v (Signed.facts32 1 2 f)⟩,
+    ⟨``Signed.facts64, [v (1 : Int), v (2 : Int), v f], v (Signed.facts64 1 2 f)⟩,
+    ⟨``Signed.factsSize, [v (1 : Int), v (2 : Int), v f], v (Signed.factsSize 1 2 f)⟩]
+
 def thunkCases : List Case :=
   ([0, 1, 7, 2 ^ 70].flatMap fun n => [
     ⟨``Thunks.twice, [v n], v (Thunks.twice n)⟩,
@@ -1100,7 +1123,7 @@ def publicRoots : List Name :=
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
    ``Files.roundTrip, ``Files.append, ``Files.info, ``Files.read, ``Files.readOr, ``Files.binary, ``Files.create, ``Files.tree, ``Files.env, ``Files.cwd, ``Files.joined, ``Files.nap, ``Files.misuse, ``Files.say, ``Files.quit, ``Fixture.sleep, ``Fixture.exit,
-   ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
+   ``Signed.Delta.flip, ``Signed.clamp, ``Signed.widen, ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Shelf.grow,
    ``Proofs.noncomputableCheck, ``Proofs.long, ``Proofs.pred, ``Proofs.name, ``Proofs.sorted, ``Proofs.mk, ``Proofs.total, ``Proofs.both, ``Proofs.hidden, ``Proofs.undecidable, ``Proofs.Stock.take, ``Proofs.Range.width, ``Proofs.Range.unit, ``Proofs.Token.size, ``Proofs.Opaque.get,
    ``Errors.units, ``Errors.maybeUnit, ``Errors.Marked.check, ``Errors.mustBeSmall,
    ``Tuples.swap, ``Tuples.rotate, ``Tuples.leftNested, ``Tuples.minMax, ``Tuples.total, ``Tuples.zipped, ``Tuples.mixed, ``Tuples.middle,
@@ -1113,6 +1136,6 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
