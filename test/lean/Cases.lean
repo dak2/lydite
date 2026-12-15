@@ -1156,7 +1156,8 @@ def publicRoots : List Name :=
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Defaults.Stock.cost, ``Defaults.extra, ``Account.charge,
    ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
    ``Init.useSlow, ``Init.useOff, ``Init.runCount,
-   ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped]
+   ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped,
+   ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros]
 
 def main : IO Unit := do
   let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases

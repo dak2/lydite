@@ -26,6 +26,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Char` | one-character `String` | `String` | one character |
 | `Option α` | the value or `nil` | `T?` | `Option (Option α)` is not public |
 | `List α`, `Array α` | `Array` | `Array[T]` | each element |
+| `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out, in Lean's iteration order; `RangeError` if two Lean keys are equal in Ruby (`0.0`, `-0.0`) | `Hash[K, V]` | each key and value |
 | `α × β × γ` | `[a, b, c]` | `[A, B, C]` | size and each element |
 | `structure` | `Data` class | `class < Data` | each field |
 | `structure` with type parameters (`Box Nat`) | one `Data` class for every instance | `Box[Integer]` | each field, at the function that takes it |
