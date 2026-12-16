@@ -200,6 +200,19 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Aliases.takes` gets no public method: parameter `f` of type `Fixture.Aliases.Lookup`", out
   end
 
+  def test_strict_fails_when_a_definition_gets_no_method
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Whole", "--strict", "-o", dir, chdir: FIXTURE_DIR)
+      refute status.success?
+      assert_match "error: `Fixture.Whole.twice` gets no public method", out
+      refute_match "warning:", out
+      assert_empty Dir.children(dir)
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "--strict", "-o", dir, chdir: FIXTURE_DIR)
+      assert status.success?, out
+      assert File.exist?(File.join(dir, "fixture/nested.rb"))
+    end
+  end
+
   def test_unknown_decl_fails
     out, status = compile("Fixture.nope")
     refute status.success?

@@ -57,7 +57,7 @@ lake build   # the compiler is .lake/build/bin/lydite; put it on your PATH
    lydite compile Shop -o out
    ```
 
-   This writes `out/shop.rb` and its signatures `out/shop.rbs` from every definition of the module. The Ruby file is self-contained: no gem or runtime file to load. To compile only some definitions, name them (`lydite compile Shop Shop.total -o out`); each run rewrites both files.
+   This writes `out/shop.rb` and its signatures `out/shop.rbs` from every definition of the module. The Ruby file is self-contained: no gem or runtime file to load. To compile only some definitions, name them (`lydite compile Shop Shop.total -o out`); each run rewrites both files. With `--strict`, a definition that gets no method fails the run and nothing is written, which suits CI.
 
 3. Call it from Ruby. Arguments are checked on the way in.
 
