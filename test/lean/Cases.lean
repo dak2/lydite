@@ -1145,7 +1145,9 @@ def publicRoots : List Name :=
    ``Containers.firsts, ``Containers.maybeAll, ``Containers.pushTwice, ``Containers.shift, ``Containers.nested,
    ``Containers.Basket.add, ``Containers.Basket.total,
    ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
-   ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge]
+   ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Account.charge,
+   ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
+   ``Init.useSlow, ``Init.useOff, ``Init.runCount]
 
 def main : IO Unit := do
   let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases

@@ -217,6 +217,7 @@ def fileExterns : List Extern :=
     ext "lean_io_app_path" s!"Lydite.io \{ ::File.expand_path($PROGRAM_NAME){utf8} }" [.io],
     ext "lean_io_getenv" s!"::ENV[#1].then \{ |v| v ? Lydite::Ctor.new(1, [v{utf8}]) : 0 }" [.ctor],
     ext "lean_io_process_get_pid" "::Process.pid",
+    ext "lean_io_get_random_bytes" "Lydite.io { ::Random.urandom(#1) }" [.io],
     -- Not a bare `exit` or `sleep`: a public function of the module may have that name.
     ext "lean_io_exit" "::Kernel.exit(#1)",
     ext "lean_dbg_sleep" "(::Kernel.sleep(#1 / 1000.0); Lydite.apply(#2, 0))" [.apply],

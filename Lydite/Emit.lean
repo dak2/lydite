@@ -187,10 +187,15 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
     out := out ++ s!"      when {k}\n" ++ (← run 8 v)
   return out ++ "      end\n    end\n  end\n"
 
-def emitDecl (decls : Std.HashMap Name Decl) : Decl → FnM String
+def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) : Decl → FnM String
   | .extern .. => return ""
   | .fdecl f xs _ body _ => do
     let m := methodName f
+    -- Not at load: a failing initializer would break `require`; it runs on first use instead.
+    if let some i := inits f then
+      modify fun hs => if hs.contains .once then hs else .once :: hs
+      -- Not `||=`: two threads could both run the initializer, and a `false` value would rerun it.
+      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.objs[0]) if r.tag == 1\n\n      @{m} = r.objs[0].freeze\n    end\n  end\n"
     if !xs.isEmpty then return ← emitFn decls m f xs body
     -- Not caching inside the init method: a `return` there would skip the store.
     return s!"  def {m}\n    @{m} ||= init_{m}.freeze\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
@@ -211,8 +216,8 @@ def rubyModuleName (mod : Name) : Except String String := do
       throw s!"module `{mod}`: `{p}` must start with an uppercase letter to name a Ruby module"
   return "::".intercalate parts
 
-def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api) :
-    Except String String := do
+def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api)
+    (inits : Name → Option Name := fun _ => none) : Except String String := do
   checkExterns decls
   let table := decls.foldl (fun m d => m.insert d.name d) ({} : Std.HashMap Name Decl)
   let irHash := hash (decls.map (toString <| format ·)).toList
@@ -230,7 +235,7 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api
   let mut fns := ""
   let mut helpers := api.helpers
   for d in decls do
-    let (s, hs) ← (emitDecl table d).run helpers
+    let (s, hs) ← (emitDecl table inits d).run helpers
     helpers := hs
     if !s.isEmpty then fns := fns ++ "\n" ++ s
   let lib := Helper.emit helpers

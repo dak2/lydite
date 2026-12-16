@@ -53,8 +53,9 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 - A failed system call becomes the `IO.Error` constructor for the common error numbers (`ENOENT`, `EEXIST`, `EACCES`, `EPERM`, `EISDIR`, `ENOTDIR`, `EINVAL`, `ENOSPC`, `EMFILE`, `ENOTEMPTY`) and `otherError` for the rest.
 - A panic is a Ruby exception: Lean's `try`/`catch` does not see it and `finally` blocks are skipped; native Lean continues and runs them.
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
+- An `initialize` declaration is set on its first use, not when the file is loaded; one that fails raises `IOError` there and runs again on the next use. An `initialize do` block without a name does not run.
 - Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels; starting Ruby with `RUBY_THREAD_VM_STACK_SIZE=268435456` (bytes) raises that past 100,000. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `FloatArray`, child processes, tasks, file locks, `IO.rand`, and `initialize` declarations. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, `FloatArray`, child processes, tasks, and file locks. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
