@@ -27,7 +27,7 @@ def sumSquares (n : Nat) : Nat := n * n
 
 def sum_squares (n : Nat) : Nat := n * n + 1
 
-def spawned (n : Nat) : Nat := (Task.spawn fun _ => n + 1).get
+def packed (xs : Array Float) : Nat := (FloatArray.mk xs).size
 
 def twice (f : Nat → Nat) (n : Nat) : Nat := f (f n)
 
@@ -39,11 +39,11 @@ def Clash.sum (c : Clash) : Nat := c.fooBar + c.foo_bar
 
 noncomputable def chosen : Nat := Classical.choice ⟨1⟩
 
-def Spawned (n : Nat) : Prop := (Task.spawn fun _ => n).get = n
+def Packed (n : Nat) : Prop := (FloatArray.mk #[n.toFloat]).size = 1
 
-instance : DecidablePred Spawned := fun n => inferInstanceAs (Decidable (_ = _))
+instance : DecidablePred Packed := fun n => inferInstanceAs (Decidable (_ = _))
 
-def unwrap (x : {n : Nat // Spawned n}) : Nat := x.val
+def unwrap (x : {n : Nat // Packed n}) : Nat := x.val
 
 def half' (x : {n : Nat // n % 2 = 0}) : Nat := x.val / 2
 

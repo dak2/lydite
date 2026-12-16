@@ -609,6 +609,12 @@ class PublicTest < Minitest::Test
     assert_equal [25, 56, 82, 80, 77, 44, 38, 77], Fixture.init_seeded(42, 8)
   end
 
+  def test_tasks_run_where_they_are_spawned
+    assert_output("job 0\njob 1\njob 2\n") { assert_equal [0, 10, 20], Fixture.tasks_jobs(3) }
+    assert_equal "error boom", Fixture.tasks_failing
+    assert_equal 12, Fixture.tasks_mapped(4)
+  end
+
   def test_io_function_runs_when_called_and_raises_on_failure
     assert_output("hello wörld\n") { assert_nil Fixture.effects_hello("wörld") }
     assert_output("0 1 2 ", "done\n") { assert_equal 3, Fixture.effects_count(3) }

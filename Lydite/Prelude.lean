@@ -190,6 +190,22 @@ def ioExterns : List Extern :=
     ext "lean_io_mono_ms_now" "::Process.clock_gettime(::Process::CLOCK_MONOTONIC, :millisecond)",
     ext "lean_io_mono_nanos_now" "::Process.clock_gettime(::Process::CLOCK_MONOTONIC, :nanosecond)" ]
 
+-- Not threads: a task runs to its end where it is spawned, so results do not depend on timing.
+def taskExterns : List Extern :=
+  [ ext "lean_task_pure" "Lydite::Thunk.new(nil, #1.freeze)" [.thunk],
+    ext "lean_task_get_own" "#1.get" [.thunk],
+    ext "lean_task_spawn" "Lydite::Thunk.new(nil, Lydite.apply(#1, 0).freeze)" [.thunk, .apply],
+    ext "lean_task_map" "Lydite::Thunk.new(nil, Lydite.apply(#1, #2.get).freeze)" [.thunk, .apply],
+    ext "lean_task_bind" "Lydite.apply(#2, #1.get)" [.thunk, .apply],
+    ext "lean_io_as_task" "Lydite::Thunk.new(nil, Lydite.apply(#1, nil).freeze)" [.thunk, .apply],
+    ext "lean_io_map_task" "Lydite::Thunk.new(nil, Lydite.apply(#1, #2.get, nil).freeze)" [.thunk, .apply],
+    ext "lean_io_bind_task" "Lydite.apply(#2, #1.get, nil)" [.thunk, .apply],
+    ext "lean_io_wait" "#1.get" [.thunk],
+    ext "lean_io_wait_any" "#1.objs[0].get" [.thunk],
+    ext "lean_io_cancel" "0",
+    ext "lean_io_check_canceled" "0",
+    ext "lean_io_get_task_state" "2" ]
+
 -- Not text mode: Lean reads and writes bytes and checks UTF-8 itself.
 def fileExterns : List Extern :=
   let modes := "[\"rb\", \"wb\", ::File::WRONLY | ::File::CREAT | ::File::EXCL | ::File::BINARY, \"r+b\", \"ab\"]"
@@ -330,7 +346,7 @@ def externs : List Extern := [
   ext "lean_thunk_get_own" "#1.get" [.thunk],
   ext "lean_name_eq" "Lydite.name_eq(#1, #2) ? 1 : 0" [.nameEq]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns ++ fileExterns ++
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns ++ taskExterns ++ fileExterns ++
   sintExterns "int8" 8 ++ sintExterns "int16" 16 ++ sintExterns "int32" 32 ++ sintExterns "int64" 64 ++ sintExterns "isize" 64
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
