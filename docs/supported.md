@@ -1,6 +1,6 @@
 # What Lydite supports
 
-Lydite 0.1 reads modules built by **Lean 4.36.0** and writes Ruby for **Ruby 4.0+**.
+Lydite 0.1 reads modules built by **Lean 4.37.0** and writes Ruby for **Ruby 4.0+**.
 
 ## Lean version
 
