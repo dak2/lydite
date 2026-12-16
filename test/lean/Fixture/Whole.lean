@@ -49,6 +49,14 @@ def half' (x : {n : Nat // n % 2 = 0}) : Nat := x.val / 2
 
 def half (x : {n : Nat // n % 2 = 0}) : Nat := x.val / 2
 
+syntax "whole_term" : term
+
+initialize hits : IO.Ref Nat ← IO.mkRef 0
+
+def fastId (n : Nat) : Nat := n
+
+@[implemented_by fastId] def slowId (n : Nat) : Nat := n
+
 theorem visible_pos (n : Nat) : 0 < visible n := by simp [visible, hidden]
 
 end Fixture.Whole
