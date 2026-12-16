@@ -72,9 +72,19 @@ class PublicTest < Minitest::Test
     assert_equal "x", Fixture::Defaults::Stock.new("tea", 3, 2, 6, "x").note
     assert_match "missing keyword: :total", assert_raises(ArgumentError) { Fixture::Defaults::Stock.new(name: "tea", price: 3) }.message
     assert_raises(ArgumentError) { Fixture::Defaults::Stock.new(name: "tea", price: 3, total: 9, qty: -1) }
+    cart = Fixture::Defaults::Cart.new(total: 200)
+    assert_equal [Fixture::Defaults::Discount::None.new, Fixture::Defaults::Marker.new], [cart.discount, cart.marker]
+    half = Fixture::Defaults::Discount::Percent.new(p: 50)
+    assert_equal [200, 100, 50], [Fixture.defaults_cart_pay(cart), Fixture.defaults_cart_pay(cart, half), Fixture.defaults_cart_pay(cart.with(discount: half), half)]
+    none = Fixture::Defaults::Discount::None.new
+    assert_equal [cart, none], [Fixture::Defaults::Cart.new(200), cart.promo]
+    assert_equal [50, 100], [Fixture.defaults_cart_bump(cart, half), Fixture.defaults_cart_bump(cart, none)]
+    assert_raises(ArgumentError) { Fixture.defaults_cart_bump(cart) }
     rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
     assert_includes rbs, "def self.new: (String name, Integer price, Integer qty, Integer total, ?String? note, ?String tag, ?Array[String] labels, ?Array[Integer] sizes) -> instance"
     assert_includes rbs, "| (name: String, price: Integer, ?qty: Integer, total: Integer, ?note: String?, ?tag: String, ?labels: Array[String], ?sizes: Array[Integer]) -> instance"
+    assert_includes rbs, "| (total: Integer, ?discount: Defaults::Discount, ?marker: Defaults::Marker, ?promo: Defaults::Discount) -> instance"
+    assert_includes rbs, "def self.defaults_cart_bump: (Defaults::Cart c, Defaults::Discount d, ?Defaults::Discount e) -> Integer"
   end
 
   def test_only_trailing_literal_defaults_are_optional

@@ -329,6 +329,25 @@ structure Stock where
 
 def Stock.cost (s : Stock) : Nat := s.price * s.qty
 
+inductive Discount where
+  | none
+  | percent (p : Nat)
+  | half_off
+  deriving Inhabited
+
+structure Marker where
+
+structure Cart where
+  total : Nat
+  discount : Discount := .none
+  marker : Marker := {}
+  promo : Discount := default
+
+def Cart.pay (c : Cart) (extra : Discount := .none) : Nat :=
+  [c.discount, extra].foldl (fun t d => match d with | .none => t | .percent p => t - t * p / 100 | .half_off => t / 2) c.total
+
+def Cart.bump (c : Cart) (d : Discount := .percent 10) (e : Discount := .half_off) : Nat := Cart.pay { c with discount := d } e
+
 def nat (a : Nat) (b : Nat := 5) : Nat := a + b
 def extra (a : Nat) (more : List Nat := []) (seen : Array Nat := #[]) : Nat := a + more.length + seen.size
 def computed (a : Nat) (b : Nat := 2 * 3 + 1) : Nat := a + b

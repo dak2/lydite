@@ -1153,7 +1153,7 @@ def publicRoots : List Name :=
    ``Containers.firsts, ``Containers.maybeAll, ``Containers.pushTwice, ``Containers.shift, ``Containers.nested,
    ``Containers.Basket.add, ``Containers.Basket.total,
    ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
-   ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Defaults.Stock.cost, ``Defaults.extra, ``Account.charge,
+   ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Defaults.Stock.cost, ``Defaults.Cart.pay, ``Defaults.Cart.bump, ``Defaults.extra, ``Account.charge,
    ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
    ``Init.useSlow, ``Init.useOff, ``Init.runCount,
    ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped,

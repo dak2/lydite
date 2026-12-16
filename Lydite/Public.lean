@@ -260,7 +260,14 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     -- Not a non-empty literal: its elements would need their own conversion; an empty one is by far the common default.
     | .list _ => return if (← natValue? (← Meta.mkAppM ``List.length #[e])) == some 0 then some "[]" else none
     | .array _ => return if (← natValue? (← Meta.mkAppM ``Array.size #[e])) == some 0 then some "[]" else none
-    | .float | .bytes | .struct _ | .map .. | .prod .. | .subtype .. | .generic .. | .param _ => return none
+    -- Not a constructor with fields: each would need its own literal.
+    | .struct r =>
+      let .const c _ := (← Meta.whnf e).getAppFn | return none
+      let some (.ctorInfo ci) := (← getEnv).find? c | return none
+      let .str _ short := c | return none
+      unless ci.numFields == 0 do return none
+      return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
+    | .float | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ => return none
   catch _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
