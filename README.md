@@ -73,6 +73,8 @@ lake build   # the compiler is .lake/build/bin/lydite; put it on your PATH
    Shop::Item.new(name: "tea", price: -1, qty: 1) # ArgumentError: price must be a non-negative Integer (Nat), got -1
    ```
 
+A fuller example module, with its Ruby caller, is in [examples/shop](examples/shop).
+
 ## What becomes a method
 
 Without names, each definition written in the module becomes a snake_case method if it can (`Shop.Item.isFree` is `Shop.item_is_free`). A `private def` is left out. A definition that cannot be compiled, has no Ruby name, or uses a type Ruby cannot pass is left out with a warning that says why; with names given, the first two stop the run instead. Reading a module runs the `initialize` blocks of the modules it imports, as `lean` does.

@@ -1,0 +1,24 @@
+Order #7 for ann
+1. Apple     x3 360
+2. Robot     x1 4200
+discount: -456
+total: 4104
+{food: 360, toy: 4200}
+[["food", 360], ["toy", 4200]]
+["Robot"]
+[["fresh", ["A1"]], ["fruit", ["A1"]], ["gift", ["R2"]]]
+#<data Shop::OrderError::UnknownSku sku="Z9">
+#<data Shop::OrderError::BadQty sku="A1", qty="lots">
+#<data Shop::OrderError::TooMany sku="R2", qty=100>
+#<data Shop::OrderError::UnknownSku sku="box">
+#<data Shop::Order id=9, customer="cy", lines=[#<data Shop::Line product=#<data Shop::Product sku="A1", name="Apple", price=120, category=:food, tags=[]>, qty=1>], discount=#<data Shop::Discount::None>>
+[["A1", 4], ["R2", 2], ["B3", 2]]
+[8900, 9280]
+#<data Shop::Stats count=3, mean=5801.333333333333, max=8460>
+nil
+[:lt, :eq]
+["Apple", "Robot"]
+["hello-world", "caf"]
+[[[0, 2], [1, 1], [4, 1]], [[0, 3], [2, 1]]]
+["1: a", "2: b", "3: c"]
+4104
