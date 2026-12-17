@@ -633,6 +633,33 @@ class PublicTest < Minitest::Test
     assert_equal 12, Fixture.tasks_mapped(4)
   end
 
+  def test_maps_are_hashes
+    assert_equal({ "a" => 1, "b" => 3, "c" => 1 }, Fixture.hashes_count(%w[b a b c b]))
+    assert_equal 7, Fixture.hashes_total({ "a" => 2, "b" => 5 })
+    given = { "a" => 1 }
+    assert_equal [{ "a" => 2 }, { "a" => 1 }, { "z" => 1 }], [Fixture.hashes_bump(given, "a"), given, Fixture.hashes_bump({}, "z")]
+    assert_equal [[-3, []], [0, ["zero"]], [5, ["five"]]], Fixture.hashes_sorted({ 5 => ["five"], -3 => [] }).to_a
+    pt = Fixture::Hashes::Pt
+    assert_equal({ pt.new(x: 1, y: 1) => true, pt.new(x: 1, y: 2) => false }, Fixture.hashes_grid([pt.new(x: 1, y: 1), pt.new(x: 1, y: 2)]))
+    assert_equal [{ 1 => "one" }, nil], [Fixture.hashes_nested({ "a" => { 1 => "one" } }), Fixture.hashes_nested({})]
+    stock = { "k" => 2 }
+    inv = Fixture::Hashes::Inv.new(stock:, name: "n")
+    stock["later"] = 1
+    assert_equal({ "k" => 2, "q" => 1 }, Fixture.hashes_inv_add(inv, "q").stock)
+    assert_predicate inv.stock, :frozen?
+    assert_equal 4, Fixture.hashes_lookup(Fixture::Hashes::Index.new(entries: { "a" => 4 }), "a")
+    assert_equal 'i.entries["a"] must be a non-negative Integer (Nat), got -1', assert_raises(ArgumentError) { Fixture.hashes_lookup(Fixture::Hashes::Index.new(entries: { "a" => -1 }), "a") }.message
+    assert_raises(RangeError) { Fixture.hashes_zeros(1) }
+    { [[1]] => "m must be a Hash, got [1]", [{ 1 => 2 }] => "m key must be a valid UTF-8 String, got 1",
+      [{ "a" => -1 }] => 'm["a"] must be a non-negative Integer (Nat), got -1' }.each do |args, message|
+      assert_equal message, assert_raises(ArgumentError) { Fixture.hashes_total(*args) }.message
+    end
+    assert_equal 'm["a"][1] must be a valid UTF-8 String, got 2', assert_raises(ArgumentError) { Fixture.hashes_nested({ "a" => { 1 => 2 } }) }.message
+    assert_equal "stock key must be a valid UTF-8 String, got :a", assert_raises(ArgumentError) { Fixture::Hashes::Inv.new(stock: { a: 1 }, name: "") }.message
+    assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "attr_reader entries: Hash[String, A]"
+    assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.hashes_nested: (Hash[String, Hash[Integer, String]] m) -> Hash[Integer, String]?"
+  end
+
   def test_io_function_runs_when_called_and_raises_on_failure
     assert_output("hello wörld\n") { assert_nil Fixture.effects_hello("wörld") }
     assert_output("0 1 2 ", "done\n") { assert_equal 3, Fixture.effects_count(3) }

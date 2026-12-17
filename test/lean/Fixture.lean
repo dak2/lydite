@@ -1,6 +1,7 @@
 import Fixture.Nested
 import Std.Data.HashMap
 import Std.Data.HashSet
+import Std.Data.TreeMap
 import Lean.Data.Json
 
 namespace Fixture
@@ -1267,6 +1268,35 @@ def mapped (n : Nat) : IO Nat := do
   return any.toOption.getD 0 + all.get.toOption.getD 0 + (if ← IO.checkCanceled then 1000 else 0)
 
 end Tasks
+
+namespace Hashes
+
+structure Pt where
+  x : Nat
+  y : Nat
+  deriving BEq, Hashable
+
+structure Inv where
+  stock : Std.HashMap String Nat
+  name : String
+
+def count (ws : List String) : Std.HashMap String Nat := ws.foldl (fun m w => m.insert w (m.getD w 0 + 1)) {}
+def total (m : Std.HashMap String Nat) : Nat := m.fold (fun n _ v => n + v) 0
+def bump (m : Std.HashMap String Nat) (k : String) : Std.HashMap String Nat := m.insert k (m.getD k 0 + 1)
+def sorted (m : Std.TreeMap Int (List String)) : Std.TreeMap Int (List String) := m.insert 0 ["zero"]
+def grid (ps : List Pt) : Std.HashMap Pt Bool := ps.foldl (fun m p => m.insert p (p.x == p.y)) {}
+def nested (m : Std.HashMap String (Std.HashMap Nat String)) : Option (Std.HashMap Nat String) := m.get? "a"
+def Inv.add (i : Inv) (k : String) : Inv := { i with stock := i.stock.insert k 1 }
+
+structure Index (α : Type) where
+  entries : Std.HashMap String α
+
+def lookup (i : Index Nat) (k : String) : Nat := i.entries.getD k 0
+
+def bitsCmp (a b : Float) : Ordering := compare a.toBits b.toBits
+def zeros (n : Nat) : Std.TreeMap Float Nat bitsCmp := (({} : Std.TreeMap Float Nat bitsCmp).insert 0.0 n).insert (-0.0) (n + 1)
+
+end Hashes
 
 namespace Unsupported
 
