@@ -8,33 +8,97 @@ Lydite is a compiler that turns Lean functions into plain Ruby, with RBS signatu
 
 Design document: [design](docs/design.md).
 
-## Status
+## Getting started
 
-Early development; nothing is released yet. `lydite` compiles functions over `Nat`, `Int`, `UInt8`–`UInt64`, `USize`, `Bool`, `String`, `Char`, `List`, `Array`, structures, inductives and closures, including branches and recursion; self tail calls run as loops, and constants are computed once.
+Nothing is released yet, so build `lydite` from this repository. It needs [elan](https://github.com/leanprover/elan) (Lean 4.36.0) to compile and Ruby 4.0+ to run the output.
 
 ```sh
-lydite compile My.Module -o out            # every definition of the module
-lydite compile My.Module My.f My.g -o out  # only these
+git clone https://github.com/dak2/lydite && cd lydite
+lake build   # the compiler is .lake/build/bin/lydite; put it on your PATH
 ```
 
-Run it in the Lake project that builds `My.Module`: it runs `lake build`, then reads the module from the build. Without names, each definition written in the module becomes a method if it can. A `private def` is left out; one that cannot be compiled or has no Ruby name is left out with a warning instead of stopping the run. Reading it runs the `initialize` blocks of the modules it imports, as `lean` does. This writes `out/my/module.rb` and its signatures `out/my/module.rbs`. The Ruby file needs Ruby 4.0+ and is self-contained: no gem or runtime file to load. Functions over `Nat`, `Int`, the fixed-width integers, `Fin n`, subtypes with a decidable condition, `Float`, `Bool`, `String`, `Char`, `ByteArray`, `Unit`, structures, inductives, and `Option`, `List`, `Array` and tuples of them get snake_case methods that take Ruby values and check them; for any other function `lydite` prints a warning naming the type that keeps it internal. A trailing Lean default argument with a literal value (`(fuel : Nat := 1000)`) can be omitted in Ruby, and so can a structure field with one (`qty : Nat := 1`). Structures become `Data` classes, nested like their namespaces (`Shop.Account` is `My::Module::Shop::Account`). A structure with type parameters is one class (`Box Nat` and `Box String` are both `Box`, `Box[Integer]` and `Box[String]` in RBS); its fields are checked by the function that takes it. `List` and `Array` are Ruby Arrays, copied on the way in and out, and so are Strings; `Std.HashMap` and `Std.TreeMap` are Hashes, copied the same way; a `ByteArray` is a binary String; `Option` is the value or `nil`, so a nested `Option (Option α)` stays internal. A tuple is a flat Array (`Nat × Bool × String` is `[1, true, "x"]`). An inductive whose constructors have no fields is a Symbol (`Color.red` is `:red`, `Ordering.lt` is `:lt`). Any other inductive is a module with one `Data` class per constructor (`Shape.circle 2` is `Shape::Circle.new(r: 2)`); an unnamed field is `arg0`, `arg1`, ... A function returning `Except ε α` returns the `α` or raises `My::Module::Lydite::Error`, whose `value` is the `ε`. A function returning `IO α` runs when its method is called: `IO.println` writes to `$stdout`, and an `IO.Error` raises `IOError`. A `Data` keeps frozen copies of its Strings and Arrays:
+1. Make a Lake project for your Lean code, outside the Lydite checkout, with the same `lean-toolchain`:
 
-```ruby
-require_relative "out/my/module"
+   ```sh
+   cd .. && mkdir shop && cd shop
+   cp ../lydite/lean-toolchain .
+   cat > lakefile.toml <<'EOF'
+   name = "shop"
 
-My::Module.sum_squares(2, 3) # => 13
-My::Module.sum_squares(-1, 3) # ArgumentError
+   [[lean_lib]]
+   name = "Shop"
+   EOF
+   ```
 
-p = My::Module::Point.new(x: 1, y: 2)
-My::Module.point_add(p, p) # => #<data My::Module::Point x=2, y=4>
-My::Module::Point.new(x: -1, y: 0) # ArgumentError
-```
+   Then write `Shop.lean`:
 
-[docs/supported.md](docs/supported.md) lists every supported type and how it maps.
+   ```lean
+   namespace Shop
 
-An out-of-bounds `xs[i]!` or `xs.set!` raises `IndexError`, like Ruby's `fetch`, and `panic!` raises `My::Module::Lydite::Panic` with Lean's message; native Lean prints a message and continues with a default value.
+   structure Item where
+     name : String
+     price : Nat
+     qty : Nat
 
-Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists, or give Ruby a bigger stack when it starts: `RUBY_THREAD_VM_STACK_SIZE=268435456 ruby app.rb` reaches 100,000 levels and more.
+   def total (items : List Item) : Nat :=
+     items.foldl (fun sum i => sum + i.price * i.qty) 0
+
+   def cheapest (items : List Item) : Option Item :=
+     items.foldl (fun best i => if best.any (·.price ≤ i.price) then best else some i) none
+
+   theorem total_nil : total [] = 0 := rfl
+
+   end Shop
+   ```
+
+2. Compile it from the project's root. `lydite` runs `lake build`, then reads the module from the build.
+
+   ```sh
+   lydite compile Shop -o out
+   ```
+
+   This writes `out/shop.rb` and its signatures `out/shop.rbs` from every definition of the module. The Ruby file is self-contained: no gem or runtime file to load. To compile only some definitions, name them (`lydite compile Shop Shop.total -o out`); each run rewrites both files.
+
+3. Call it from Ruby. Arguments are checked on the way in.
+
+   ```ruby
+   require_relative "out/shop"
+
+   tea = Shop::Item.new(name: "tea", price: 300, qty: 2)
+   cup = Shop::Item.new(name: "cup", price: 250, qty: 1)
+   Shop.total([tea, cup])    # => 850
+   Shop.cheapest([tea, cup]) # => #<data Shop::Item name="cup", price=250, qty=1>
+   Shop.cheapest([])         # => nil
+   Shop.total([1])           # ArgumentError: items[0] must be a Shop::Item, got 1
+   Shop::Item.new(name: "tea", price: -1, qty: 1) # ArgumentError: price must be a non-negative Integer (Nat), got -1
+   ```
+
+## What becomes a method
+
+Without names, each definition written in the module becomes a snake_case method if it can (`Shop.Item.isFree` is `Shop.item_is_free`). A `private def` is left out. A definition that cannot be compiled, has no Ruby name, or uses a type Ruby cannot pass is left out with a warning that says why; with names given, the first two stop the run instead. Reading a module runs the `initialize` blocks of the modules it imports, as `lean` does.
+
+| Lean | Ruby |
+| --- | --- |
+| `Nat`, `Int`, `UInt8`..`UInt64`, `Int8`..`Int64`, `Fin n` | `Integer`, range-checked |
+| `Float`, `Bool`, `String`, `Char`, `Unit` | `Float`, `true`/`false`, `String`, one-character `String`, `nil` |
+| `ByteArray` | binary `String` |
+| `List α`, `Array α` | `Array`, copied on the way in and out |
+| `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out |
+| `α × β × γ` | flat `Array` (`[1, true, "x"]`) |
+| `Option α` | the value or `nil` (a nested `Option (Option α)` stays internal) |
+| structure | `Data` class, nested like its namespace (`Shop.Account` is `Shop::Account`) |
+| inductive without fields | `Symbol` (`Color.red` is `:red`) |
+| other inductive | module with one `Data` class per constructor (`Shape.circle 2` is `Shape::Circle.new(r: 2)`; an unnamed field is `arg0`, `arg1`, ...) |
+| subtype or proof field with a decidable condition | the value, checked (`ArgumentError`) |
+| `Except ε α` result | the `α`, or raises `<Module>::Lydite::Error` whose `value` is the `ε` |
+| `IO α` result | runs when called; an `IO.Error` raises `IOError` |
+
+A trailing default argument with a literal value (`(fuel : Nat := 1000)`) can be omitted in Ruby, and so can a structure field with one (`qty : Nat := 1`). A `Data` keeps frozen copies of its Strings and Arrays. [docs/supported.md](docs/supported.md) has the full list and the differences from native Lean.
+
+## Limits
+
+- An out-of-bounds `xs[i]!` or `xs.set!` raises `IndexError`, like Ruby's `fetch`, and `panic!` raises `<Module>::Lydite::Panic` with Lean's message; native Lean prints a message and continues with a default value.
+- Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists, or give Ruby a bigger stack when it starts: `RUBY_THREAD_VM_STACK_SIZE=268435456 ruby app.rb` reaches 100,000 levels and more.
 
 ## Development
 
