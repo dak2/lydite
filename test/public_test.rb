@@ -63,6 +63,20 @@ class PublicTest < Minitest::Test
     assert_equal "a, b.", Fixture.defaults_text(%w[a b])
   end
 
+  def test_structure_fields_with_literal_defaults_can_be_omitted
+    stock = Fixture::Defaults::Stock.new(name: "tea", price: 3, total: 9)
+    assert_equal [1, nil, "new", [], []], [stock.qty, stock.note, stock.tag, stock.labels, stock.sizes]
+    assert_equal [3, 5], [Fixture.defaults_extra(3), Fixture.defaults_extra(3, [1], [2])]
+    assert_equal 6, Fixture.defaults_stock_cost(stock.with(qty: 2))
+    assert_equal "old", Fixture::Defaults::Stock.new("tea", 3, 2, 6, nil, "old", ["a"]).tag
+    assert_equal "x", Fixture::Defaults::Stock.new("tea", 3, 2, 6, "x").note
+    assert_match "missing keyword: :total", assert_raises(ArgumentError) { Fixture::Defaults::Stock.new(name: "tea", price: 3) }.message
+    assert_raises(ArgumentError) { Fixture::Defaults::Stock.new(name: "tea", price: 3, total: 9, qty: -1) }
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_includes rbs, "def self.new: (String name, Integer price, Integer qty, Integer total, ?String? note, ?String tag, ?Array[String] labels, ?Array[Integer] sizes) -> instance"
+    assert_includes rbs, "| (name: String, price: Integer, ?qty: Integer, total: Integer, ?note: String?, ?tag: String, ?labels: Array[String], ?sizes: Array[Integer]) -> instance"
+  end
+
   def test_only_trailing_literal_defaults_are_optional
     assert_equal 13, Fixture.defaults_middle(1, 10)
     assert_raises(ArgumentError) { Fixture.defaults_middle(10) }
@@ -537,6 +551,10 @@ class PublicTest < Minitest::Test
     assert_equal pair.new(fst: "s", snd: 1, tags: %w[2 3]), Fixture.generics_pair_swap(pair.new(fst: 1, snd: "s", tags: [2, 3]))
     assert_equal 9, Fixture.generics_pair_all([pair.new(fst: 1, snd: true, tags: [0, 0]), pair.new(fst: 2, snd: false, tags: [])], box.new(val: 4))
     assert_equal 0, Fixture.generics_pair_all([], nil)
+    crate = Fixture::Generics::Crate
+    assert_equal [1, [], nil], crate.new(item: 3).then { [_1.count, _1.spares, _1.label] }
+    assert_equal 3, Fixture.generics_crate_total(crate.new(item: 3))
+    assert_equal 14, Fixture.generics_crate_total(crate.new(3, 2, [1], 7))
     tags = ["t"]
     shelf = Fixture::Generics::Shelf.new(name: "s", box: box.new(val: 1), tags: box.new(val: tags))
     tags << 1
@@ -872,6 +890,10 @@ class PublicTest < Minitest::Test
     assert_equal "(Array[Generics::Pair[Integer, bool]] ps, Generics::Box[Integer]? extra) -> Integer", methods[:generics_pair_all]
     pair = decls.first.members.grep(RBS::AST::Declarations::Class).find { _1.name.to_s == "Generics::Pair" }
     assert_equal %i[A B], pair.type_params.map(&:name)
+    crate = decls.first.members.grep(RBS::AST::Declarations::Class).find { _1.name.to_s == "Generics::Crate" }
+    assert_equal ["[A] (A item, ?Integer count, ?Array[A] spares, ?A? label) -> Generics::Crate[A]",
+                  "[A] (item: A, ?count: Integer, ?spares: Array[A], ?label: A?) -> Generics::Crate[A]"],
+                 crate.members.grep(RBS::AST::Members::MethodDefinition).first.overloads.map { _1.method_type.to_s }
     assert_equal({ fst: "A", snd: "B", tags: "Array[A]" }, pair.members.grep(RBS::AST::Members::AttrReader).to_h { [_1.name, _1.type.to_s] })
     assert_equal "(Array[Integer] ns, Integer? extra) -> Integer", methods[:proofs_total]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]

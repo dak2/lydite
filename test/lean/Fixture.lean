@@ -316,7 +316,20 @@ def Pixel.swap (p : Pixel) : Pixel := { p with r := p.g, g := p.r, wide := p.wid
 
 namespace Defaults
 
+structure Stock where
+  name : String
+  price : Nat
+  qty : Nat := 1
+  total : Nat := price * qty
+  note : Option String := none
+  tag : String := "new"
+  labels : List String := []
+  sizes : Array Nat := #[]
+
+def Stock.cost (s : Stock) : Nat := s.price * s.qty
+
 def nat (a : Nat) (b : Nat := 5) : Nat := a + b
+def extra (a : Nat) (more : List Nat := []) (seen : Array Nat := #[]) : Nat := a + more.length + seen.size
 def computed (a : Nat) (b : Nat := 2 * 3 + 1) : Nat := a + b
 def int (a : Int) (b : Int := -3) (c : Int := 4) : Int := a + b * c
 def bool (a : Nat) (zero : Bool := true) : Nat := if zero then 0 else a
@@ -967,6 +980,12 @@ structure Pair (α β : Type) where
   snd : β
   tags : List α
 
+structure Crate (α : Type) where
+  item : α
+  count : Nat := 1
+  spares : List α := []
+  label : Option α := none
+
 structure Shelf where
   name : String
   box : Box Nat
@@ -981,6 +1000,7 @@ def Box.items (b : Box (Array String)) : Box (Array String) := ⟨b.val.push "x"
 def Pair.swap (p : Pair Nat String) : Pair String Nat := ⟨p.snd, p.fst, p.tags.map toString⟩
 def Pair.all (ps : List (Pair Nat Bool)) (extra : Option (Box Nat)) : Nat :=
   ps.foldl (fun acc p => acc + p.fst + p.tags.length) (extra.map (·.val) |>.getD 0)
+def Crate.total (c : Crate Nat) : Nat := c.item * c.count + c.spares.length + c.label.getD 0
 def Shelf.grow (s : Shelf) : Shelf := { s with box := ⟨s.box.val + 1⟩, tags := ⟨s.tags.val.push s.name⟩ }
 
 end Generics
