@@ -80,7 +80,27 @@ def code : Helper → String
     end
 "
   -- Not always copying: an Array that was never frozen has one owner, so it is updated in place.
+  -- Not `own(arr).tap { ... }` for set and swap: the block costs an allocation on every write in a loop.
   | .own => "    def own(arr) = arr.frozen? ? arr.dup : arr
+
+    def set(arr, i, v)
+      arr = arr.dup if arr.frozen?
+      arr[i] = v
+      arr
+    end
+
+    def set_checked(arr, i, v)
+      arr.fetch(i)
+      arr = arr.dup if arr.frozen?
+      arr[i] = v
+      arr
+    end
+
+    def swap(arr, i, j)
+      arr = arr.dup if arr.frozen?
+      arr[i], arr[j] = arr[j], arr[i]
+      arr
+    end
 "
   | .some => "    def some(o) = o.is_a?(::Integer) ? nil : o.objs[0]
 "

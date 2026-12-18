@@ -296,17 +296,17 @@ def externs : List Extern := [
   -- Not frozen here: a borrowed element gets an `inc`, which freezes it, before anything can keep it.
   ext "lean_array_fget_borrowed" "#1[#2]",
   ext "lean_array_uget_borrowed" "#1[#2]",
-  ext "lean_array_fset" "Lydite.own(#1).tap { |a| a[#2] = #3 }" [.own],
-  ext "lean_array_uset" "Lydite.own(#1).tap { |a| a[#2] = #3 }" [.own],
+  ext "lean_array_fset" "Lydite.set(#1, #2, #3)" [.own],
+  ext "lean_array_uset" "Lydite.set(#1, #2, #3)" [.own],
   -- Not Lean's print-and-continue when out of bounds: `fetch` raises IndexError, so a Ruby caller
   -- never gets a made-up default value.
-  ext "lean_array_set" "Lydite.own(#1).tap { |a| a.fetch(#2); a[#2] = #3 }" [.own],
+  ext "lean_array_set" "Lydite.set_checked(#1, #2, #3)" [.own],
   ext "lean_array_get" "#2.fetch(#3).freeze",
   ext "lean_array_get_borrowed" "#2.fetch(#3)",
   ext "lean_array_propagate_mark" "#2",
   ext "lean_array_pop" "Lydite.own(#1).tap(&:pop)" [.own],
-  ext "lean_array_fswap" "Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] }" [.own],
-  ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.own(#1).tap { |a| a[#2], a[#3] = a[#3], a[#2] } : #1" [.own],
+  ext "lean_array_fswap" "Lydite.swap(#1, #2, #3)" [.own],
+  ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.swap(#1, #2, #3) : #1" [.own],
   -- Not always copying: `+s` copies only a frozen String, which is one that may be shared.
   ext "lean_string_append" "+#1 << #2",
   ext "lean_string_push" "+#1 << [#2].pack(\"U\")",

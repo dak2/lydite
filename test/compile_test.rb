@@ -270,6 +270,9 @@ class CompileTest < Minitest::Test
     shared = [1, 2].freeze
     assert_equal [9, 2], Fixture.l_Fixture_Arrays_setAt(shared, 0, 9)
     assert_equal [1, 2], shared
+    owned = [1, 2]
+    assert_same owned, Fixture.l_Fixture_Arrays_setAt(owned, 0, 9)
+    assert_equal [9, 2], owned
     rows = [[1], [2]]
     assert_equal [2, 1], Fixture.l_Fixture_Arrays_rowBang(rows, 1)
     assert_equal [[1], [2]], rows
