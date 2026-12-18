@@ -626,6 +626,7 @@ class PublicTest < Minitest::Test
 
   def test_initializer_runs_once_across_threads
     assert_equal [1] * 8, Array.new(8) { Thread.new { Fixture.init_use_slow(0) } }.map(&:value)
+    assert_equal [[0, 1, 2, 3, 4, 1, 499999500000 % 7]] * 4, Array.new(4) { Thread.new { Fixture.init_forced(nil) } }.map(&:value)
     assert_equal [false, 0], Fixture.init_use_off(0)
     assert_equal [false, 0], Fixture.init_use_off(0)
     assert_equal 11, Fixture.init_run_count

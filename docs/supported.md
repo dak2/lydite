@@ -56,6 +56,7 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 - `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
 - An `initialize` declaration is set on its first use, not when the file is loaded; one that fails raises `IOError` there and runs again on the next use. An `initialize do` block without a name does not run.
 - A `Task` runs to its end where it is spawned, on the caller's thread, so nothing runs in parallel. Pure tasks give the same results as native Lean. Effects run in spawn order, `IO.waitAny` always returns the first task, `IO.cancel` does nothing and `IO.hasFinished` is always true. A task that waits for work started after it (polling an `IO.Ref`, say) never finishes.
+- Methods may be called from several Ruby threads: arguments are copied at the entry, and an `initialize` declaration or a shared `Thunk` runs once (a thunk interrupted by an exception, such as `Timeout`, runs again and may give another value). An `IO.Ref` kept in an `initialize` declaration is shared by all threads; using it from two threads at once can raise or lose updates. Ractors are not supported.
 - Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels; starting Ruby with `RUBY_THREAD_VM_STACK_SIZE=268435456` (bytes) raises that past 100,000. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet

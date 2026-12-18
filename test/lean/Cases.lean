@@ -1155,7 +1155,7 @@ def publicRoots : List Name :=
    ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Defaults.Stock.cost, ``Defaults.Cart.pay, ``Defaults.Cart.bump, ``Defaults.extra, ``Account.charge,
    ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
-   ``Init.useSlow, ``Init.useOff, ``Init.runCount,
+   ``Init.useSlow, ``Init.useOff, ``Init.runCount, ``Init.forced,
    ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped,
    ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros]
 
