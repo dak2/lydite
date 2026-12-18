@@ -3,6 +3,7 @@
 require "test_helper"
 require "fileutils"
 require "timeout"
+require "rbconfig"
 
 class CompileTest < Minitest::Test
   def compile(*decls)
@@ -220,6 +221,17 @@ class CompileTest < Minitest::Test
       out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "--stict", "-o", dir, chdir: FIXTURE_DIR)
       assert_equal 2, status.exitstatus, out
       assert_match "usage:", out
+    end
+  end
+
+  def test_entry_point_key_is_escaped
+    Dir.mktmpdir do |dir|
+      name = 'Fixture.Unsupported.«quote"d#{x}»'
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture", name, "-o", dir, chdir: FIXTURE_DIR)
+      assert status.success?, out
+      out, status = Open3.capture2e(RbConfig.ruby, "-e", "require ARGV[0]; print Fixture::ENTRYPOINTS.keys.first", File.join(dir, "fixture.rb"))
+      assert status.success?, out
+      assert_equal name, out.force_encoding(Encoding::UTF_8)
     end
   end
 
