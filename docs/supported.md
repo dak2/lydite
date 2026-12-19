@@ -19,6 +19,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Fin n` | `Integer` | `Integer` | in `0...n`; `n` must be a number known at compile time |
 | `{ x : α // p x }` | the `α` value | as `α` | as `α`, then `p x` by running its `Decidable` instance; without one the function stays internal |
 | `Float` | `Float` | `Float` | a Float; an Integer is rejected |
+| `Float32` | `Float` | `Float` | a Float, rounded to single precision; an Integer is rejected |
 | `Bool` | `true` / `false` | `bool` | |
 | `String` | `String` | `String` | valid UTF-8 |
 | `ByteArray` | binary `String` | `String` | a String of any encoding; its bytes are taken |
@@ -56,7 +57,7 @@ A runtime function that Lean itself defines with `@[export]` (such as the `Subst
 - A file is written without buffering and closed when Ruby collects it, not when Lean's last reference goes.
 - A failed system call becomes the `IO.Error` constructor for the common error numbers (`ENOENT`, `EEXIST`, `EACCES`, `EPERM`, `EISDIR`, `ENOTDIR`, `EINVAL`, `ENOSPC`, `EMFILE`, `ENOTEMPTY`) and `otherError` for the rest.
 - A panic is a Ruby exception: Lean's `try`/`catch` does not see it and `finally` blocks are skipped; native Lean continues and runs them.
-- `Float` functions other than `sqrt` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
+- `Float` and `Float32` functions other than `sqrt` and `fma` (`sin`, `log`, `cbrt`, `pow`, ...) use Ruby's `Math` and may differ from native Lean in the last bit, as they do between platforms.
 - An `initialize` declaration is set on its first use, not when the file is loaded; one that fails raises `IOError` there and runs again on the next use. An `initialize do` block without a name does not run.
 - A `Task` runs to its end where it is spawned, on the caller's thread, so nothing runs in parallel. Pure tasks give the same results as native Lean. Effects run in spawn order, `IO.waitAny` always returns the first task, `IO.cancel` does nothing and `IO.hasFinished` is always true. A task that waits for work started after it (polling an `IO.Ref`, say) never finishes.
 - Methods may be called from several Ruby threads: arguments are copied at the entry, and an `initialize` declaration or a shared `Thunk` runs once (a thunk whose function raised, say on `Timeout` or a stack overflow, raises on every later use instead of running again; one stopped by `Thread#kill` runs again). An `IO.Ref` kept in an `initialize` declaration is shared by all threads; using it from two threads at once can raise or lose updates. Ractors are not supported.
@@ -65,4 +66,4 @@ A runtime function that Lean itself defines with `@[export]` (such as the `Subst
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, child processes, promises, and file locks. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+Child processes, promises, and file locks. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

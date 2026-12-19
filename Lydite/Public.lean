@@ -6,7 +6,7 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | int | bool | string | char | unit | float
+  | nat | int | bool | string | char | unit | float | float32
   | uint (lean : String) (bits : Nat)
   | sint (lean : String) (bits : Nat)
   | fin (bound : Nat)
@@ -38,7 +38,7 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .string | .char | .bytes => "String"
   | .bool => "bool"
   | .unit => "nil"
-  | .float => "Float"
+  | .float | .float32 => "Float"
   | .struct r => r
   | .generic _ _ rbs _ => rbs
   | .param n => n
@@ -269,7 +269,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ => return none
+    | .float | .float32 | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ => return none
   catch _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
@@ -345,6 +345,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``ISize [] => return some (.sint "ISize" 64)
   | .const ``Bool [] => return some .bool
   | .const ``Float [] => return some .float
+  | .const ``Float32 [] => return some .float32
   -- Not a bound that depends on an argument: the entry check needs a number known at compile time.
   | .app (.const ``Fin _) n => return (← try (natValue? n).run' catch _ => pure none).map .fin
   | .const ``Unit [] | .const ``PUnit _ => return some .unit
@@ -722,6 +723,8 @@ def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" 
 def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
   | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
+  -- Not rejecting a Float that single precision cannot hold: C rounds it the same way when it converts.
+  | .float32, v => s!"[{v}.abs < 3.4028235677973366e38 ? {v}.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : {v}].pack(\"f\").unpack1(\"f\")"
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
@@ -771,6 +774,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
   | .float => fail s!"{v}.is_a?(::Float)" "a Float"
+  | .float32 => fail s!"{v}.is_a?(::Float)" "a Float (Float32)"
   -- Not only binary Strings: a ByteArray is the bytes of whatever String is given.
   | .bytes => fail s!"{v}.is_a?(::String)" "a String (ByteArray)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
@@ -805,7 +809,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
+  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v | .float32, v => v
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
   | .string, v | .bytes, v => s!"{v}.dup"

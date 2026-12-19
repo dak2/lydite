@@ -74,6 +74,11 @@ def sintExterns (t : String) (bits : Nat) : List Extern :=
   (widths.filter (·.1 != t)).map fun (u, ubits) =>
     ext s!"lean_{t}_to_{u}" s!"{signed "#1"} & {hexMask ubits}"
 
+-- Not the exponent as is: `ldexp` rejects one outside a C int, where Lean gives +0 below and keeps only zero,
+-- NaN and infinity above.
+def scaleb : String :=
+  "(#2 < -2**31 ? 0.0 : #2 >= 2**31 ? (#1.zero? ? 0.0 : #1 * ::Float::INFINITY) : ::Math.ldexp(#1, #2.clamp(-10000, 10000)))"
+
 -- Not `Math` alone: outside a function's domain Ruby raises and C returns NaN.
 def floatExterns : List Extern :=
   let plain := ["sin", "cos", "tan", "atan", "sinh", "cosh", "tanh", "asinh", "exp", "cbrt"]
@@ -94,8 +99,7 @@ def floatExterns : List Extern :=
     ext "lean_float_of_bits" "[#1].pack(\"Q\").unpack1(\"D\")",
     -- Not the bits Ruby holds for NaN: Lean reports one NaN, whatever produced it.
     ext "lean_float_to_bits" "(#1.nan? ? 0x7ff8000000000000 : [#1].pack(\"D\").unpack1(\"Q\"))",
-    -- Not the exponent as is: `ldexp` rejects one outside a C int, and past ±10000 the result no longer changes.
-    ext "lean_float_scaleb" "::Math.ldexp(#1, #2.clamp(-10000, 10000))",
+    ext "lean_float_scaleb" scaleb,
     ext "lean_float_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
     ext "lean_float_maximum" "Lydite.float_pick(#1, #2, true, false)" [.floatPick],
     ext "lean_float_minimum" "Lydite.float_pick(#1, #2, false, false)" [.floatPick],
@@ -106,6 +110,7 @@ def floatExterns : List Extern :=
     ext "atan2" "::Math.atan2(#1, #2)",
     ext "exp2" "2.0**#1",
     ext "pow" "Lydite.float_pow(#1, #2)" [.floatPow],
+    ext "fma" "Lydite.fma(#1, #2, #3, 53, -1074)" [.fma],
     ext "fabs" "#1.abs",
     ext "ceil" "Lydite.whole(#1) { #1.ceil }" [.whole],
     ext "floor" "Lydite.whole(#1) { #1.floor }" [.whole],
@@ -116,6 +121,60 @@ def floatExterns : List Extern :=
     [ ext s!"lean_{t}_to_float" "#1.to_f",
       -- Not `to_i` alone: C saturates, and maps NaN and negatives to 0.
       ext s!"lean_float_to_{t}" s!"(#1 >= 0 ? (#1 < 2**{bits} ? #1.to_i : 2**{bits} - 1) : 0)" ]
+
+-- Not single-precision arithmetic in Ruby: a double result rounded once to single precision is what C gives
+-- for +, -, *, / and sqrt; Math functions may differ from C's in the last bit.
+def float32Externs : List Extern :=
+  let f32 (x : String) := s!"Lydite.f32({x})"
+  let plain := ["sin", "cos", "tan", "atan", "sinh", "cosh", "tanh", "asinh", "exp", "cbrt"]
+  let partialFns := ["asin", "acos", "acosh", "atanh", "log", "log2", "log10"]
+  let uints := [("uint8", 8), ("uint16", 16), ("uint32", 32), ("uint64", 64), ("usize", 64)]
+  let sints := [("int8", 8), ("int16", 16), ("int32", 32), ("int64", 64), ("isize", 64)]
+  -- Not `to_f` first for 64-bit integers: rounding to double and then to single can land one step off.
+  let ofInt (x : String) (bits : Nat) :=
+    if bits < 64 then (f32 s!"{x}.to_f", [Helper.f32]) else (f32 s!"Lydite.round_float({x}, 24, -149)", [.f32, .roundFloat])
+  [ ext "lean_float32_add" (f32 "#1 + #2") [.f32],
+    ext "lean_float32_sub" (f32 "#1 - #2") [.f32],
+    ext "lean_float32_mul" (f32 "#1 * #2") [.f32],
+    ext "lean_float32_div" (f32 "#1 / #2") [.f32],
+    ext "lean_float32_negate" "-#1",
+    ext "lean_float32_decLt" "#1 < #2 ? 1 : 0",
+    ext "lean_float32_decLe" "#1 <= #2 ? 1 : 0",
+    ext "lean_float32_beq" "#1 == #2 ? 1 : 0",
+    ext "lean_float32_to_string" "Lydite.float_str(#1)" [.floatStr],
+    ext "lean_float32_isnan" "#1.nan? ? 1 : 0",
+    ext "lean_float32_isfinite" "#1.finite? ? 1 : 0",
+    ext "lean_float32_isinf" "#1.infinite? ? 1 : 0",
+    ext "lean_float32_of_bits" "[#1].pack(\"L\").unpack1(\"f\")",
+    ext "lean_float32_to_bits" "(#1.nan? ? 0x7fc00000 : [#1].pack(\"f\").unpack1(\"L\"))",
+    ext "lean_float32_scaleb" (f32 scaleb) [.f32],
+    ext "lean_float32_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
+    ext "lean_float32_maximum" "Lydite.float_pick(#1, #2, true, false)" [.floatPick],
+    ext "lean_float32_minimum" "Lydite.float_pick(#1, #2, false, false)" [.floatPick],
+    ext "lean_float32_maximum_number" "Lydite.float_pick(#1, #2, true, true)" [.floatPick],
+    ext "lean_float32_minimum_number" "Lydite.float_pick(#1, #2, false, true)" [.floatPick],
+    ext "lean_float_to_float32" (f32 "#1") [.f32],
+    ext "lean_float32_to_float" "#1",
+    ext "sqrtf" (f32 "(#1 > 0 ? ::Math.sqrt(#1) : #1.zero? ? #1 : ::Float::NAN)") [.f32],
+    ext "atan2f" (f32 "::Math.atan2(#1, #2)") [.f32],
+    ext "exp2f" (f32 "2.0**#1") [.f32],
+    ext "powf" (f32 "Lydite.float_pow(#1, #2)") [.f32, .floatPow],
+    ext "fmaf" (f32 "Lydite.fma(#1, #2, #3, 24, -149)") [.f32, .fma],
+    ext "fabsf" "#1.abs",
+    ext "ceilf" "Lydite.whole(#1) { #1.ceil }" [.whole],
+    ext "floorf" "Lydite.whole(#1) { #1.floor }" [.whole],
+    ext "roundf" "Lydite.whole(#1) { #1.round }" [.whole] ] ++
+  plain.map (fun f => ext s!"{f}f" (f32 s!"::Math.{f}(#1)") [.f32]) ++
+  partialFns.map (fun f => ext s!"{f}f" (f32 s!"Lydite.domain \{ ::Math.{f}(#1) }") [.f32, .domain]) ++
+  uints.flatMap (fun (t, bits) =>
+    let (r, hs) := ofInt "#1" bits
+    [ ext s!"lean_{t}_to_float32" r hs,
+      ext s!"lean_float32_to_{t}" s!"(#1 >= 0 ? (#1 < 2**{bits} ? #1.to_i : 2**{bits} - 1) : 0)" ]) ++
+  sints.flatMap fun (t, bits) =>
+    let sign := s!"0x8{"".pushn '0' (bits / 4 - 1)}"
+    let (r, hs) := ofInt s!"((#1 ^ {sign}) - {sign})" bits
+    [ ext s!"lean_{t}_to_float32" r hs,
+      ext s!"lean_float32_to_{t}" s!"#1.nan? ? 0 : #1.clamp(-{sign}, {sign} - 1).to_i & {hexMask bits}" ]
 
 -- Not Lean's own definitions: core calls these `String.Internal` externs (in `repr`, `toString`)
 -- instead of the functions they stand for.
@@ -362,7 +421,7 @@ def externs : List Extern := [
   ext "lean_thunk_get_own" "#1.get" [.thunk],
   ext "lean_name_eq" "Lydite.name_eq(#1, #2) ? 1 : 0" [.nameEq]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ floatArrayExterns ++ ioExterns ++ taskExterns ++ fileExterns ++
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ float32Externs ++ byteArrayExterns ++ floatArrayExterns ++ ioExterns ++ taskExterns ++ fileExterns ++
   sintExterns "int8" 8 ++ sintExterns "int16" 16 ++ sintExterns "int32" 32 ++ sintExterns "int64" 64 ++ sintExterns "isize" 64
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)

@@ -4,7 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
-  | floatStr | floatPow | floatPick | whole | domain | nameEq
+  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | nameEq
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once
   deriving BEq, Repr
 
@@ -17,7 +17,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .nameEq,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .nameEq,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once]
 
 def deps : Helper → List Helper
@@ -30,11 +30,12 @@ def deps : Helper → List Helper
   | .getLine => [.io]
   | .io | .nameEq => [.ctor]
   | .metadata => [.io]
+  | .fma => [.roundFloat]
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .handle | .once | .persist => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .copySlice | .handle | .once | .persist => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -367,6 +368,30 @@ def code : Helper → String
       yield
     rescue ::Math::DomainError
       ::Float::NAN
+    end
+"
+  -- Not `pack` alone: it sends anything above the largest single to infinity, where C rounds to nearest.
+  | .f32 => "    def f32(x) = [x.abs < 3.4028235677973366e38 ? x.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : x].pack(\"f\").unpack1(\"f\")
+"
+  -- Not `Rational#to_f`: a single-precision result rounded through a double can land one step off.
+  | .roundFloat => "    def round_float(r, bits, emin)
+      return 0.0 if r.zero?
+
+      a = r.abs.to_r
+      e = a.numerator.bit_length - a.denominator.bit_length
+      e -= 1 if a < 2**e
+      e = [e - bits + 1, emin].max
+      ::Math.ldexp((e >= 0 ? a / 2**e : a * 2**-e).round(half: :even).to_f, e) * (r <=> 0)
+    end
+"
+  -- Not `a * b + c`: C's fma rounds once, so the product keeps every bit.
+  | .fma => "    def fma(a, b, c, bits, emin)
+      return a.finite? && b.finite? ? c : a * b + c unless a.finite? && b.finite? && c.finite?
+
+      r = a.to_r * b.to_r + c.to_r
+      return a.zero? || b.zero? ? a * b + c : 0.0 if r.zero?
+
+      round_float(r, bits, emin)
     end
 "
   | .closure => "    Closure = ::Struct.new(:fn, :arity, :fixed) do

@@ -929,6 +929,44 @@ def halve (a : Float) : Except String Float := if a.isNaN then .error "nan" else
 
 end Floats
 
+namespace Singles
+
+def f (a : Float) : Float32 := a.toFloat32
+def arith (a b : Float) : List Float := [f a + f b, f a - f b, f a * f b, f a / f b, -f a].map (·.toFloat)
+def cmp (a b : Float) : List Bool := [f a < f b, f a ≤ f b, f a == f b]
+def pick (a b : Float) : List Float := [max (f a) (f b), min (f a) (f b), (f a).maximumNumber (f b), (f a).minimumNumber (f b)].map (·.toFloat)
+def show_ (a : Float) : String := toString (f a)
+def bits (a : Float) : UInt32 := (f a).toBits
+def ofBits (u : UInt32) : Float := (Float32.ofBits u).toFloat
+def classify (a : Float) : Nat := (if (f a).isNaN then 1 else 0) + (if (f a).isFinite then 2 else 0) + (if (f a).isInf then 4 else 0)
+def toUInts (a : Float) : List Nat := [(f a).toUInt8.toNat, (f a).toUInt16.toNat, (f a).toUInt32.toNat, (f a).toUInt64.toNat, (f a).toUSize.toNat]
+def toInts (a : Float) : List Int := [(f a).toInt8.toInt, (f a).toInt16.toInt, (f a).toInt32.toInt, (f a).toInt64.toInt, (f a).toISize.toInt]
+def ofInts (n : Nat) : List Float :=
+  [n.toUInt8.toFloat32, n.toUInt16.toFloat32, n.toUInt32.toFloat32, n.toUInt64.toFloat32, n.toUSize.toFloat32,
+   n.toInt8.toFloat32, n.toInt16.toFloat32, n.toInt32.toFloat32, n.toInt64.toFloat32, n.toISize.toFloat32,
+   n.toFloat32, (Int.negSucc n).toFloat32 ].map (·.toFloat)
+def literal (a : Float) : Float := (f a * 1.5 + 2.5e-3 - 0.1).toFloat
+def split (a : Float) : Float × Int := let (m, e) := (f a).frExp; (m.toFloat, e)
+def scale (a : Float) (i : Int) : Float := ((f a).scaleB i).toFloat
+def whole (a : Float) : List Float := [(f a).sqrt, (f a).abs, (f a).ceil, (f a).floor, (f a).round, (f a).cbrt].map (·.toFloat)
+def math (a : Float) : List Float :=
+  let x := f a
+  [x.sin, x.cos, x.tan, x.atan, x.sinh, x.cosh, x.tanh, x.asinh, x.exp, x.exp2, x.log, x.log2, x.log10,
+   x.asin, x.acos, x.acosh, x.atanh].map (·.toFloat)
+def power (a b : Float) : List Float := [(f a).pow (f b), Float32.atan2 (f a) (f b)].map (·.toFloat)
+def fused (a b c : Float) : Float × Float := (((f a).fma (f b) (f c)).toFloat, a.fma b c)
+def mean (xs : Array Float32) : Float32 := xs.foldl (· + ·) 0 / xs.size.toFloat32
+def widen (x : Float32) : Float := x.toFloat
+
+structure Sample where
+  level : Float32
+  gain : Float32
+  channel : UInt8
+
+def Sample.boost (s : Sample) (k : Float32) : Sample := { s with level := s.level * k, gain := s.gain + 1 }
+
+end Singles
+
 namespace Fins
 
 abbrev Hour := Fin 24
@@ -1386,7 +1424,7 @@ end Hashes
 
 namespace Unsupported
 
-def size (xs : Array Float) : Nat := (xs.map Float.toFloat32).size
+def size (xs : Array Float) : Nat := (ShareCommon.shareCommon' xs).size
 def add' (a b : Nat) : Nat := a + b
 def «quote"d#{x}» (f : Nat → Nat) : Nat := f 1
 
