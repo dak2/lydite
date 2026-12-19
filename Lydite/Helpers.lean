@@ -357,21 +357,41 @@ def code : Helper → String
       # Not freezing: `freeze` marks a value as shared, and the first `get` still stores the value.
       def freeze = self
 
+      # Not running the function again after it raised: it may have changed its captures in place, so a rerun gives another value.
+      # Not re-raising an interrupt such as Timeout's: outside its block it would end the thread.
+      def self.poison(e)
+        err = e.is_a?(::StandardError) ? e : ::RuntimeError.new(\"thunk was interrupted earlier by #{e.class}\")
+        Closure.new(->(_) { raise err, cause: nil }, 1, [])
+      end
+
       def get
         return @value unless @fn
 
-        # Not handing out the value as owned: every later `get` returns the same one.
-        # Not `Lydite.once { ... }` when already locked: each nested thunk would add two stack frames.
+        # Not unlocked: two threads would both run the function, and the second sees captures the first changed in place.
+        # Not a lock per thunk: a thunk may read an initializer that forces a thunk, and two locks taken in opposite orders deadlock.
+        # Not `synchronize` when already locked: it raises on a lock this thread holds.
+        # Not a method for the run, nor a rescue on `get`: a method adds a frame per nested thunk, and a rescue outside the lock
+        # would poison a thunk this thread only waited for, or let another thread rerun it first.
         if ONCE.owned?
-          @value = Lydite.apply(@fn, 0).freeze
-          @fn = nil
+          fn = @fn
+          begin
+            # Not handing out the value as owned: every later `get` returns the same one.
+            @value = Lydite.apply(fn, 0).freeze
+            @fn = nil
+          rescue ::Exception => e
+            @fn = Thunk.poison(e) if @fn.equal?(fn)
+            raise
+          end
         else
-          # Not unlocked: two threads would both run the function, and the second sees captures the first changed in place.
-          # Not a lock per thunk: a thunk may read an initializer that forces a thunk, and two locks taken in opposite orders deadlock.
           ONCE.synchronize do
             if (fn = @fn)
-              @value = Lydite.apply(fn, 0).freeze
-              @fn = nil
+              begin
+                @value = Lydite.apply(fn, 0).freeze
+                @fn = nil
+              rescue ::Exception => e
+                @fn = Thunk.poison(e) if @fn.equal?(fn)
+                raise
+              end
             end
           end
         end

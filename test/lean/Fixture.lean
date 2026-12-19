@@ -1345,6 +1345,11 @@ initialize lazyArr : Thunk (Array Nat) ← do
   let a := Array.range (if n == 0 then 6 else 5)
   pure (Thunk.mk fun _ => let b := a.push 1; b.push ((List.range 1000000).foldl (· + ·) 0 % 7))
 def forced (_ : Unit) : Array Nat := lazyArr.get
+initialize brittleArr : Thunk (Array Nat) ← do
+  let n ← IO.monoMsNow
+  let a := Array.range (if n == 0 then 6 else 5)
+  pure (Thunk.mk fun _ => let b := a.push 1; b.push ((List.range 1000001).foldl (· + ·) 0 % 7))
+def brittle (_ : Unit) : Array Nat := brittleArr.get
 initialize off : Bool ← do runs.modify (· + 10); return false
 def useOff (n : Nat) : Bool × Nat := (off, n)
 def runCount : IO Nat := runs.get
