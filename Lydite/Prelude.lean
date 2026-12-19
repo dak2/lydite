@@ -454,6 +454,32 @@ def intrinsics : List Intrinsic := [
   { decl := `List.reverseAux._redArg, ruby := "Lydite.reverse_onto(#1, #2)", helpers := [.reverseOnto],
     consumes := true }]
 
+structure SpecIntrinsic where
+  decl : Lean.Name
+  -- Not by position: a specialization keeps only some of the parameters of `decl`.
+  params : List (String × Lean.Name)
+  -- Not the head alone: a user instance for these would change what the function computes.
+  insts : List Lean.Name
+  ruby : String
+  helpers : List Helper := []
+
+def searchIters : List Lean.Name := [`String.Slice.Pattern.ForwardSliceSearcher.instIteratorIdSearchStep,
+  `String.Slice.Pattern.ForwardSliceSearcher.instIteratorLoopIdSearchStep]
+
+-- Not a Slice as is: Ruby searches a String, so a Slice pattern is read as its text.
+def searchers : List (Lean.Name × String) := [
+  (`String.Slice.Pattern.ForwardSliceSearcher.instToForwardSearcher_1, "#1"),
+  (`String.Slice.Pattern.ForwardSliceSearcher.instToForwardSearcher, "Lydite.slice_text(#1)")]
+
+-- Not a Char or predicate pattern: Lean inlines those into a lambda, which a key cannot be matched against.
+def specIntrinsics : List SpecIntrinsic := [
+  -- Not `gsub(pat, repl)`: Ruby reads `\0` and `\k<name>` in a replacement String as backreferences.
+  { decl := `String.Slice.replace, params := [("s", `String.Slice), ("replacement", `String)],
+    insts := `String.instToSlice :: searchIters,
+    ruby := "Lydite.slice_text(#1).gsub(#3) { #2 }", helpers := [.sliceText] },
+  { decl := `String.Slice.contains, params := [("s", `String.Slice)], insts := searchIters,
+    ruby := "Lydite.slice_text(#1).include?(#2) ? 1 : 0", helpers := [.sliceText] }]
+
 def findIntrinsic? (d : Lean.Name) : Option Intrinsic := intrinsics.find? (·.decl == d)
 
 end Lydite.Prelude

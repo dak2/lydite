@@ -620,6 +620,13 @@ def splitStart (s sep : String) (i : Nat) : List String := String.splitOnAux s s
 def _root_.String.splitOnAux_lean (n : Nat) : Nat := n + 1
 def clash (n : Nat) : Nat × List String := (String.splitOnAux_lean n, "a,b".splitOn ",")
 def trimmedFields (s : String) : List String := (s.splitOn ",").map (·.trimAscii.copy)
+def replaced (s p r : String) : List String × Bool × Bool :=
+  ([s.replace p r, s.replace "#{" "\\0", (s.toSlice.drop 1).replace (p.toSlice.drop 1) r, p.replace s r, s.replace 'a' r],
+    s.contains p, (s.toSlice.drop 1).contains "#{")
+section
+local instance (priority := high) : String.ToSlice String := ⟨fun s => (s ++ "!").toSlice⟩
+def replacedLoud (s p r : String) : String := s.replace p r
+end
 
 def upper (s : String) : String := s.toUpper
 def capitalize (s : String) : String := s.capitalize

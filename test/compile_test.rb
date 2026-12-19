@@ -90,6 +90,13 @@ class CompileTest < Minitest::Test
     assert_match "class Ctor", File.read(File.join(OUT_DIR, "fixture.rb"))
   end
 
+  def test_specialized_string_search_runs_as_ruby
+    src = File.read(File.join(OUT_DIR, "fixture.rb"))
+    assert_match ".gsub(", src
+    assert_match ".include?(\"\\\#{\") ? 1 : 0", src
+    refute_match(/def l_WellFounded_opaqueFix_u2083___at___00String_Slice_replace___at___00Fixture_Text_replaced_spec__0_/, src)
+  end
+
   def test_unsupported_extern_fails_with_its_name
     out, status = compile("Fixture.Unsupported.size")
     refute status.success?
