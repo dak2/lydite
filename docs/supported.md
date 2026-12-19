@@ -22,6 +22,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Bool` | `true` / `false` | `bool` | |
 | `String` | `String` | `String` | valid UTF-8 |
 | `ByteArray` | binary `String` | `String` | a String of any encoding; its bytes are taken |
+| `FloatArray` | `Array` of `Float` | `Array[Float]` | an Array of Floats |
 | `Unit` | `nil` | `nil` | `nil`; `Option Unit` is not public |
 | `Char` | one-character `String` | `String` | one character |
 | `Option α` | the value or `nil` | `T?` | `Option (Option α)` is not public |
@@ -49,7 +50,7 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 
 ## Differences from native Lean
 
-- `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value. `ByteArray.get!` raises `IndexError` too, where native Lean returns 0 without a message.
+- `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value. `ByteArray.get!` and `FloatArray.get!` raise `IndexError` too, where native Lean returns 0 without a message.
 - A file is written without buffering and closed when Ruby collects it, not when Lean's last reference goes.
 - A failed system call becomes the `IO.Error` constructor for the common error numbers (`ENOENT`, `EEXIST`, `EACCES`, `EPERM`, `EISDIR`, `ENOTDIR`, `EINVAL`, `ENOSPC`, `EMFILE`, `ENOTEMPTY`) and `otherError` for the rest.
 - A panic is a Ruby exception: Lean's `try`/`catch` does not see it and `finally` blocks are skipped; native Lean continues and runs them.
@@ -62,4 +63,4 @@ Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`,
 
 ## Not supported yet
 
-`Float32`, `Float.fma`, `FloatArray`, child processes, promises, and file locks. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.
+`Float32`, `Float.fma`, child processes, promises, and file locks. Using one inside a function is a compile error that names the missing piece; using one only in a signature keeps that function internal.

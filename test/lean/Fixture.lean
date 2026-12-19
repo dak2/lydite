@@ -888,6 +888,26 @@ def logs (a : Float) : List Float := [a.log, a.log2, a.log10, a.exp, a.exp2]
 def power (a b : Float) : List Float := [a.pow b, a ^ b, Float.atan2 a b]
 def mean (xs : Array Float) : Option Float := if xs.isEmpty then none else some (xs.foldl (· + ·) 0 / xs.size.toFloat)
 
+def packedScale (xs : Array Float) (k : Float) : Array Float × Array Float := Id.run do
+  let mut a := FloatArray.mk xs
+  let before := a
+  for i in [0:a.size] do
+    a := a.set! i (a.get! i * k)
+  a := a.push k
+  return (a.data, before.data)
+
+def packedSum (xs : FloatArray) : Float := xs.foldl (· + ·) 0
+
+def packedGrow (n : Nat) : Nat := Id.run do
+  let mut fa := FloatArray.empty
+  for i in [0:n] do
+    fa := FloatArray.mk (fa.data.push i.toFloat)
+  return fa.size
+
+def packedAt (xs : FloatArray) (i : Nat) : Float := xs.get! i
+
+def packedOf (n : Nat) : FloatArray := FloatArray.mk ((List.range n).toArray.map Nat.toFloat)
+
 structure Vec where
   x : Float
   y : Float
@@ -1351,7 +1371,7 @@ end Hashes
 
 namespace Unsupported
 
-def size (xs : Array Float) : Nat := (FloatArray.mk xs).size
+def size (xs : Array Float) : Nat := (xs.map Float.toFloat32).size
 def add' (a b : Nat) : Nat := a + b
 def «quote"d#{x}» (f : Nat → Nat) : Nat := f 1
 

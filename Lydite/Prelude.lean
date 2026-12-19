@@ -152,7 +152,8 @@ def byteArrayExterns : List Extern :=
     ext "lean_mk_empty_byte_array" "::String.new",
     ext "lean_byte_array_push" "+#1 << #2",
     ext "lean_byte_array_size" "#1.bytesize",
-    ext "lean_sarray_size" "#1.bytesize",
+    -- Not `bytesize` alone: a FloatArray is an Array of Floats.
+    ext "lean_sarray_size" "#1.is_a?(::String) ? #1.bytesize : #1.size",
     ext "lean_byte_array_uget" "#1.getbyte(#2)",
     ext "lean_byte_array_fget" "#1.getbyte(#2)",
     -- Not Lean's silent 0 when out of bounds: IndexError, as `xs[i]!` on an Array.
@@ -170,6 +171,21 @@ def byteArrayExterns : List Extern :=
     ext "lean_string_to_utf8" "#1.b",
     ext "lean_string_from_utf8_unchecked" utf8,
     ext "lean_string_validate_utf8" s!"{utf8}.valid_encoding? ? 1 : 0" ]
+
+-- Not packed doubles: an Array of Floats keeps Lean's in-place updates and needs no conversion at the boundary.
+def floatArrayExterns : List Extern :=
+  [ ext "lean_float_array_mk" "#1",
+    ext "lean_float_array_data" "#1",
+    ext "lean_mk_empty_float_array" "[]",
+    ext "lean_float_array_push" "Lydite.own(#1).push(#2)" [.own],
+    ext "lean_float_array_size" "#1.size",
+    ext "lean_float_array_uget" "#1[#2]",
+    ext "lean_float_array_fget" "#1[#2]",
+    -- Not Lean's silent 0.0 when out of bounds: IndexError, as `xs[i]!` on an Array.
+    ext "lean_float_array_get" "(#2 < #1.size && #1[#2]) || raise(::IndexError, ::Kernel.format(\"index %d outside of float array bounds: %d\", #2, #1.size))",
+    ext "lean_float_array_uset" "Lydite.set(#1, #2, #3)" [.own],
+    ext "lean_float_array_fset" "Lydite.set(#1, #2, #3)" [.own],
+    ext "lean_float_array_set" "#2 < #1.size ? Lydite.set(#1, #2, #3) : #1" [.own] ]
 
 -- Not `STDOUT`: `$stdout` is what Ruby code redirects, so Lean's output follows it.
 def ioExterns : List Extern :=
@@ -346,7 +362,7 @@ def externs : List Extern := [
   ext "lean_thunk_get_own" "#1.get" [.thunk],
   ext "lean_name_eq" "Lydite.name_eq(#1, #2) ? 1 : 0" [.nameEq]] ++ uintExterns "uint8" 8 ++ uintExterns "uint16" 16 ++ uintExterns "uint32" 32 ++
   -- Not the host's word size: output must not depend on where Lydite ran, so USize is always 64 bits.
-  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ ioExterns ++ taskExterns ++ fileExterns ++
+  uintExterns "uint64" 64 ++ uintExterns "usize" 64 ++ [ext "lean_system_platform_nbits" "64"] ++ floatExterns ++ byteArrayExterns ++ floatArrayExterns ++ ioExterns ++ taskExterns ++ fileExterns ++
   sintExterns "int8" 8 ++ sintExterns "int16" 16 ++ sintExterns "int32" 32 ++ sintExterns "int64" 64 ++ sintExterns "isize" 64
 
 def find? (c : String) : Option Extern := externs.find? (·.c == c)
