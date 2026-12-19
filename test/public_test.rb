@@ -395,6 +395,18 @@ class PublicTest < Minitest::Test
     assert_match "e must be a Fixture::Variants::Expr, got 1", error.message
   end
 
+  def test_inductive_with_one_constructor_keeps_its_module
+    rose = Fixture::Variants::Rose
+    tree = rose::Node.new(label: "a", kids: [Fixture.variants_rose_leaf("b"), rose::Node.new(label: "c", kids: [])])
+    assert_equal %w[a b c], Fixture.variants_rose_labels(tree)
+    assert_kind_of rose, tree
+    wrap = Fixture::Variants::Wrap
+    assert_equal wrap::Mk.new(n: 5), Fixture.variants_wrap_bump(wrap::Mk.new(n: 4))
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_includes rbs, "def self.variants_rose_labels: (Variants::Rose arg0) -> Array[String]"
+    assert_includes rbs, "attr_reader kids: Array[Variants::Rose]"
+  end
+
   def test_inductive_with_scalar_and_optional_fields
     event = Fixture::Variants::Event
     assert_equal "key 65 false", Fixture.variants_event_describe(event::Key.new(code: 65, shift: false))

@@ -782,6 +782,19 @@ structure Pair_Kind where
 
 def bothKinds (k : Pair.Kind) (s : Pair_Kind) : Nat := match k with | .one n => n + s.n | .none => s.n
 
+inductive Rose where
+  | node (label : String) (kids : List Rose)
+
+partial def Rose.labels : Rose → List String
+  | .node l ks => l :: ks.flatMap Rose.labels
+def Rose.leaf (s : String) : Rose := .node s []
+
+inductive Wrap where
+  | mk (n : Nat)
+
+def Wrap.bump : Wrap → Wrap
+  | .mk n => .mk (n + 1)
+
 end Variants
 
 namespace Errors
