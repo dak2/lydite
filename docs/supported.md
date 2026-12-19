@@ -48,6 +48,8 @@ Arrays and Strings are copied in both directions. A `Data` holds frozen copies o
 
 Beyond the public types, compiled code may use closures, `Thunk`, `Std.HashMap`, `Std.HashSet`, `Lean.Json` with derived `ToJson`/`FromJson`, `for` loops, `Id.run do` blocks, `IO.println`/`IO.print`/`IO.eprintln` and the standard streams (Ruby's `$stdout`, `$stderr`, `$stdin`), `IO.Ref`/`ST.Ref`, `runST`, `IO.monoMsNow`, files and directories (`IO.FS.readFile`, `writeFile`, `lines`, `Handle`, `withFile`, `readDir`, `createDir`, `removeFile`, `rename`, `metadata`, `pathExists`), `IO.getEnv`, `IO.currentDir`, `IO.sleep`, `IO.Process.exit`, `dbgTrace`, `try`/`catch`, `toString`, `s!"..."` and `panic!`.
 
+A runtime function that Lean itself defines with `@[export]` (such as the `Substring.Raw` ones behind `Name` printing) runs as that Lean definition.
+
 ## Differences from native Lean
 
 - `panic!` raises `<Module>::Lydite::Panic`; an out-of-bounds `xs[i]!` raises `IndexError`. Native Lean prints a message and continues with a default value. `ByteArray.get!` and `FloatArray.get!` raise `IndexError` too, where native Lean returns 0 without a message.

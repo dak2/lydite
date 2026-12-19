@@ -2,6 +2,7 @@ import Lean.Compiler.IR
 import Lydite.Prelude
 import Lydite.Helpers
 import Lydite.Public
+import Lydite.Collect
 
 open Lean IR
 
@@ -16,11 +17,6 @@ def argStr : Arg → String
   | .erased => "nil"
 
 def argsStr (ys : Array Arg) : String := ", ".intercalate (ys.map argStr).toList
-
-def externName (f : Name) (ext : ExternAttrData) : String :=
-  match getExternEntryFor ext `c with
-  | some (.standard _ n) => n
-  | _ => "lydite_" ++ f.mangle ""
 
 partial def jumpCounts : FnBody → Std.HashMap Nat Nat → Std.HashMap Nat Nat
   | .jmp j _, m => m.insert j.idx (m.getD j.idx 0 + 1)
