@@ -112,7 +112,9 @@ def nativeCases : List Case :=
   ([("", "", "k"), ("abc", "", "k"), ("aaaaa", "aa", "b"), ("hello world", "o", "\\0\\1"), ("日本語日本", "本", "#{x}"),
     ("a#{b}#{", "#{", "é"), ("ababab", "bab", ""), ("x", "xyz", "q"), ("abc", "abc", "abc")].map fun (s, p, r) =>
     ⟨``Text.replaced, [v s, v p, v r], v (Text.replaced s p r)⟩) ++
-  [⟨``Text.replacedLoud, [v "abcb", v "b", v "X"], v (Text.replacedLoud "abcb" "b" "X")⟩]
+  [⟨``Text.replacedLoud, [v "abcb", v "b", v "X"], v (Text.replacedLoud "abcb" "b" "X")⟩] ++
+  ([("", 0), ("abc", 1), ("aé日😀b", 0), ("aé日😀b", 1), ("日本", 1), ("😀😀", 2)].map fun (s, a) =>
+    ⟨``Text.charsAndStarts, [v s, v a], v (Text.charsAndStarts s a)⟩)
 
 def textCases : List Case := [
   ⟨``Text.upper, [v ""], v (Text.upper "")⟩,

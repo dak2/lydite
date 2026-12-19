@@ -452,7 +452,11 @@ def intrinsics : List Intrinsic := [
     helpers := [.splitOn] },
   -- Not Lean's loop: its three-state jump table per cell cost a third of list-heavy profiles.
   { decl := `List.reverseAux._redArg, ruby := "Lydite.reverse_onto(#1, #2)", helpers := [.reverseOnto],
-    consumes := true }]
+    consumes := true },
+  -- Not Lean's loop: it walks positions back from the end one call at a time.
+  { decl := `String.toListImpl, ruby := "Lydite.list_of(#1.codepoints)", helpers := [.listOf] },
+  -- Not Lean's four lead-byte masks: a valid UTF-8 String has a character start exactly where a byte is no continuation byte.
+  { decl := `String.Pos.Raw.isValidForSlice, ruby := "#2 < #1.objs[2] - #1.objs[1] ? (#1.objs[0].getbyte(#1.objs[1] + #2) & 0xC0 != 0x80 ? 1 : 0) : (#2 == #1.objs[2] - #1.objs[1] ? 1 : 0)" }]
 
 structure SpecIntrinsic where
   decl : Lean.Name
