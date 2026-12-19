@@ -624,6 +624,12 @@ class PublicTest < Minitest::Test
     assert_equal "no config\n6\n", out
   end
 
+  def test_interrupted_thunk_raises_again_instead_of_rerunning
+    require "timeout"
+    assert_raises(Timeout::Error) { Timeout.timeout(0.05) { Fixture.init_brittle(nil) } }
+    assert_match "interrupted earlier by Timeout::ExitException", assert_raises(RuntimeError) { Fixture.init_brittle(nil) }.message
+  end
+
   def test_initializer_runs_once_across_threads
     assert_equal [1] * 8, Array.new(8) { Thread.new { Fixture.init_use_slow(0) } }.map(&:value)
     assert_equal [[0, 1, 2, 3, 4, 1, 499999500000 % 7]] * 4, Array.new(4) { Thread.new { Fixture.init_forced(nil) } }.map(&:value)
