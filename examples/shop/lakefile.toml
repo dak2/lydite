@@ -1,0 +1,8 @@
+name = "shop"
+defaultTargets = ["Shop"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "Shop"
