@@ -18,19 +18,20 @@ class CompileTest < Minitest::Test
       out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Whole", "-o", dir, chdir: FIXTURE_DIR)
       out.force_encoding(Encoding::UTF_8)
       assert status.success?, out
-      assert_includes out, "6 public methods"
+      assert_includes out, "7 public methods"
       { "add'" => "cannot be a Ruby method name (`add'`)", "raise" => "would replace the module's `raise` method in Ruby",
         "sum_squares" => "`Fixture.Whole.sumSquares` already is the Ruby method `sum_squares`",
         "packed" => "unsupported externs: lean_float_array_mk", "twice" => "is not a public type yet",
         "Clash.sum" => "both become the Ruby field `foo_bar`", "chosen" => "it is noncomputable",
-        "unwrap" => "unsupported externs: lean_float_array_mk", "half'" => "cannot be a Ruby method name (`half'`)" }.each do |name, why|
+        "unwrap" => "unsupported externs: lean_float_array_mk", "half'" => "cannot be a Ruby method name (`half'`)",
+        "slowId" => "its code is `Fixture.Whole.fastId` (implemented_by)" }.each do |name, why|
         assert_match(/warning: `Fixture\.Whole\.#{Regexp.escape(name)}` gets no public method: .*#{Regexp.escape(why)}/, out)
       end
-      assert_equal 9, out.scan("warning:").size, out
+      assert_equal 10, out.scan("warning:").size, out
       require File.join(dir, "fixture/whole.rb")
       whole = Fixture::Whole
       ann = whole::Player.new(name: "ann", score: 3)
-      assert_equal %i[best describe half player_bump sum_squares visible], whole.instance_methods(false).grep_v(/\Al_|\Ainit_/).sort
+      assert_equal %i[best describe fast_id half player_bump sum_squares visible], whole.instance_methods(false).grep_v(/\Al_|\Ainit_/).sort
       assert_equal whole::Player.new(name: "ann", score: 5), whole.player_bump(ann, 2)
       assert_equal ann, whole.best([whole::Player.new(name: "bob", score: 1), ann])
       assert_equal 'ann: 3 { name := "ann", score := 3 }', whole.describe(ann)
@@ -198,6 +199,28 @@ class CompileTest < Minitest::Test
     assert status.success?, out
     assert_match "`Fixture.Aliases.hidden` gets no public method: result type `Fixture.Aliases.Opaque`", out
     assert_match "`Fixture.Aliases.takes` gets no public method: parameter `f` of type `Fixture.Aliases.Lookup`", out
+  end
+
+  def test_strict_fails_when_a_definition_gets_no_method
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Whole", "--strict", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus, out
+      assert_match "error: `Fixture.Whole.twice` gets no public method", out
+      refute_match "warning:", out
+      assert_empty Dir.children(dir)
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "--strict", "-o", dir, chdir: FIXTURE_DIR)
+      assert status.success?, out
+      assert File.exist?(File.join(dir, "fixture/nested.rb"))
+    end
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture", "Fixture.add", "Fixture.idv", "-o", dir, "--strict", chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus, out
+      assert_match "error: `Fixture.idv` gets no public method", out
+      assert_empty Dir.children(dir)
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "--stict", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 2, status.exitstatus, out
+      assert_match "usage:", out
+    end
   end
 
   def test_unknown_decl_fails

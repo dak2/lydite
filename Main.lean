@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR] [--strict]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -27,7 +27,8 @@ def initProjectSearchPath (mod : Name) : IO Unit := do
   let path ← lake #["env", "printenv", "LEAN_PATH"]
   initSearchPath sysroot (System.SearchPath.parse path)
 
-unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) : IO UInt32 := do
+unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false) :
+    IO UInt32 := do
   try initProjectSearchPath mod catch e => IO.eprintln s!"lydite: {e}"; return 1
   enableInitializersExecution
   let env ← try importModules #[{ module := mod }] {} (loadExts := true)
@@ -43,7 +44,12 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     let found ← (Lydite.moduleRoots mod).run'.toIO' ctx { env }
     roots := #[]
     for r in found do
-      if (IR.findEnvDecl env r).isNone then left := left.push (r, "it is noncomputable") else roots := roots.push r
+      if (IR.findEnvDecl env r).isSome then roots := roots.push r
+      else
+        let why := if isNoncomputable env r then "it is noncomputable"
+          else if let some impl := Compiler.getImplementedBy? env r then s!"its code is `{impl}` (implemented_by)"
+          else "it has no compiled code"
+        left := left.push (r, why)
   let accept env names := discard <| Lydite.collect env names >>= Lydite.checkExterns
   let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
     catch e => IO.eprintln s!"lydite: {e}"; return 1
@@ -54,22 +60,32 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
   | .ok (src, rbs) =>
+    let missing := left ++ api.skipped
+    -- Not writing a partial module: under `--strict` a caller relies on every definition being there.
+    if strict && !missing.isEmpty then
+      for (r, why) in missing do
+        IO.eprintln s!"lydite: error: `{r}` gets no public method: {why}"
+      return 1
     if let some dir := file.parent then IO.FS.createDirAll dir
     IO.FS.writeFile file src
     IO.FS.writeFile (file.withExtension "rbs") rbs
     IO.println s!"wrote {file} and {file.withExtension "rbs"}"
     if whole then IO.println s!"{api.fns.size} public methods"
-    for (r, why) in left ++ api.skipped do
+    for (r, why) in missing do
       IO.eprintln s!"lydite: warning: `{r}` gets no public method: {why}"
     return 0
 
 unsafe def main : List String → IO UInt32
   | "compile" :: args => do
+    let strict := args.contains "--strict"
+    let args := args.filter (· != "--strict")
     let (outDir, args) := match args.reverse with
       | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
       | _ => ("lydite_out", args)
     let mod :: roots := args | IO.eprintln usage; return 2
-    compile mod.toName (roots.toArray.map String.toName) outDir
+    -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
+    if (mod :: roots).any (·.startsWith "-") then IO.eprintln usage; return 2
+    compile mod.toName (roots.toArray.map String.toName) outDir strict
   | ["--version"] => do
     -- Not the version alone: a project on another Lean cannot be compiled, so say which one this is.
     IO.println s!"lydite {Lydite.version} (Lean {Lean.versionString})"

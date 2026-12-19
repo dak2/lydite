@@ -623,6 +623,9 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
     let some info := env.find? n | continue
     unless info matches .defnInfo _ | .opaqueInfo _ do continue
     if n.isInternalDetail || isPrivateName n || Meta.isInstanceCore env n || env.isProjectionFn n then continue
+    -- Not `syntax`/`notation` parsers or `initialize` refs: only Lean code uses them, so they are not left-out functions.
+    if info.type.isConstOf ``ParserDescr || info.type.isConstOf ``TrailingParserDescr then continue
+    if (getInitFnNameFor? env n).isSome && (info.type.isAppOf ``IO.Ref || info.type.isAppOf ``ST.Ref) then continue
     if ← Meta.forallTelescopeReducing info.type fun _ b => return b.isSort || (← Meta.isProp b) then continue
     let some range ← findDeclarationRanges? n | continue
     let pos := range.selectionRange.pos
