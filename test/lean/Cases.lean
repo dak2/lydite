@@ -498,6 +498,39 @@ def floatCases : List Case :=
   ⟨``Floats.packedScale, [v (#[1.5, -2.0] : Array Float), v (2.0 : Float)], v (Floats.packedScale #[1.5, -2.0] 2.0)⟩,
   ⟨``Floats.packedScale, [v (#[] : Array Float), v (3.0 : Float)], v (Floats.packedScale #[] 3.0)⟩]
 
+def singleSamples : List Float :=
+  [0.0, -0.0, 1.5, -2.25, 0.3, 1e21, 1e-45, 1e-40, 3.4e38, 3.4028235e38, 3.402823567797336e38, 3.4028235677973366e38, 1e39, 300.7, -3.0, 16777217.0,
+   2.5, 0.5, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0]
+
+def fusedSamples : List Float := [0.1, -3.0, 1.000244140625, 1e-30, 3e38, 1.401298464324817e-45, -0.0, 1.0 / 0.0, 0.0 / 0.0]
+
+def singleCases : List Case :=
+  singleSamples.flatMap (fun a => [
+    ⟨``Singles.show_, [v a], v (Singles.show_ a)⟩,
+    ⟨``Singles.bits, [v a], v (Singles.bits a)⟩,
+    ⟨``Singles.classify, [v a], v (Singles.classify a)⟩,
+    ⟨``Singles.toUInts, [v a], v (Singles.toUInts a)⟩,
+    ⟨``Singles.toInts, [v a], v (Singles.toInts a)⟩,
+    ⟨``Singles.literal, [v a], v (Singles.literal a)⟩,
+    ⟨``Singles.split, [v a], v (Singles.split a)⟩,
+    ⟨``Singles.whole, [v a], v (Singles.whole a)⟩,
+    ⟨``Singles.scale, [v a, v (3 : Int)], v (Singles.scale a 3)⟩,
+    ⟨``Singles.scale, [v a, v (-160 : Int)], v (Singles.scale a (-160))⟩,
+    ⟨``Singles.scale, [v a, v (100000 : Int)], v (Singles.scale a 100000)⟩]) ++
+  ((floatSamples ++ singleSamples).flatMap fun a => [2 ^ 31 - 1, 2 ^ 31, -(2 ^ 31), -(2 ^ 31) - 1, 2 ^ 40, -(2 ^ 40)].flatMap fun (e : Int) => [
+    ⟨``Floats.scale, [v a, v e], v (Floats.scale a e)⟩,
+    ⟨``Singles.scale, [v a, v e], v (Singles.scale a e)⟩]) ++
+  (singleSamples.flatMap fun a => singleSamples.flatMap fun b => [
+    ⟨``Singles.arith, [v a, v b], v (Singles.arith a b)⟩,
+    ⟨``Singles.cmp, [v a, v b], v (Singles.cmp a b)⟩,
+    ⟨``Singles.pick, [v a, v b], v (Singles.pick a b)⟩]) ++
+  (fusedSamples.flatMap fun a => fusedSamples.flatMap fun b => fusedSamples.map fun c =>
+    ⟨``Singles.fused, [v a, v b, v c], v (Singles.fused a b c)⟩) ++
+  ([0, 1, 255, 16777217, 2 ^ 31 + 1, 2 ^ 63 + 2 ^ 39 + 1, 2 ^ 64 - 1, 2 ^ 70 + 1].map fun n =>
+    ⟨``Singles.ofInts, [v n], v (Singles.ofInts n)⟩) ++
+  ([0, 1, 0x7f800000, 0xff800000, 0x7fc00001, 0x00000001, 0x80000000].map fun (u : UInt32) =>
+    ⟨``Singles.ofBits, [v u], v (Singles.ofBits u)⟩)
+
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
   ⟨``Maps.squares, [v ([] : List Nat)], v (Maps.squares ([] : List Nat))⟩,
@@ -1154,7 +1187,7 @@ def publicRoots : List Name :=
    ``Variants.firstQuit, ``Variants.Log.area,
    ``Errors.parse, ``Errors.checked, ``Errors.half, ``Errors.sumAll, ``Errors.flag, ``Errors.nested, ``Errors.badError,
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
-   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt,
+   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
    ``Files.roundTrip, ``Files.append, ``Files.info, ``Files.read, ``Files.readOr, ``Files.binary, ``Files.create, ``Files.tree, ``Files.env, ``Files.cwd, ``Files.joined, ``Files.nap, ``Files.misuse, ``Files.say, ``Files.quit, ``Fixture.sleep, ``Fixture.exit, ``Fixture.shadowed, ``Fixture.climb, ``Fixture.format,
@@ -1175,6 +1208,6 @@ def publicRoots : List Name :=
    ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"

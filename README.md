@@ -82,7 +82,7 @@ Without names, each definition written in the module becomes a snake_case method
 | Lean | Ruby |
 | --- | --- |
 | `Nat`, `Int`, `UInt8`..`UInt64`, `Int8`..`Int64`, `Fin n` | `Integer`, range-checked |
-| `Float`, `Bool`, `String`, `Char`, `Unit` | `Float`, `true`/`false`, `String`, one-character `String`, `nil` |
+| `Float`, `Float32`, `Bool`, `String`, `Char`, `Unit` | `Float`, `true`/`false`, `String`, one-character `String`, `nil` |
 | `ByteArray` | binary `String` |
 | `List α`, `Array α` | `Array`, copied on the way in and out |
 | `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out |

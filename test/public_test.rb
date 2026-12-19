@@ -824,6 +824,28 @@ class PublicTest < Minitest::Test
     assert_in_epsilon(-2.0, Fixture.floats_cube(-8.0), 1e-12)
   end
 
+  def test_float32_rounds_to_single_precision
+    single = ->(x) { [x].pack("f").unpack1("f") }
+    assert_equal single.(single.(single.(0.1) + single.(0.2)) / 2), Fixture.singles_mean([0.1, 0.2])
+    assert_equal single.(0.1), Fixture.singles_widen(0.1)
+    assert_equal Float::INFINITY, Fixture.singles_widen(1e39)
+    sample = Fixture::Singles::Sample.new(level: 0.1, gain: 1.0, channel: 3)
+    assert_equal sample.with(level: single.(single.(0.1) * single.(0.3)), gain: 2.0), Fixture.singles_sample_boost(sample, 0.3)
+    assert_equal 3.4028234663852886e38, Fixture.singles_widen(3.4028235e38)
+    assert_includes assert_raises(ArgumentError) { Fixture.singles_mean([1]) }.message, "xs[0] must be a Float (Float32), got 1"
+    assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.singles_mean: (Array[Float] xs) -> Float"
+  end
+
+  def test_float32_math_is_close_to_ruby
+    close = ->(want, got) { want.zip(got).each { |w, g| w.nan? ? assert_predicate(g, :nan?) : assert_in_epsilon(w, g, 1e-6) } }
+    x = 0.5
+    close.([Math.sin(x), Math.cos(x), Math.tan(x), Math.atan(x), Math.sinh(x), Math.cosh(x), Math.tanh(x), Math.asinh(x),
+            Math.exp(x), 2**x, Math.log(x), Math.log2(x), Math.log10(x), Math.asin(x), Math.acos(x), Float::NAN, Math.atanh(x)],
+           Fixture.singles_math(x))
+    close.([8.0, Math.atan2(2.0, 3.0)], Fixture.singles_power(2.0, 3.0))
+    close.([Float::NAN, Math.atan2(-8.0, 0.5)], Fixture.singles_power(-8.0, 0.5))
+  end
+
   def test_float_fields_are_scalars_in_a_data
     vec = Fixture::Floats::Vec.new(x: 3.0, y: 4.0, label: "v")
     assert_equal 5.0, Fixture.floats_vec_norm(vec)
