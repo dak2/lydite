@@ -228,7 +228,7 @@ def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) : De
       let args := (xs.map (varName ·.x)).toList
       let call := expandExternPattern i.ruby args
       -- Not left to the caller: the Lean code it replaces consumes its owned arguments.
-      let owned := xs.filter (fun p => p.ty.isObj && !p.borrow) |>.map fun p => s!"    Lydite.dec({varName p.x}) unless ::Integer === {varName p.x}\n"
+      let owned := xs.filter (fun p => !i.consumes && p.ty.isObj && !p.borrow) |>.map fun p => s!"    Lydite.dec({varName p.x}) unless ::Integer === {varName p.x}\n"
       unless owned.isEmpty do modify fun hs => if hs.contains .rc then hs else .rc :: hs
       let header := s!"  def {m}({paramList xs})\n"
       let dec := String.join owned.toList

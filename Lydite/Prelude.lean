@@ -435,6 +435,8 @@ structure Intrinsic where
   ruby : String
   guard : Option String := none
   helpers : List Helper := []
+  -- Not decremented after the call: the Ruby code takes over what it is given, as Lean's does.
+  consumes : Bool := false
 
 def intrinsics : List Intrinsic := [
   { decl := `String.Slice.isNat, ruby := "Lydite::NAT.match?(Lydite.slice_text(#1)) ? 1 : 0", helpers := [.sliceText] },
@@ -447,7 +449,10 @@ def intrinsics : List Intrinsic := [
   -- Not every call: from the start of a part, Lean's search restarts one character after a failed
   -- match, which finds the same leftmost separators as `byteindex`.
   { decl := `String.splitOnAux, ruby := "Lydite.split_on(#1, #2, #4)", guard := some "#5 == 0 && #3 == #4 && #6 == 0 && !#2.empty? && (#4 == #1.bytesize || #4 < #1.bytesize && #1.getbyte(#4) & 0xC0 != 0x80)",
-    helpers := [.splitOn] }]
+    helpers := [.splitOn] },
+  -- Not Lean's loop: its three-state jump table per cell cost a third of list-heavy profiles.
+  { decl := `List.reverseAux._redArg, ruby := "Lydite.reverse_onto(#1, #2)", helpers := [.reverseOnto],
+    consumes := true }]
 
 def findIntrinsic? (d : Lean.Name) : Option Intrinsic := intrinsics.find? (·.decl == d)
 

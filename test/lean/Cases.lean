@@ -106,6 +106,8 @@ def nativeCases : List Case :=
   ([("abc", 3), ("abc", 4), ("abc", 5), ("日本", 1), ("日本", 3)].map fun (s, i) =>
     ⟨``Text.splitStart, [v s, v "本", v i], v (Text.splitStart s "本" i)⟩) ++
   [⟨``Text.clash, [v 4], v (Text.clash 4)⟩] ++
+  ([[], ["a"], ["ab", "c", "日本"], (List.range 50).map toString].map fun xs =>
+    ⟨``Text.reversals, [v xs], v (Text.reversals xs)⟩) ++
   (["", " a , b ,c", ",,", "\t x\t,\ny "].map fun s => ⟨``Text.trimmedFields, [v s], v (Text.trimmedFields s)⟩)
 
 def textCases : List Case := [

@@ -4,7 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
-  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | nameEq
+  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once
   deriving BEq, Repr
 
@@ -17,7 +17,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .nameEq,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once]
 
 def deps : Helper → List Helper
@@ -33,6 +33,7 @@ def deps : Helper → List Helper
   | .fma => [.roundFloat]
   | .trimSlice => [.ctor, .rc]
   | .splitOn => [.listOf]
+  | .reverseOnto => [.rc]
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
@@ -397,6 +398,25 @@ def code : Helper → String
       end
       parts << s.byteslice(from, s.bytesize - from)
       list_of(parts)
+    end
+"
+  -- Not new cells for a list only it holds: like Lean, it turns those cells around in place.
+  | .reverseOnto => "    def reverse_onto(list, acc)
+      until ::Integer === list
+        rest = list.objs[1]
+        if list.rc == 1
+          list.objs[1] = acc
+          acc = list
+        else
+          head = list.objs[0]
+          inc(rest)
+          inc(head)
+          dec(list)
+          acc = Ctor.new(1, [head, acc])
+        end
+        list = rest
+      end
+      acc
     end
 "
   | .f32 => "    def f32(x) = [x.abs < 3.4028235677973366e38 ? x.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : x].pack(\"f\").unpack1(\"f\")
