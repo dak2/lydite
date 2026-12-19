@@ -156,6 +156,10 @@ class PublicTest < Minitest::Test
     assert_equal ["ab", "c"], rows
   end
 
+  def test_returned_arrays_carry_no_internal_state
+    Fixture.owned_sorted_both([3, 1, 2]).each { |xs| assert_empty xs.instance_variables }
+  end
+
   def test_string_map_is_linear
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     assert_equal "B" * 200_000, Fixture.owned_mapped("b" * 200_000)
