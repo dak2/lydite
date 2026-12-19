@@ -636,6 +636,16 @@ def rawNext (s : String) (i : Nat) : Nat := (String.Pos.Raw.next s ⟨i⟩).byte
 def rawPrev (s : String) (i : Nat) : Nat := (String.Pos.Raw.prev s ⟨i⟩).byteIdx
 def rawExtract (s : String) (b e : Nat) : String := String.Pos.Raw.extract s ⟨b⟩ ⟨e⟩
 def rawSet (s : String) (i : Nat) (c : Char) : String := String.Pos.Raw.set s ⟨i⟩ c
+
+open Substring.Raw.Internal in
+def rawSubstring (s : String) (n : Nat) : String :=
+  let ss := s.toRawSubstring
+  let d := drop ss n
+  let t := takeWhile d (· != ' ')
+  let e := extract ss ⟨1⟩ ⟨5⟩
+  s!"{Substring.Raw.Internal.toString d}|{Substring.Raw.Internal.toString t}|{Substring.Raw.Internal.toString e}|{front d}|{isEmpty d}|{all t Char.isAlpha}|{beq t e}|{get d ⟨1⟩}|{(prev d ⟨3⟩).byteIdx}"
+
+def escapedName (s : String) : String := ToString.toString (Lean.Name.mkStr (.mkStr .anonymous s) "x.y")
 def rawValid (s : String) (i : Nat) : Bool := String.Pos.Raw.isValid s ⟨i⟩
 
 end Text
