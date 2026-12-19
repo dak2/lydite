@@ -1321,6 +1321,7 @@ namespace Unsupported
 
 def size (xs : Array Float) : Nat := (FloatArray.mk xs).size
 def add' (a b : Nat) : Nat := a + b
+def «quote"d#{x}» (f : Nat → Nat) : Nat := f 1
 
 end Unsupported
 
