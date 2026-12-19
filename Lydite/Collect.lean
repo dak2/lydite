@@ -1,6 +1,7 @@
 import Lean.Compiler.IR
 import Lean.Compiler.ExportAttr
 import Lydite.Prelude
+import Lydite.Spec
 
 open Lean IR
 
@@ -42,9 +43,11 @@ def viaExport (env : Environment) (exports : Std.HashMap String Name) : Decl →
     return .fdecl f xs ty (.vdecl r ty (.fap g (xs.map (.var ·.x))) (.ret (.var r))) { maxJp := 0, maxVar := r.idx }
   | _ => none
 
-def collect (env : Environment) (roots : Array Name) : Except String (Array Decl) := do
+def collect (env : Environment) (roots : Array Name) (keys : NameMap Lean.Expr := {}) :
+    Except String (Array Decl × NameMap SpecCall) := do
   let mut seen : NameSet := {}
   let mut out : Array Decl := #[]
+  let mut specs : NameMap SpecCall := {}
   let mut todo := roots.toList
   let exports := exportTable env
   while true do
@@ -58,11 +61,14 @@ def collect (env : Environment) (roots : Array Name) : Except String (Array Decl
         | throw s!"no IR for `{n}`: is it a computable def in a built module?"
       let d := (viaExport env exports d).getD d
       out := out.push d
+      if let some c := specCall env keys n then
+        specs := specs.insert n c
+        continue
       -- Not following the IR body: Lean sets the value from the init function and leaves the body unreachable.
       if let some i := getInitFnNameFor? env n then
         todo := i :: ``IO.Error.toString :: todo
       else if let .fdecl (body := b) .. := d then
         todo := (calleesOf b #[]).toList ++ todo
-  return out
+  return (out, specs)
 
 end Lydite

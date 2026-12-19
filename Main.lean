@@ -50,12 +50,14 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
           else if let some impl := Compiler.getImplementedBy? env r then s!"its code is `{impl}` (implemented_by)"
           else "it has no compiled code"
         left := left.push (r, why)
-  let accept env names := discard <| Lydite.collect env names >>= Lydite.checkExterns
+  let keys ← Lydite.specKeys env
+  let accept env names := discard <| Lydite.collect env names keys >>= (Lydite.checkExterns ·.1)
   let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
     catch e => IO.eprintln s!"lydite: {e}"; return 1
   if whole then roots := api.fns.map (·.decl)
   let result := do
-    let src ← Lydite.collect env (roots ++ api.roots) >>= (Lydite.emitModule mod roots · api (Lean.getInitFnNameFor? env))
+    let (decls, specs) ← Lydite.collect env (roots ++ api.roots) keys
+    let src ← Lydite.emitModule mod roots decls api (Lean.getInitFnNameFor? env) specs
     return (src, Lydite.emitRbs api)
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
