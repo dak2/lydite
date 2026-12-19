@@ -613,6 +613,8 @@ namespace Text
 def numbers (s : String) : List Bool × Option Nat × Option Int × String :=
   ([s.toSlice.isNat, s.toSlice.isInt], s.toNat?, s.toInt?, s.trimAscii.copy)
 def splitBy (s sep : String) : List String := s.splitOn sep
+def reversals (xs : List String) : List String × List String × List (List String) :=
+  (xs.reverse, xs, [xs.reverse.reverse, (xs ++ xs).reverse, xs.filter (·.length > 1)])
 def splitFrom (s sep : String) (b i j : Nat) : List String := String.splitOnAux s sep ⟨b⟩ ⟨i⟩ ⟨j⟩ ["r"]
 def splitStart (s sep : String) (i : Nat) : List String := String.splitOnAux s sep ⟨i⟩ ⟨i⟩ 0 []
 def _root_.String.splitOnAux_lean (n : Nat) : Nat := n + 1
