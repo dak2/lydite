@@ -43,6 +43,8 @@ structure Ctx where
   loop : Bool
   inlined : Std.HashMap Nat (Array Param × FnBody)
   states : Std.HashMap Nat (Nat × Array Param)
+  -- Not counted: a number never has a holder count in Ruby.
+  numbers : Std.HashSet Nat := {}
 
 abbrev FnM := StateT (List Helper) (Except String)
 
@@ -89,7 +91,8 @@ def exprStr : IR.Expr → EmitM String
     return s!"Lydite::Closure.new(method(:{methodName c}), {d.params.size}, [{argsStr ys}])"
   | .ap x ys => do
     need .apply
-    return s!"Lydite.apply({varName x}, {argsStr ys})"
+    let n := if ys.size ≤ 2 then toString ys.size else ""
+    return s!"Lydite.apply{n}({varName x}, {argsStr ys})"
   -- Not `Lydite.shared?`: only a constructor is reset, and this check runs on every loop turn.
   | .isShared x => return s!"({varName x}.rc != 1 ? 1 : 0)"
 
@@ -130,10 +133,12 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b
   | .inc x n c _ b => do
+    if (← read).numbers.contains x.idx then return ← emitBody ind b
     need .rc
     let more := if n == 1 then "" else s!", {n}"
     return s!"{pad ind}Lydite.inc({varName x}{more}){skipScalar c x}\n" ++ (← emitBody ind b)
   | .dec x n c _ b => do
+    if (← read).numbers.contains x.idx then return ← emitBody ind b
     need .rc
     return String.join (List.replicate n s!"{pad ind}Lydite.dec({varName x}){skipScalar c x}\n") ++ (← emitBody ind b)
   | .del _ b => emitBody ind b
@@ -161,6 +166,25 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
 
 def paramList (xs : Array Param) : String := ", ".intercalate (xs.map (varName ·.x)).toList
 
+-- Not a type check per value: these externs always give a Ruby Integer.
+def numberExtern (n : String) : Bool :=
+  n.startsWith "lean_nat_" || n.startsWith "lean_int_" || n.endsWith "_to_nat" || n.endsWith "_to_int" ||
+    [`lean_string_length, `lean_string_utf8_byte_size, `lean_array_get_size, `lean_array_size].contains (.mkSimple n)
+
+partial def numbers (decls : Std.HashMap Name Decl) (b : FnBody) (s : Std.HashSet Nat := {}) : Std.HashSet Nat :=
+  match b with
+  | .vdecl x _ e b =>
+    let num := match e with
+      | .lit (.num _) => true
+      | .fap c _ => match decls.get? c with
+        | some (.extern f _ _ ext) => numberExtern (externName f ext)
+        | _ => false
+      | _ => false
+    numbers decls b (if num then s.insert x.idx else s)
+  | .jdecl _ _ v b => numbers decls b (numbers decls v s)
+  | .case _ _ _ alts => alts.foldl (fun s a => numbers decls a.body s) s
+  | b => if b.isTerminal then s else numbers decls b.body s
+
 def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
     FnM String := do
   let counts := jumpCounts body {}
@@ -174,7 +198,7 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
     -- Not inlining single-use join points beside shared ones: the inlined body could land after
     -- a `when` block that reads its variables, and Ruby resolves locals in text order.
     if shared then states := states.insert j.idx (k, ps) else inlined := inlined.insert j.idx (ps, v)
-  let ctx : Ctx := { decls, self := f, params := xs, loop, inlined, states }
+  let ctx : Ctx := { decls, self := f, params := xs, loop, inlined, states, numbers := numbers decls body }
   let run (ind : Nat) (b : FnBody) : FnM String := (emitBody ind b).run ctx
   let header := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
   if !loop then
