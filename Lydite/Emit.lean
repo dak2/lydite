@@ -199,6 +199,21 @@ def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) : De
       modify fun hs => [Helper.once, .persist].foldl (fun hs h => if hs.contains h then hs else h :: hs) hs
       -- Not `||=`: two threads could both run the initializer, and a `false` value would rerun it.
       return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.objs[0]) if r.tag == 1\n\n      @{m} = Lydite.persist(r.objs[0])\n    end\n  end\n"
+    if let some i := Prelude.findIntrinsic? f then
+      for h in i.helpers do modify fun hs => if hs.contains h then hs else h :: hs
+      let args := (xs.map (varName ·.x)).toList
+      let call := expandExternPattern i.ruby args
+      -- Not left to the caller: the Lean code it replaces consumes its owned arguments.
+      let owned := xs.filter (fun p => p.ty.isObj && !p.borrow) |>.map fun p => s!"    Lydite.dec({varName p.x}) unless ::Integer === {varName p.x}\n"
+      unless owned.isEmpty do modify fun hs => if hs.contains .rc then hs else .rc :: hs
+      let header := s!"  def {m}({paramList xs})\n"
+      let dec := String.join owned.toList
+      let native := if dec.isEmpty then s!"    {call}\n" else s!"    r = {call}\n{dec}    r\n"
+      let some g := i.guard | return header ++ native ++ "  end\n"
+      -- Not a plain suffix: mangling turns a declaration `x_lean` into `x__lean`, but never ends in `!`.
+      let lean := s!"{m}_lean!"
+      let fallback := s!"    return {lean}({", ".intercalate args}) unless {expandExternPattern g args}\n\n"
+      return header ++ fallback ++ native ++ "  end\n\n" ++ (← emitFn decls lean f xs body)
     if !xs.isEmpty then return ← emitFn decls m f xs body
     -- Not caching inside the init method: a `return` there would skip the store.
     modify fun hs => if hs.contains .persist then hs else .persist :: hs

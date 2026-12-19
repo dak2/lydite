@@ -610,6 +610,15 @@ end Owned
 
 namespace Text
 
+def numbers (s : String) : List Bool × Option Nat × Option Int × String :=
+  ([s.toSlice.isNat, s.toSlice.isInt], s.toNat?, s.toInt?, s.trimAscii.copy)
+def splitBy (s sep : String) : List String := s.splitOn sep
+def splitFrom (s sep : String) (b i j : Nat) : List String := String.splitOnAux s sep ⟨b⟩ ⟨i⟩ ⟨j⟩ ["r"]
+def splitStart (s sep : String) (i : Nat) : List String := String.splitOnAux s sep ⟨i⟩ ⟨i⟩ 0 []
+def _root_.String.splitOnAux_lean (n : Nat) : Nat := n + 1
+def clash (n : Nat) : Nat × List String := (String.splitOnAux_lean n, "a,b".splitOn ",")
+def trimmedFields (s : String) : List String := (s.splitOn ",").map (·.trimAscii.copy)
+
 def upper (s : String) : String := s.toUpper
 def capitalize (s : String) : String := s.capitalize
 def shout (s : String) : String := s.map fun c => if c == 'é' then 'E' else c.toUpper
