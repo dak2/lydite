@@ -126,10 +126,11 @@ def code : Helper → String
       when ::Array then return unless drop(x)
       else return
       end
-      work = [x]
-      until work.empty?
-        o = work.pop
-        (o.is_a?(Ctor) ? o.objs : o).each { |c| work << c if drop(c) }
+      # Not a work list up front: most freed values free nothing else, and the Array showed in profiles.
+      work = nil
+      while x
+        (Ctor === x ? x.objs : x).each { |c| (work ||= []) << c unless ::Integer === c || !drop(c) }
+        x = work&.pop
       end
     end
 
@@ -433,6 +434,23 @@ def code : Helper → String
       return f.fn.call(*all) if all.size == f.arity
 
       apply(f.fn.call(*all.first(f.arity)), *all.drop(f.arity))
+    end
+
+    # Not `apply` for an exact call: packing the arguments into new Arrays costs more than the call.
+    def apply1(f, a)
+      return apply(f, a) unless f.arity == f.fixed.size + 1
+      return f.fn.call(a) if f.fixed.empty?
+
+      f.fixed.each(&:freeze) if f.frozen?
+      f.fn.call(*f.fixed, a)
+    end
+
+    def apply2(f, a, b)
+      return apply(f, a, b) unless f.arity == f.fixed.size + 2
+      return f.fn.call(a, b) if f.fixed.empty?
+
+      f.fixed.each(&:freeze) if f.frozen?
+      f.fn.call(*f.fixed, a, b)
     end
 "
   | .stream => "    def stream(stream)
