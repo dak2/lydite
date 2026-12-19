@@ -877,7 +877,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
   out := out ++ s!"\n  private def encode_{id}(v)\n    c = {ctor}\n"
   for (k, e) in scalars do
-    out := out ++ s!"    c.scalars[{k}] = {e}\n"
+    out := out ++ s!"    c.scalars![{k}] = {e}\n"
   return out ++ "    c\n  end\n"
 
 def PubVariant.ruby' (v : PubVariant) : String :=
