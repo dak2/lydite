@@ -61,7 +61,13 @@ structure PubField where
   ty : PubType
   slot : Slot
   default : Option String := none
+  -- Not a field of its own in Ruby: a parent structure (`toNamed` from `extends`) lends its fields,
+  -- as Lean's `{ name := .., salary := .. }` does.
+  inherited : Array PubField := #[]
+  lean : Name := .anonymous
   deriving Inhabited
+
+def PubField.flat (f : PubField) : Array PubField := if f.inherited.isEmpty then #[f] else f.inherited
 
 structure PubStruct where
   decl : Name
@@ -542,22 +548,34 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
     unless !b.hasMacroScopes do return none
     let some fty ← pubType t | return none
     let name := snakeCase b.toString
-    unless isIdent name do throwError "`{decl}`: field `{b}` cannot be a Ruby name (`{name}`); rename it"
-    if let some (_, other) := leanNames.find? (·.1 == name) then
-      throwError "`{decl}`: fields `{other}` and `{b}` both become the Ruby field `{name}`"
-    if dataMethods.contains name then
-      throwError "`{decl}`: field `{b}` would replace Data's `{name}` method in Ruby; rename it"
-    leanNames := leanNames.push (name, b)
+    let env ← getEnv
+    let inherited ← match isSubobjectField? env n b, fty with
+      | some _, .struct pr => do
+        let some ps := (← get).structs.find? (·.ruby == pr) | pure #[]
+        if generic.isSome || ps.generic.isSome then pure #[] else
+        -- Not the parent's defaults alone: `extends` may give an inherited field another one.
+        ps.fields.flatMap (·.flat) |>.mapM fun (g : PubField) => do
+          match getEffectiveDefaultFnForField? env n g.lean with
+          | some d => return { g with default := ← (fieldDefault g.ty d).run' }
+          | none => return g
+      | _, _ => pure #[]
+    -- Not the subobject's own name: Ruby sees only the fields it lends.
+    for (rn, ln) in if inherited.isEmpty then #[(name, b)] else inherited.map fun g => (g.name, g.lean) do
+      unless isIdent rn do throwError "`{decl}`: field `{ln}` cannot be a Ruby name (`{rn}`); rename it"
+      if let some (_, other) := leanNames.find? (·.1 == rn) then
+        throwError "`{decl}`: fields `{other}` and `{ln}` both become the Ruby field `{rn}`"
+      if dataMethods.contains rn then
+        throwError "`{decl}`: field `{ln}` would replace Data's `{rn}` method in Ruby; rename it"
+      leanNames := leanNames.push (rn, ln)
     let slot ← if trivial then pure (.obj 0) else
       match slotOf layout.ctorInfo f with
       | some s => pure s
       | none => return none
     -- Not a default that reads other fields or type parameters: only a closed literal has a Ruby spelling.
-    let env ← getEnv
     let default ← match if variant.isNone then getEffectiveDefaultFnForField? env n b else none with
       | some d => (fieldDefault fty d).run'
       | none => pure none
-    fields := fields.push { name, ty := fty, slot, default }
+    fields := fields.push { name, ty := fty, slot, default, inherited, lean := b }
   unless path.all isConstName do throwError "`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
   if let some g := path.head?.filter generatedConsts.contains then
     throwError "`{n}` would clash with the generated `{g}` constant in Ruby; rename it"
@@ -565,6 +583,9 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   if let some other := (← get).structs.find? fun o => o.ruby == ruby && !sameClass then
     throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   unless sameClass do checkHelperName decl ruby
+  -- Not `toPos.n` in a message: Ruby callers know the inherited field as `n`.
+  let subs := fields.filter (fun (f : PubField) => !f.inherited.isEmpty) |>.map fun f => s!"{f.lean}."
+  conditions := conditions.map fun (c, prop, k) => (c, subs.foldl (fun p x => p.replace x "") prop, k)
   let s : PubStruct :=
     { decl, ruby, fields, trivial, tag := ci.cidx, variant, conditions,
       ident := (generic.map (·.1)).getD (structIdent ruby), generic := generic.map (·.2),
@@ -860,10 +881,16 @@ def PubType.hasCondition : PubType → Bool
 
 def PubField.keyword (f : PubField) : String := s!"{f.name}:{(f.default.map (" " ++ ·)).getD ""}"
 
+def PubStruct.flat (s : PubStruct) : Array PubField := s.fields.flatMap (·.flat)
+
+def PubField.parentNew (f : PubField) (v : String) : String :=
+  let r := match f.ty with | .struct r => r | _ => ""
+  s!"{r}.new({", ".intercalate (f.inherited.map fun g => s!"{g.name}: {v}{g.name}").toList})"
+
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
   let id := s.ident
-  let names := s.fields.map (·.name)
+  let names := s.flat.map (·.name)
   let mut out := ""
   let incl := match s.variant with | some v => s!"    include {v}\n" | none => ""
   if s.generic.isSome then
@@ -880,16 +907,23 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     out := if incl.isEmpty then s!"  {r} = ::Data.define\n" else s!"  {r} = ::Data.define do\n{incl}  end\n"
   else
     out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
-    out := out ++ s!"    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList})\n"
+    out := out ++ s!"    def initialize({", ".intercalate (s.flat.map PubField.keyword).toList})\n"
     for f in s.fields do
+      -- Not checking inherited fields here: the parent's `new` checks them and runs its conditions.
+      if !f.inherited.isEmpty then
+        -- Not the bare subobject name: a field of the structure may have it.
+        out := out ++ s!"      __{f.name} = {f.parentNew ""}\n" ++
+          String.join (f.inherited.map fun g => s!"      {g.name} = __{f.name}.{g.name}\n").toList
+        continue
       -- Not in the Data itself: a condition is a method of the module, where conversions are private.
       out := out ++ if f.ty.hasCondition then
         s!"      {rubyPath mod}.instance_exec do\n{f.ty.check mod f.name "        "}      end\n"
       else f.ty.check mod f.name "      "
     for (check, prop, arity) in s.conditions do
-      let args := ", ".intercalate ((s.fields.extract 0 arity).map fun f => f.ty.toLean f.name).toList
+      let args := ", ".intercalate ((s.fields.extract 0 arity).map fun f =>
+        f.ty.toLean (if f.inherited.isEmpty then f.name else s!"__{f.name}")).toList
       out := out ++ s!"      {rubyPath mod}.instance_exec do\n        raise ::ArgumentError, \"{r} must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({args}) == 1\n      end\n"
-    for f in s.fields do
+    for f in s.fields.filter (·.inherited.isEmpty) do
       let copy := f.ty.frozen f.name
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"
     out := out ++ "      super\n    end\n  end\n"
@@ -898,9 +932,10 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     | .scalar k => s!"c.scalars[{k}]"
   -- Not unfrozen in a parameterized structure: its `new` does not freeze, so the conversion does.
   let decoded (f : PubField) := if s.generic.isSome then f.ty.frozen (f.ty.ofLean (read f)) else f.ty.ofLean (read f)
-  let decodeArgs := ", ".intercalate (s.fields.map fun f => s!"{f.name}: {decoded f}").toList
+  let decodeArgs := ", ".intercalate (s.fields.map fun f =>
+    if f.inherited.isEmpty then s!"{f.name}: {decoded f}" else s!"**{decoded f}.to_h").toList
   out := out ++ s!"\n  private def decode_{id}(c) = {r}.new({decodeArgs})\n"
-  let field (f : PubField) := f.ty.toLean s!"v.{f.name}"
+  let field (f : PubField) := f.ty.toLean (if f.inherited.isEmpty then s!"v.{f.name}" else f.parentNew "v.")
   if s.trivial then
     return out ++ s!"\n  private def encode_{id}(v) = {field s.fields[0]!}\n"
   let objs := s.fields.filterMap fun f => match f.slot with | .obj i => some (i, field f) | _ => none
@@ -985,7 +1020,7 @@ def Api.ruby (a : Api) : String :=
 
 -- Not every default by position: Ruby fills positional arguments from the first field on.
 def PubStruct.optionalAt (s : PubStruct) (i : Nat) : String :=
-  if i + (s.fields.reverse.takeWhile (·.default.isSome)).size < s.fields.size then "" else "?"
+  if i + (s.flat.reverse.takeWhile (·.default.isSome)).size < s.flat.size then "" else "?"
 
 def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   if let some (params, types) := s.generic then
@@ -999,12 +1034,12 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
       s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n{ind}end\n"
   let mut out := s!"{ind}class {s.ruby} < ::Data\n"
   if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
-  for f in s.fields do
+  for f in s.flat do
     out := out ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
-  let pos := ", ".intercalate (s.fields.mapIdx fun i f => s!"{s.optionalAt i}{f.ty.rbs} {f.name}").toList
-  let kw := ", ".intercalate (s.fields.map fun f => s!"{if f.default.isSome then "?" else ""}{f.name}: {f.ty.rbs}").toList
+  let pos := ", ".intercalate (s.flat.mapIdx fun i f => s!"{s.optionalAt i}{f.ty.rbs} {f.name}").toList
+  let kw := ", ".intercalate (s.flat.map fun f => s!"{if f.default.isSome then "?" else ""}{f.name}: {f.ty.rbs}").toList
   out := out ++ s!"{ind}  def self.new: ({pos}) -> instance\n"
-  unless s.fields.isEmpty do
+  unless s.flat.isEmpty do
     out := out ++ s!"{ind}              | ({kw}) -> instance\n"
   return out ++ s!"{ind}end\n"
 

@@ -395,6 +395,23 @@ class PublicTest < Minitest::Test
     assert_match "e must be a Fixture::Variants::Expr, got 1", error.message
   end
 
+  def test_extended_structure_takes_its_parent_fields
+    staff = Fixture::Staff
+    ann = staff::Employee.new(name: "ann", salary: 1000)
+    assert_equal 7, ann.tag
+    assert_equal ann.with(salary: 1150), Fixture.staff_employee_raise(ann, 15)
+    boss = Fixture.staff_employee_promote(ann)
+    assert_equal staff::Manager.new(name: "ann", tag: 7, salary: 1000, reports: ["ann"], level: 2), boss
+    assert_equal ann, Fixture.staff_manager_demote(boss)
+    assert_equal staff::Counted.new(n: 2, label: "c"), Fixture.staff_counted_bump(staff::Counted.new(n: 1, label: "c"))
+    assert_includes assert_raises(ArgumentError) { staff::Counted.new(n: 0, label: "c") }.message, "Positive must satisfy n > 0"
+    assert_includes assert_raises(ArgumentError) { staff::Employee.new(name: 1, salary: 1) }.message, "name must be a valid UTF-8 String"
+    assert_equal 3, Fixture.staff_bounded_room(staff::Bounded.new(n: 2, cap: 5))
+    assert_includes assert_raises(ArgumentError) { staff::Bounded.new(n: 6, cap: 5) }.message, "Bounded must satisfy n ≤ cap"
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_includes rbs, "| (name: String, ?tag: Integer, salary: Integer, ?reports: Array[String], level: Integer) -> instance"
+  end
+
   def test_inductive_with_one_constructor_keeps_its_module
     rose = Fixture::Variants::Rose
     tree = rose::Node.new(label: "a", kids: [Fixture.variants_rose_leaf("b"), rose::Node.new(label: "c", kids: [])])
