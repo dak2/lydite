@@ -2,7 +2,7 @@ namespace Lydite
 
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
-  | ctor | tag | listOf | arrayOf | own | some | panic | error
+  | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | nameEq
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once
@@ -16,14 +16,16 @@ namespace Helper
 def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
 def all : List Helper :=
-  [.ctor, .tag, .listOf, .arrayOf, .own, .some, .panic, .error, .charStart, .charAt, .nextPos,
+  [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .nameEq,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once]
 
 def deps : Helper → List Helper
-  | .listOf => [.ctor]
+  | .listOf | .rc => [.ctor]
+  | .ref => [.persist]
+  | .own => [.rc, .arrayOf]
   | .apply => [.closure]
-  | .thunk => [.apply, .once]
+  | .thunk => [.apply, .once, .persist]
   | .stream => [.closure, .getLine]
   | .getLine => [.io]
   | .io | .nameEq => [.ctor]
@@ -31,14 +33,14 @@ def deps : Helper → List Helper
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
-  | .ctor | .tag | .closure | .arrayOf | .own | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .ref | .handle | .once => []
+  | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .copySlice | .handle | .once | .persist => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
   | .ctor => "    # Not a Data: IR may write fields of a constructor it owns.
     class Ctor
-      attr_accessor :tag
+      attr_accessor :tag, :rc
       # Not created on read: IR writes every scalar of a constructor before reading it.
       attr_reader :objs, :scalars
 
@@ -47,16 +49,19 @@ def code : Helper → String
         @objs = objs
         # Not an empty Hash here: most constructors have no scalars, and the allocation showed in profiles.
         @scalars = nil
-        @shared = false
+        @rc = 1
       end
 
       # Not really freezing: IR still writes the tag and scalars of a constructor it has shared.
+      # Not a separate flag: a count of 0 means shared for good, so `isShared` reads one field.
       def freeze
-        @shared = true
+        @rc = 0
         self
       end
 
-      def frozen? = @shared
+      def frozen? = @rc.zero?
+
+      def parts = objs
 
       def ==(other)
         other.is_a?(Ctor) && tag == other.tag && objs == other.objs && known_scalars == other.known_scalars
@@ -90,27 +95,145 @@ def code : Helper → String
       out
     end
 "
-  -- Not always copying: an Array that was never frozen has one owner, so it is updated in place.
-  -- Not `own(arr).tap { ... }` for set and swap: the block costs an allocation on every write in a loop.
-  | .own => "    def own(arr) = arr.frozen? ? arr.dup : arr
+  -- Not counting Strings, closures or thunks: freezing them still marks them shared for good.
+  -- Not a count on a frozen value: it is shared for good (a constant, or Ruby's own).
+  | .rc => "    def inc(x, n = 1)
+      case x
+      when Ctor
+        rc = x.rc
+        x.rc = rc + n unless rc.zero?
+      when ::Array
+        x.instance_variable_set(:@rc, (x.instance_variable_get(:@rc) || 1) + n) unless x.frozen?
+      when ::Integer, nil
+      else
+        x.freeze
+      end
+      x
+    end
 
+    # Not recursion when a count reaches zero: freeing a long list would overflow Ruby's stack.
+    def dec(x)
+      case x
+      when Ctor
+        rc = x.rc
+        return if rc.zero?
+        return x.rc = rc - 1 if rc > 1
+
+        x.rc = 0
+      when ::Array then return unless drop(x)
+      else return
+      end
+      work = [x]
+      until work.empty?
+        o = work.pop
+        (o.is_a?(Ctor) ? o.objs : o).each { |c| work << c if drop(c) }
+      end
+    end
+
+    def drop(x)
+      case x
+      when Ctor
+        rc = x.rc
+        return false if rc.zero?
+
+        x.rc = rc - 1
+        rc == 1
+      when ::Array
+        return false if x.frozen?
+
+        rc = (x.instance_variable_get(:@rc) || 1) - 1
+        x.instance_variable_set(:@rc, rc)
+        rc.zero?
+      else
+        false
+      end
+    end
+
+    def shared?(x)
+      case x
+      when Ctor then x.rc != 1
+      when ::Array then x.frozen? || (x.instance_variable_get(:@rc) || 1) > 1
+      else x.frozen?
+      end
+    end
+
+    # Not freezing a field of a constructor freed right after: the field has one owner again, so a String still grows in place.
+    def take(x, from) = from.rc == 1 && !(Ctor === x || ::Array === x) ? x : inc(x)
+
+    # Not frozen elements counted: a frozen container is shared for good, and so is what it holds.
+    def owned(e, arr) = arr.frozen? ? e.freeze : inc(e)
+"
+  -- Not `dup`: it would copy the count with the elements.
+  -- Not copying without counting the elements: both Arrays hold them until the old one is dropped.
+  -- Not `own(arr).tap { ... }` for set and swap: the block costs an allocation on every write in a loop.
+  | .own => "    def own(arr)
+      return arr unless shared?(arr)
+
+      out = ::Array.new(arr)
+      if arr.frozen?
+        out.each(&:freeze)
+      else
+        out.each { |e| inc(e) }
+        dec(arr)
+      end
+      out
+    end
+
+    # Not `own(arr)` first: most Arrays were never counted, and writes in a loop pay for the call.
     def set(arr, i, v)
-      arr = arr.dup if arr.frozen?
+      arr = own(arr) if arr.frozen? || arr.instance_variable_get(:@rc)
+      old = arr[i]
       arr[i] = v
+      dec(old) unless ::Integer === old
       arr
     end
 
     def set_checked(arr, i, v)
       arr.fetch(i)
-      arr = arr.dup if arr.frozen?
+      arr = own(arr) if arr.frozen? || arr.instance_variable_get(:@rc)
+      old = arr[i]
       arr[i] = v
+      dec(old) unless ::Integer === old
       arr
     end
 
     def swap(arr, i, j)
-      arr = arr.dup if arr.frozen?
+      arr = own(arr)
       arr[i], arr[j] = arr[j], arr[i]
       arr
+    end
+
+    def pop(arr)
+      arr = own(arr)
+      dec(arr.pop)
+      arr
+    end
+
+    # Not taking the elements over: a shared list still holds them.
+    def to_array(list)
+      out = array_of(list)
+      out.each { |e| inc(e) }
+      dec(list)
+      out
+    end
+"
+  -- Not a shallow freeze: a value every thread can reach must never have a count written, or two threads lose an update.
+  | .persist => "    def persist(x)
+      seen = {}.compare_by_identity
+      work = [x]
+      until work.empty?
+        o = work.pop
+        next if o.nil? || ::Integer === o || seen.key?(o)
+
+        seen[o] = true
+        if ::Array === o
+          work.concat(o)
+        elsif o.respond_to?(:parts)
+          work.concat(o.parts)
+        end
+        o.freeze
+      end
+      x
     end
 "
   | .some => "    def some(o) = o.is_a?(::Integer) ? nil : o.objs[0]
@@ -246,7 +369,9 @@ def code : Helper → String
       ::Float::NAN
     end
 "
-  | .closure => "    Closure = ::Struct.new(:fn, :arity, :fixed)
+  | .closure => "    Closure = ::Struct.new(:fn, :arity, :fixed) do
+      def parts = fixed
+    end
 "
   -- Not handing over captured values as owned: a shared closure is called again with the same ones.
   | .apply => "    def apply(f, *args)
@@ -346,14 +471,20 @@ def code : Helper → String
       # Not freezing: `freeze` marks a value as shared, and a shared reference is still written.
       def freeze = self
 
+      # Not leaving the value counted in a reference every thread can reach: two threads would lose updates of its counts.
+      def parts
+        @persist = true
+        [@value]
+      end
+
       def put(value)
-        @value = value
+        @value = @persist ? Lydite.persist(value) : value
         0
       end
 
       def swap(value)
         old = @value
-        @value = value
+        @value = @persist ? Lydite.persist(value) : value
         old
       end
     end
@@ -367,6 +498,14 @@ def code : Helper → String
 
       # Not freezing: `freeze` marks a value as shared, and the first `get` still stores the value.
       def freeze = self
+
+      # Not persisting a value not computed yet: `get` does it, once the thunk is known to be reachable from every thread.
+      def parts
+        @persist = true
+        @fn ? [] : [@value]
+      end
+
+      def keep(v) = @persist ? Lydite.persist(v) : v.freeze
 
       # Not running the function again after it raised: it may have changed its captures in place, so a rerun gives another value.
       # Not re-raising an interrupt such as Timeout's: outside its block it would end the thread.
@@ -387,7 +526,7 @@ def code : Helper → String
           fn = @fn
           begin
             # Not handing out the value as owned: every later `get` returns the same one.
-            @value = Lydite.apply(fn, 0).freeze
+            @value = keep(Lydite.apply(fn, 0))
             @fn = nil
           rescue ::Exception => e
             @fn = Thunk.poison(e) if @fn.equal?(fn)
@@ -397,7 +536,7 @@ def code : Helper → String
           ONCE.synchronize do
             if (fn = @fn)
               begin
-                @value = Lydite.apply(fn, 0).freeze
+                @value = keep(Lydite.apply(fn, 0))
                 @fn = nil
               rescue ::Exception => e
                 @fn = Thunk.poison(e) if @fn.equal?(fn)
