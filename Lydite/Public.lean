@@ -793,7 +793,8 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .option e, v =>
     let x := e.ofLean "e"
     s!"Lydite.some({v})" ++ if x == "e" then "" else s!"&.then \{ |e| {x} }"
-  | .array e, v => let x := e.ofLean "e"; if x == "e" then s!"{v}.dup" else s!"{v}.map \{ |e| {x} }"
+  -- Not `dup`: it would copy the internal holder count to the caller's Array.
+  | .array e, v => let x := e.ofLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   -- Not a silent `to_h`: keys distinct in Lean can be equal in Ruby (`0.0` and `-0.0` under a bitwise order).
   | .map k e _ g, v =>
     s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.objs[0]"}, {e.ofLean "t.objs[1]"}] }" ++
