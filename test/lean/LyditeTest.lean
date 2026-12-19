@@ -57,5 +57,6 @@ end JoinPoints
 #guard extern "lean_string_utf8_at_end" ["s", "i"] == some "i >= s.bytesize ? 1 : 0"
 #guard [Helper.nextPos, .charAt, .closure].all (Helper.close [.nextWhile]).contains
 #guard (Helper.close [.extract]).contains .charStart
+#guard (Helper.close [.thunk]).contains .once
 -- Not two free-standing numbers: the release tag is cut from lakefile.toml.
 #guard ((include_str "../../lakefile.toml").splitOn s!"version = \"{Lydite.version}\"").length == 2

@@ -23,7 +23,7 @@ def all : List Helper :=
 def deps : Helper → List Helper
   | .listOf => [.ctor]
   | .apply => [.closure]
-  | .thunk => [.apply]
+  | .thunk => [.apply, .once]
   | .stream => [.closure, .getLine]
   | .getLine => [.io]
   | .io | .nameEq => [.ctor]
@@ -338,10 +338,22 @@ def code : Helper → String
       def freeze = self
 
       def get
-        if @fn
-          # Not handing out the value as owned: every later `get` returns the same one.
+        return @value unless @fn
+
+        # Not handing out the value as owned: every later `get` returns the same one.
+        # Not `Lydite.once { ... }` when already locked: each nested thunk would add two stack frames.
+        if ONCE.owned?
           @value = Lydite.apply(@fn, 0).freeze
           @fn = nil
+        else
+          # Not unlocked: two threads would both run the function, and the second sees captures the first changed in place.
+          # Not a lock per thunk: a thunk may read an initializer that forces a thunk, and two locks taken in opposite orders deadlock.
+          ONCE.synchronize do
+            if (fn = @fn)
+              @value = Lydite.apply(fn, 0).freeze
+              @fn = nil
+            end
+          end
         end
         @value
       end

@@ -1339,6 +1339,12 @@ def useMode (n : Nat) : String := s!"{mode}{n}"
 initialize runs : IO.Ref Nat ← IO.mkRef 0
 initialize slow : Nat ← do IO.sleep 50; runs.modify (· + 1); runs.get
 def useSlow (n : Nat) : Nat := slow + n
+-- Not a literal array: the clock read keeps the compiler from folding it. Not a short fold: it must outlast Ruby's 100 ms thread slice.
+initialize lazyArr : Thunk (Array Nat) ← do
+  let n ← IO.monoMsNow
+  let a := Array.range (if n == 0 then 6 else 5)
+  pure (Thunk.mk fun _ => let b := a.push 1; b.push ((List.range 1000000).foldl (· + ·) 0 % 7))
+def forced (_ : Unit) : Array Nat := lazyArr.get
 initialize off : Bool ← do runs.modify (· + 10); return false
 def useOff (n : Nat) : Bool × Nat := (off, n)
 def runCount : IO Nat := runs.get
