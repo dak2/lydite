@@ -483,13 +483,16 @@ partial def pubStruct (n : Name) : PubM (Option PubStruct) := do
   pubCtor n c path trivial none
 
 -- Not one Data with optional fields: each constructor has its own fields, so each is its own class
--- under a module named after the type.
+-- under a module named after the type. Not a plain Data for one constructor either: an inductive that
+-- is not a structure (`Rose.node (kids : List Rose)`) keeps the module, as its other uses do.
 partial def pubVariant (n : Name) : PubM (Option String) := do
   if let some v := (← get).variants.find? (·.decl == n) then return some v.ruby
   let env ← getEnv
   let some (.inductInfo i) := env.find? n | return none
-  unless i.numParams == 0 && i.numIndices == 0 && i.ctors.length > 1 && i.type != .sort .zero do
+  unless i.numParams == 0 && i.numIndices == 0 && !i.ctors.isEmpty && i.type != .sort .zero do
     return none
+  unless i.ctors.length > 1 || !isStructure env n do return none
+  let trivial ← if i.ctors.length == 1 then pure (← Compiler.LCNF.hasTrivialImpureStructure? n).isSome else pure false
   let some path ← constPath n | return none
   let ruby := "::".intercalate path
   if let some other := (← get).variants.find? (·.ruby == ruby) then
@@ -500,7 +503,7 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
   let mut ctors := #[]
   for c in i.ctors do
     let .str _ short := c | return none
-    let some s ← pubCtor n c (path ++ [short.capitalize]) false (some ruby) | return none
+    let some s ← pubCtor n c (path ++ [short.capitalize]) trivial (some ruby) | return none
     ctors := ctors.push s.ruby
   modify fun a =>
     { a with variants := a.variants.map fun v => if v.decl == n then { v with ctors } else v }
@@ -917,7 +920,11 @@ def PubVariant.ruby' (v : PubVariant) : String :=
   let id := structIdent v.ruby
   let decode := String.join (v.ctors.mapIdx fun i c => s!"    when {i} then decode_{structIdent c}(c)\n").toList
   let encode := String.join (v.ctors.map fun c => s!"    when {c} then encode_{structIdent c}(v)\n").toList
-  s!"  private def decode_{id}(c)\n    case Lydite.tag(c)\n{decode}    end\n  end\n\n" ++
+  -- Not reading the tag of a lone constructor: Lean may hold it as its only field, with no tag.
+  let decode := match v.ctors with
+    | #[c] => s!"  private def decode_{id}(c) = decode_{structIdent c}(c)\n\n"
+    | _ => s!"  private def decode_{id}(c)\n    case Lydite.tag(c)\n{decode}    end\n  end\n\n"
+  decode ++
     -- Not trusting `is_a?`: a caller's own class can include the module without being a constructor.
     s!"  private def encode_{id}(v)\n    case v\n{encode}" ++
     s!"    else raise ::ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"

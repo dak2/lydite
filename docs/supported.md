@@ -33,7 +33,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `structure` | `Data` class | `class < Data` | each field |
 | `structure` with type parameters (`Box Nat`) | one `Data` class for every instance | `Box[Integer]` | each field, at the function that takes it |
 | inductive without fields | `Symbol` (`:red`) | `:red \| :green` | one of the names |
-| inductive with fields | module + a `Data` per constructor | `module`, `class < Data` | each field |
+| inductive with fields (one constructor too, unless it is a structure) | module + a `Data` per constructor | `module`, `class < Data` | each field |
 | `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
 | `IO α`, `EIO ε α`, `BaseIO α` (result only) | runs when the method is called and returns the `α`; an `IO.Error` raises `IOError` with Lean's message, an `ε` raises `<Module>::Lydite::Error` | `A` | |
 
