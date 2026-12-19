@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "rbs"
+require "timeout"
 require File.join(OUT_DIR, "fixture.rb")
 
 class PublicTest < Minitest::Test
@@ -154,6 +155,14 @@ class PublicTest < Minitest::Test
     rows = [+"ab", +"c"]
     assert_equal "abxabab!", Fixture.owned_element(rows)
     assert_equal ["ab", "c"], rows
+  end
+
+  def test_float_array_is_an_array_of_floats
+    assert_equal [0.0, 1.0, 2.0], Fixture.floats_packed_of(3)
+    assert_equal 4.5, Fixture.floats_packed_sum([1.5, 3.0])
+    assert_raises(ArgumentError) { Fixture.floats_packed_sum([1]) }
+    assert_raises(IndexError) { Fixture.floats_packed_at([1.0], 2**70) }
+    assert_equal 200_000, Timeout.timeout(10) { Fixture.floats_packed_grow(200_000) }
   end
 
   def test_returned_arrays_carry_no_internal_state

@@ -328,6 +328,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``Int [] => return some .int
   | .const ``String [] => return some .string
   | .const ``ByteArray [] => return some .bytes
+  -- Not a class of its own: inside generated code a FloatArray is already an Array of Floats.
+  | .const ``FloatArray [] => return some (.array .float)
   | .const ``Char [] => return some .char
   | .const ``UInt8 [] => return some (.uint "UInt8" 8)
   | .const ``UInt16 [] => return some (.uint "UInt16" 16)

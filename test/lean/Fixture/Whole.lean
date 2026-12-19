@@ -27,7 +27,7 @@ def sumSquares (n : Nat) : Nat := n * n
 
 def sum_squares (n : Nat) : Nat := n * n + 1
 
-def packed (xs : Array Float) : Nat := (FloatArray.mk xs).size
+def packed (xs : Array Float) : Nat := (xs.map Float.toFloat32).size
 
 def twice (f : Nat → Nat) (n : Nat) : Nat := f (f n)
 
@@ -39,7 +39,7 @@ def Clash.sum (c : Clash) : Nat := c.fooBar + c.foo_bar
 
 noncomputable def chosen : Nat := Classical.choice ⟨1⟩
 
-def Packed (n : Nat) : Prop := (FloatArray.mk #[n.toFloat]).size = 1
+def Packed (n : Nat) : Prop := (#[n.toFloat.toFloat32]).size = 1
 
 instance : DecidablePred Packed := fun n => inferInstanceAs (Decidable (_ = _))
 

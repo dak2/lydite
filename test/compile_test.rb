@@ -22,9 +22,9 @@ class CompileTest < Minitest::Test
       assert_includes out, "7 public methods"
       { "add'" => "cannot be a Ruby method name (`add'`)", "raise" => "would replace the module's `raise` method in Ruby",
         "sum_squares" => "`Fixture.Whole.sumSquares` already is the Ruby method `sum_squares`",
-        "packed" => "unsupported externs: lean_float_array_mk", "twice" => "is not a public type yet",
+        "packed" => "unsupported externs: lean_float_to_float32", "twice" => "is not a public type yet",
         "Clash.sum" => "both become the Ruby field `foo_bar`", "chosen" => "it is noncomputable",
-        "unwrap" => "unsupported externs: lean_float_array_mk", "half'" => "cannot be a Ruby method name (`half'`)",
+        "unwrap" => "unsupported externs: lean_float_to_float32", "half'" => "cannot be a Ruby method name (`half'`)",
         "slowId" => "its code is `Fixture.Whole.fastId` (implemented_by)" }.each do |name, why|
         assert_match(/warning: `Fixture\.Whole\.#{Regexp.escape(name)}` gets no public method: .*#{Regexp.escape(why)}/, out)
       end
@@ -93,7 +93,7 @@ class CompileTest < Minitest::Test
   def test_unsupported_extern_fails_with_its_name
     out, status = compile("Fixture.Unsupported.size")
     refute status.success?
-    assert_match "unsupported externs: lean_float_array_mk", out
+    assert_match "unsupported externs: lean_float_to_float32", out
   end
 
   def test_apply_under_exact_and_over

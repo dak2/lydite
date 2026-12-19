@@ -485,7 +485,9 @@ def floatCases : List Case :=
   ⟨``Floats.ofU64, [v (18446744073709551615 : UInt64)], v (Floats.ofU64 18446744073709551615)⟩,
   ⟨``Floats.ofBits, [v (4609434218613702656 : UInt64)], v (Floats.ofBits 4609434218613702656)⟩,
   ⟨``Floats.mean, [v (#[1.5, 2.5, 5.0] : Array Float)], v (Floats.mean #[1.5, 2.5, 5.0])⟩,
-  ⟨``Floats.mean, [v (#[] : Array Float)], v (Floats.mean #[])⟩]
+  ⟨``Floats.mean, [v (#[] : Array Float)], v (Floats.mean #[])⟩,
+  ⟨``Floats.packedScale, [v (#[1.5, -2.0] : Array Float), v (2.0 : Float)], v (Floats.packedScale #[1.5, -2.0] 2.0)⟩,
+  ⟨``Floats.packedScale, [v (#[] : Array Float), v (3.0 : Float)], v (Floats.packedScale #[] 3.0)⟩]
 
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
@@ -1143,7 +1145,7 @@ def publicRoots : List Name :=
    ``Variants.firstQuit, ``Variants.Log.area,
    ``Errors.parse, ``Errors.checked, ``Errors.half, ``Errors.sumAll, ``Errors.flag, ``Errors.nested, ``Errors.badError,
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
-   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve,
+   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
    ``Files.roundTrip, ``Files.append, ``Files.info, ``Files.read, ``Files.readOr, ``Files.binary, ``Files.create, ``Files.tree, ``Files.env, ``Files.cwd, ``Files.joined, ``Files.nap, ``Files.misuse, ``Files.say, ``Files.quit, ``Fixture.sleep, ``Fixture.exit, ``Fixture.shadowed, ``Fixture.climb, ``Fixture.format,
