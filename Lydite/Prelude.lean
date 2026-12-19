@@ -237,7 +237,7 @@ def floatArrayExterns : List Extern :=
   [ ext "lean_float_array_mk" "#1",
     ext "lean_float_array_data" "#1",
     ext "lean_mk_empty_float_array" "[]",
-    ext "lean_float_array_push" "Lydite.own(#1).push(#2)" [.own],
+    ext "lean_float_array_push" "Lydite.push(#1, #2)" [.own],
     ext "lean_float_array_size" "#1.size",
     ext "lean_float_array_uget" "#1[#2]",
     ext "lean_float_array_fget" "#1[#2]",
@@ -359,7 +359,7 @@ def externs : List Extern := [
   ext "lean_int_dec_nonneg" "#1 >= 0 ? 1 : 0",
   -- Not always copying on push: a frozen value is one that may be shared (see `inc` in Emit).
   ext "lean_mk_empty_array_with_capacity" "[]",
-  ext "lean_array_push" "Lydite.own(#1).push(#2)" [.own],
+  ext "lean_array_push" "Lydite.push(#1, #2)" [.own],
   -- Not moving the elements out: a copy of the Array may hold them too, so they leave it shared,
   -- as they do through `fget`.
   ext "lean_array_to_list" "Lydite.list_of(#1.each(&:freeze))" [.listOf],
