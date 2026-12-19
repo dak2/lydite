@@ -39,12 +39,14 @@ def code : Helper → String
   | .ctor => "    # Not a Data: IR may write fields of a constructor it owns.
     class Ctor
       attr_accessor :tag
+      # Not created on read: IR writes every scalar of a constructor before reading it.
       attr_reader :objs, :scalars
 
       def initialize(tag, objs)
         @tag = tag
         @objs = objs
-        @scalars = {}
+        # Not an empty Hash here: most constructors have no scalars, and the allocation showed in profiles.
+        @scalars = nil
         @shared = false
       end
 
@@ -57,13 +59,22 @@ def code : Helper → String
       def frozen? = @shared
 
       def ==(other)
-        other.is_a?(Ctor) && tag == other.tag && objs == other.objs && scalars == other.scalars
+        other.is_a?(Ctor) && tag == other.tag && objs == other.objs && known_scalars == other.known_scalars
       end
       alias eql? ==
 
-      def hash = [tag, objs, scalars].hash
+      def hash = [tag, objs, known_scalars].hash
 
-      def inspect = \"#<ctor #{tag} #{objs.inspect}#{scalars.empty? ? \"\" : \" #{scalars.inspect}\"}>\"
+      def scalars! = @scalars ||= {}
+
+      def inspect = \"#<ctor #{tag} #{objs.inspect}#{known_scalars.empty? ? \"\" : \" #{known_scalars.inspect}\"}>\"
+
+      EMPTY = {}.freeze
+      private_constant :EMPTY
+
+      protected
+
+      def known_scalars = @scalars || EMPTY
     end
 "
   | .tag => "    def tag(x) = x.is_a?(::Integer) ? x : x.tag
@@ -291,7 +302,7 @@ def code : Helper → String
         when ::Errno::ENOTEMPTY then [" ++ errorTag (.unsatisfiedConstraints 0 "") ++ ", [details]]
         else [" ++ errorTag (.otherError 0 "") ++ ", [details]]
         end
-      Ctor.new(tag, objs).tap { |c| c.scalars[objs.size * " ++ toString (scalarKey 1 0) ++ "] = e.errno }
+      Ctor.new(tag, objs).tap { |c| c.scalars![objs.size * " ++ toString (scalarKey 1 0) ++ "] = e.errno }
     end
 "
   | .handle => "    class Handle
@@ -316,11 +327,11 @@ def code : Helper → String
   | .metadata => "    def metadata(path, follow)
       io(path) do
         stat = follow ? ::File.stat(path) : ::File.lstat(path)
-        time = ->(t) { Ctor.new(0, [t.to_i]).tap { |c| c.scalars[" ++ toString (scalarKey 1 0) ++ "] = t.nsec } }
+        time = ->(t) { Ctor.new(0, [t.to_i]).tap { |c| c.scalars![" ++ toString (scalarKey 1 0) ++ "] = t.nsec } }
         Ctor.new(0, [time.(stat.atime), time.(stat.mtime)]).tap do |m|
-          m.scalars[" ++ toString (scalarKey 2 0) ++ "] = stat.size
-          m.scalars[" ++ toString (scalarKey 2 8) ++ "] = stat.nlink
-          m.scalars[" ++ toString (scalarKey 2 16) ++ "] = stat.directory? ? 0 : stat.file? ? 1 : stat.symlink? ? 2 : 3
+          m.scalars![" ++ toString (scalarKey 2 0) ++ "] = stat.size
+          m.scalars![" ++ toString (scalarKey 2 8) ++ "] = stat.nlink
+          m.scalars![" ++ toString (scalarKey 2 16) ++ "] = stat.directory? ? 0 : stat.file? ? 1 : stat.symlink? ? 2 : 3
         end
       end
     end

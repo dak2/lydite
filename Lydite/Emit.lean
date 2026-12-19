@@ -151,8 +151,8 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
     return assignParams ind xs ys ++ (← emitBody ind v)
   | .set x i y b => return s!"{pad ind}{varName x}.objs[{i}] = {argStr y}\n" ++ (← emitBody ind b)
   | .setTag x c b => return s!"{pad ind}{varName x}.tag = {c}\n" ++ (← emitBody ind b)
-  | .uset x i y b => return s!"{pad ind}{varName x}.scalars[{scalarKey i 0}] = {varName y}\n" ++ (← emitBody ind b)
-  | .sset x i o y _ b => return s!"{pad ind}{varName x}.scalars[{scalarKey i o}] = {varName y}\n" ++ (← emitBody ind b)
+  | .uset x i y b => return s!"{pad ind}{varName x}.scalars![{scalarKey i 0}] = {varName y}\n" ++ (← emitBody ind b)
+  | .sset x i o y _ b => return s!"{pad ind}{varName x}.scalars![{scalarKey i o}] = {varName y}\n" ++ (← emitBody ind b)
   | .unreachable => do
     return s!"{pad ind}raise {rubyStr s!"lydite: unreachable code in {(← read).self}"}\n"
 
