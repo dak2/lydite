@@ -942,6 +942,39 @@ def halve (a : Float) : Except String Float := if a.isNaN then .error "nan" else
 
 end Floats
 
+namespace Staff
+
+structure Named where
+  name : String
+  tag : Nat := 1
+
+structure Employee extends Named where
+  salary : Nat
+  tag := 7
+
+structure Manager extends Employee where
+  reports : List String := []
+  level : UInt8
+
+structure Positive where
+  n : Nat
+  pos : n > 0
+
+structure Counted extends Positive where
+  label : String
+
+structure Bounded extends Positive where
+  cap : Nat
+  within : n ≤ cap
+
+def Employee.raise (e : Employee) (pct : Nat) : Employee := { e with salary := e.salary * (100 + pct) / 100 }
+def Employee.promote (e : Employee) : Manager := { e with reports := [e.name], level := 2 }
+def Manager.demote (m : Manager) : Employee := m.toEmployee
+def Counted.bump (c : Counted) : Counted := { c with n := c.n + 1, pos := by omega }
+def Bounded.room (b : Bounded) : Nat := b.cap - b.n
+
+end Staff
+
 namespace Singles
 
 def f (a : Float) : Float32 := a.toFloat32
