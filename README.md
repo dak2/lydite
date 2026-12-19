@@ -91,7 +91,7 @@ Without names, each definition written in the module becomes a snake_case method
 | structure | `Data` class, nested like its namespace (`Shop.Account` is `Shop::Account`) |
 | inductive without fields | `Symbol` (`Color.red` is `:red`) |
 | other inductive | module with one `Data` class per constructor (`Shape.circle 2` is `Shape::Circle.new(r: 2)`; an unnamed field is `arg0`, `arg1`, ...) |
-| subtype or proof field with a decidable condition | the value, checked (`ArgumentError`) |
+| subtype, proof field or proof parameter with a decidable condition | the value, checked (`ArgumentError`) |
 | `Except ε α` result | the `α`, or raises `<Module>::Lydite::Error` whose `value` is the `ε` |
 | `IO α` result | runs when called; an `IO.Error` raises `IOError` |
 

@@ -957,6 +957,11 @@ def pred (n : PosNat) : Nat := n.val - 1
 def name (s : { s : String // s.length ≤ 3 ∧ s ≠ "" }) : String := s.val ++ "!"
 def sorted (xs : { xs : Array Nat // xs.size ≥ 2 }) : Nat := xs.val[0]! + xs.val[1]!
 def mk (n : Nat) : PosNat := ⟨n + 1, Nat.succ_pos n⟩
+def atIdx (xs : Array Nat) (i : Nat) (h : i < xs.size) : Nat := xs[i]
+def span (lo hi : Nat) (_ : lo ≤ hi) (k : Nat) : Nat := hi - lo + k
+def ratio (a b : Nat) (_ : b ≠ 0 := by decide) : Nat := a / b
+def firstOf (n : Nat) (h : n > 0) : Fin n := ⟨0, h⟩
+def noCheck (f : Nat → Nat) (_ : ∀ n, f n ≥ n) : Nat := f 0
 def total (ns : List PosNat) (extra : Option PosNat) : Nat := ns.foldl (· + ·.val) (extra.map (·.val) |>.getD 0)
 def both (a b : PosNat) : PosNat := ⟨a.val + b.val, Nat.add_pos_left a.property _⟩
 def Odd (n : Nat) : Prop := n % 2 = 1

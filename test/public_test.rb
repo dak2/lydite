@@ -500,6 +500,19 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_proof_parameter_is_checked_and_left_out
+    assert_equal 7, Fixture.proofs_at_idx([5, 6, 7], 2)
+    assert_equal 4, Fixture.proofs_span(2, 5, 1)
+    assert_equal 3, Fixture.proofs_ratio(7, 2)
+    { -> { Fixture.proofs_at_idx([5], 1) } => "arguments must satisfy i < xs.size",
+      -> { Fixture.proofs_span(5, 2, 0) } => "arguments must satisfy lo ≤ hi",
+      -> { Fixture.proofs_ratio(1, 0) } => "arguments must satisfy b ≠ 0" }.each do |call, message|
+      assert_includes assert_raises(ArgumentError, &call).message, message
+    end
+    refute_respond_to Fixture, :proofs_first_of
+    refute_respond_to Fixture, :proofs_no_check
+  end
+
   def test_subtype_condition_is_checked_at_the_entry
     assert_equal 4, Fixture.proofs_pred(5)
     assert_equal "abc!", Fixture.proofs_name("abc")
