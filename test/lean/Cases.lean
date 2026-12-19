@@ -94,6 +94,20 @@ def huge := 12345678901234567890123456789
 def hugeInt : Int := 12345678901234567890123456789
 
 -- Not one list: elaborating every case in a single literal runs out of heartbeats.
+def nativeCases : List Case :=
+  (["", "0", "05", "587", "1_000", "_1", "1_", "1__2", "-", "-0", "-5", "-_1", "-0_1", "+5", " 5", "5 ", "2-3", "0xff",
+    "١٢", "99999999999999999999999", "  héllo \n", " \t\r\n", "a\u000Bb ", "日本 語 "].map fun s =>
+    ⟨``Text.numbers, [v s], v (Text.numbers s)⟩) ++
+  ([("a,b,,c,", ","), ("", ","), (",", ","), ("ababacabac", "aba"), ("aaaa", "aa"), ("here is some text ", " "),
+    ("x", "xyz"), ("日本語日本", "本"), ("abc", ""), ("a--b---c", "--"), ("é,è", ","), ("aXbXc", "X")].map fun (s, p) =>
+    ⟨``Text.splitBy, [v s, v p], v (Text.splitBy s p)⟩) ++
+  ([(0, 0, 0), (2, 2, 0), (0, 1, 1), (1, 3, 1)].map fun (b, i, j) =>
+    ⟨``Text.splitFrom, [v "abab,ab", v "ab", v b, v i, v j], v (Text.splitFrom "abab,ab" "ab" b i j)⟩) ++
+  ([("abc", 3), ("abc", 4), ("abc", 5), ("日本", 1), ("日本", 3)].map fun (s, i) =>
+    ⟨``Text.splitStart, [v s, v "本", v i], v (Text.splitStart s "本" i)⟩) ++
+  [⟨``Text.clash, [v 4], v (Text.clash 4)⟩] ++
+  (["", " a , b ,c", ",,", "\t x\t,\ny "].map fun s => ⟨``Text.trimmedFields, [v s], v (Text.trimmedFields s)⟩)
+
 def textCases : List Case := [
   ⟨``Text.upper, [v ""], v (Text.upper "")⟩,
   ⟨``Text.upper, [v "a"], v (Text.upper "a")⟩,
@@ -1208,6 +1222,6 @@ def publicRoots : List Name :=
    ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"

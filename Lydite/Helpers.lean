@@ -4,7 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
-  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | nameEq
+  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | nameEq
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once
   deriving BEq, Repr
 
@@ -17,7 +17,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .nameEq,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .nameEq,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once]
 
 def deps : Helper → List Helper
@@ -31,11 +31,13 @@ def deps : Helper → List Helper
   | .io | .nameEq => [.ctor]
   | .metadata => [.io]
   | .fma => [.roundFloat]
+  | .trimSlice => [.ctor, .rc]
+  | .splitOn => [.listOf]
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .copySlice | .handle | .once | .persist => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -371,6 +373,31 @@ def code : Helper → String
     end
 "
   -- Not `pack` alone: it sends anything above the largest single to infinity, where C rounds to nearest.
+  | .sliceText => "    NAT = /\\A[0-9]+(?:_[0-9]+)*\\z/
+    INT = /\\A-?[0-9]+(?:_[0-9]+)*\\z/
+
+    def slice_text(s) = s.objs[0].byteslice(s.objs[1], s.objs[2] - s.objs[1])
+"
+  -- Not `strip`: Lean trims only space, tab, CR and LF.
+  | .trimSlice => "    def trim_slice(s)
+      str, a, b = s.objs
+      a += 1 while a < b && TRIMMED.include?(str.getbyte(a))
+      b -= 1 while b > a && TRIMMED.include?(str.getbyte(b - 1))
+      Ctor.new(0, [inc(str), a, b])
+    end
+
+    TRIMMED = [32, 9, 13, 10].freeze
+"
+  | .splitOn => "    def split_on(s, sep, from)
+      parts = []
+      while (k = s.byteindex(sep, from))
+        parts << s.byteslice(from, k - from)
+        from = k + sep.bytesize
+      end
+      parts << s.byteslice(from, s.bytesize - from)
+      list_of(parts)
+    end
+"
   | .f32 => "    def f32(x) = [x.abs < 3.4028235677973366e38 ? x.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : x].pack(\"f\").unpack1(\"f\")
 "
   -- Not `Rational#to_f`: a single-precision result rounded through a double can land one step off.
