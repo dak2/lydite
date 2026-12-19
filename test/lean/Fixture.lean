@@ -627,6 +627,9 @@ section
 local instance (priority := high) : String.ToSlice String := ⟨fun s => (s ++ "!").toSlice⟩
 def replacedLoud (s p r : String) : String := s.replace p r
 end
+def charsAndStarts (s : String) (a : Nat) : List Char × List Bool :=
+  let sl := (s.toSlice.drop a)
+  (s.toList, (List.range (sl.utf8ByteSize + 2)).map fun i => String.Pos.Raw.isValidForSlice sl ⟨i⟩)
 
 def upper (s : String) : String := s.toUpper
 def capitalize (s : String) : String := s.capitalize
