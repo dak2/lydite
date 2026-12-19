@@ -293,6 +293,24 @@ class CompileTest < Minitest::Test
     assert_equal 17_984, Timeout.timeout(20) { Fixture.l_Fixture_Owned_sieve(200_000).size }
   end
 
+  def test_a_string_taken_out_of_a_freed_constructor_grows_in_place
+    require File.join(OUT_DIR, "fixture.rb")
+    assert_equal 400_000, Timeout.timeout(10) { Fixture.l_Fixture_Owned_unwrapped(400_000) }
+  end
+
+  def test_a_constant_is_frozen_all_the_way_down
+    require File.join(OUT_DIR, "fixture.rb")
+    row = Fixture.l_Fixture_Owned_tableRow(1)
+    assert_predicate row, :frozen?
+    assert_predicate row.objs[0], :frozen?
+    assert_predicate row.objs[1].objs[0], :frozen?
+  end
+
+  def test_an_array_lent_out_once_is_updated_in_place_again
+    require File.join(OUT_DIR, "fixture.rb")
+    assert_equal 19_999_800_000, Timeout.timeout(10) { Fixture.l_Fixture_Owned_peeked(400_000) }
+  end
+
   def test_tail_call_runs_in_constant_stack
     require File.join(OUT_DIR, "fixture.rb")
     assert_equal 500_000_500_000, Fixture.l_Fixture_sumTo(1_000_000, 0)

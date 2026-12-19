@@ -367,6 +367,10 @@ def ownedCases : List Case := [
   ⟨``Owned.growTwice, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.growTwice (#[1], 2))⟩,
   ⟨``Owned.relisted, [v 7], v (Owned.relisted 7)⟩,
   ⟨``Owned.sieve, [v 60], v (Owned.sieve 60)⟩,
+  ⟨``Owned.peeked, [v 9], v (Owned.peeked 9)⟩,
+  ⟨``Owned.fromList, [v 7], v (Owned.fromList 7)⟩,
+  ⟨``Owned.unwrapped, [v 5], v (Owned.unwrapped 5)⟩,
+  ⟨``Owned.tableRow, [v 2], v (Owned.tableRow 2)⟩,
   ⟨``Owned.sortedBoth, [v (#[5, 3, 9, 1, 3, 0] : Array Nat)], v (Owned.sortedBoth #[5, 3, 9, 1, 3, 0])⟩,
   ⟨``Owned.rows, [v 3], v (Owned.rows 3)⟩
 ]

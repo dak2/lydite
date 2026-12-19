@@ -94,8 +94,8 @@ def exprStr : IR.Expr → EmitM String
   | .ap x ys => do
     need .apply
     return s!"Lydite.apply({varName x}, {argsStr ys})"
-  -- Not a reference count: a constructor is shared once `inc` has marked it, and stays so.
-  | .isShared x => return s!"({varName x}.frozen? ? 1 : 0)"
+  -- Not `Lydite.shared?`: only a constructor is reset, and this check runs on every loop turn.
+  | .isShared x => return s!"({varName x}.rc != 1 ? 1 : 0)"
 
 def pad (ind : Nat) : String := "".pushn ' ' ind
 
@@ -105,6 +105,10 @@ def assignParams (ind : Nat) (xs : Array Param) (ys : Array Arg) : String :=
 
 def retStr (ind : Nat) (v : String) : EmitM String := do
   return if (← read).loop then s!"{pad ind}return {v}\n" else s!"{pad ind}{v}\n"
+
+-- Not a call for a small number: IR marks a value that may be one, and loops count with them.
+def skipScalar (mayBeScalar : Bool) (x : VarId) : String :=
+  if mayBeScalar then s!" unless ::Integer === {varName x}" else ""
 
 -- Not any later `dec`: between the projection and the `dec` nothing else may see the constructor.
 partial def dropsNext (p : VarId) : FnBody → Bool
@@ -121,19 +125,22 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
       return assignParams ind ctx.params ys ++ restart ++ s!"{pad ind}next\n"
     if r == x then return ← retStr ind (← callStr c ys)
     return s!"{pad ind}{varName x} = {← callStr c ys}\n" ++ (← retStr ind (varName r))
-  -- Not marking a field taken out of a constructor that is dropped right after: unless the
-  -- constructor is shared, the field then has one owner again, as its count has in Lean.
-  | .vdecl x _ (.proj i p) (.inc y n _ _ b) => do
-    let field := s!"{pad ind}{varName x} = {varName p}.objs[{i}]\n"
-    if x == y && n == 1 && dropsNext p b then
-      return field ++ s!"{pad ind}{varName x}.freeze if {varName p}.frozen?\n" ++ (← emitBody ind b)
-    return field ++ s!"{pad ind}{varName y}.freeze\n" ++ (← emitBody ind b)
+  | .vdecl x _ (.proj i p) (.inc y 1 c q b) => do
+    if x == y && dropsNext p b then
+      need .rc
+      return s!"{pad ind}{varName x} = Lydite.take({varName p}.objs[{i}], {varName p})\n" ++ (← emitBody ind b)
+    return s!"{pad ind}{varName x} = {← exprStr (.proj i p)}\n" ++ (← emitBody ind (.inc y 1 c q b))
   | .vdecl x _ e b => do
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b
-  -- Not counting references: freezing marks a value that may be shared, so `push` copies it.
-  | .inc x _ _ _ b => return s!"{pad ind}{varName x}.freeze\n" ++ (← emitBody ind b)
-  | .dec _ _ _ _ b | .del _ b => emitBody ind b
+  | .inc x n c _ b => do
+    need .rc
+    let more := if n == 1 then "" else s!", {n}"
+    return s!"{pad ind}Lydite.inc({varName x}{more}){skipScalar c x}\n" ++ (← emitBody ind b)
+  | .dec x n c _ b => do
+    need .rc
+    return String.join (List.replicate n s!"{pad ind}Lydite.dec({varName x}){skipScalar c x}\n") ++ (← emitBody ind b)
+  | .del _ b => emitBody ind b
   | .case _ x ty alts => do
     let scrut ← if ty.isScalar then pure (varName x) else do need .tag; pure s!"Lydite.tag({varName x})"
     let mut out := s!"{pad ind}case {scrut}\n"
@@ -193,12 +200,13 @@ def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) : De
     let m := methodName f
     -- Not at load: a failing initializer would break `require`; it runs on first use instead.
     if let some i := inits f then
-      modify fun hs => if hs.contains .once then hs else .once :: hs
+      modify fun hs => [Helper.once, .persist].foldl (fun hs h => if hs.contains h then hs else h :: hs) hs
       -- Not `||=`: two threads could both run the initializer, and a `false` value would rerun it.
-      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.objs[0]) if r.tag == 1\n\n      @{m} = r.objs[0].freeze\n    end\n  end\n"
+      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.objs[0]) if r.tag == 1\n\n      @{m} = Lydite.persist(r.objs[0])\n    end\n  end\n"
     if !xs.isEmpty then return ← emitFn decls m f xs body
     -- Not caching inside the init method: a `return` there would skip the store.
-    return s!"  def {m}\n    @{m} ||= init_{m}.freeze\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
+    modify fun hs => if hs.contains .persist then hs else .persist :: hs
+    return s!"  def {m}\n    @{m} ||= Lydite.persist(init_{m})\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
 
 def checkExterns (decls : Array Decl) : Except String Unit := do
   let missing := decls.filterMap fun

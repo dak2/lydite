@@ -561,6 +561,38 @@ def sieve (n : Nat) : Array Nat := Id.run do
         j := j + i
   return found
 
+def table : Array (List (Array Nat)) := (List.range 3).toArray.map fun i => [#[i], #[i + 1]]
+
+def tableRow (i : Nat) : List (Array Nat) := table[i]!
+
+@[noinline] def keep (r : Array Nat) : Array Nat := r
+
+@[noinline] def listed (n : Nat) : List (Array Nat) := [#[n]]
+
+@[noinline] def arrayed (l : List (Array Nat)) : Array (Array Nat) := l.toArray
+
+def fromList (n : Nat) : List (Array Nat) × Array (Array Nat) :=
+  let l := listed n
+  (l, (arrayed l).modify 0 (·.push 5))
+
+@[noinline] def wrapped (s : String) : Option String := some s
+
+def unwrapped (n : Nat) : Nat := Id.run do
+  let mut s := ""
+  for _ in [0:n] do
+    match wrapped s with
+    | some t => s := t ++ "x"
+    | none => pure ()
+  return s.length
+
+def peeked (n : Nat) : Nat := Id.run do
+  let mut rows : Array (Array Nat) := Array.replicate 4 #[]
+  let mut seen := 0
+  for i in [0:n] do
+    seen := seen + (keep rows[i % 4]!).size
+    rows := rows.modify (i % 4) (·.push i)
+  return seen
+
 def relisted (n : Nat) : List (Array Nat) × List (Array Nat) :=
   let xs := (List.range 4).map fun i => #[i, n]
   (xs, (Array.mk xs).toList.map (·.push 0))
