@@ -104,6 +104,8 @@ structure PubFn where
   -- Not part of `result`: Ruby reports a failure by raising, so `Except ε α` returns α or raises ε.
   error : Option PubType := none
   effect : Effect := .pure
+  -- Not parameters in Ruby: each proof is checked from the data parameters before it, and Lean gets `nil`.
+  proofs : Array (Nat × Name × String × Nat) := #[]
 
 structure Api where
   mod : Name
@@ -635,12 +637,36 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
     found := found.push (pos, n)
   return (found.qsort fun a b => a.1.lt b.1).map (·.2)
 
+-- Not the proofs themselves: Ruby has none to give. Each proof parameter leaves the type, with its
+-- position and condition, unless a later type mentions it.
+def stripProofs (ty : Expr) : MetaM (Option (Expr × Array (Nat × Option (Expr × String × Nat)))) :=
+  Meta.forallTelescope ty fun xs body => do
+    let mut data := #[]
+    let mut proofs := #[]
+    for x in xs, i in [0:xs.size] do
+      let t := (← Meta.inferType x).cleanupAnnotations
+      if ← Meta.isProp t then
+        let fn ← try checkFn t data catch _ => pure none
+        let text ← propText t
+        proofs := proofs.push (i, fn.map (·, text, data.size))
+      else
+        data := data.push x
+    if proofs.isEmpty then return none
+    let stripped ← Meta.mkForallFVars data body
+    return if stripped.hasFVar then none else some (stripped, proofs)
+
 -- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
 def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option String) := do
   let reject (why : MessageData) : PubM (Option String) := do
     unless lenient do throwError "`{r}` {why}; rename it"
     return some (← why.toString)
-  let (params, result, error, effect) ← match ← signature (dropDependentDefaults info.type) with
+  let (ty, proofs) := (← (stripProofs info.type).run').getD (info.type, #[])
+  let mut checks := #[]
+  for (i, cond) in proofs do
+    let some (value, prop, arity) := cond | return some s!"a proof parameter cannot be checked (no Decidable instance, or it mentions another proof)"
+    let some check ← addCheck value value | return some s!"the condition `{prop}` did not compile"
+    checks := checks.push (i, check, prop, arity)
+  let (params, result, error, effect) ← match ← signature (dropDependentDefaults ty) with
     | .ok sig => pure sig
     | .error why => return some why
   let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
@@ -650,7 +676,7 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option S
   if let some other := (← get).fns.find? (·.name == name) then
     unless lenient do throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
     return some s!"`{other.decl}` already is the Ruby method `{name}`"
-  modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect } }
+  modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect, proofs := checks } }
   return none
 
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
@@ -902,9 +928,13 @@ def Api.helpers (a : Api) : List Helper :=
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
+  let lean := f.params.map fun p => p.ty.toLean p.name
+  let checks := f.proofs.foldl (init := checks) fun out (_, check, prop, arity) =>
+    out ++ s!"    raise ::ArgumentError, \"arguments must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({", ".intercalate (lean.extract 0 arity).toList}) == 1\n"
+  let args := f.proofs.foldl (init := lean) fun as (i, _) => as.insertIdxIfInBounds i "nil"
   -- Not without the world: an `IO` function takes it as its last argument.
   let world := if f.effect == .pure then #[] else #["nil"]
-  let call := s!"{f.decl.mangle}({", ".intercalate (f.params.map (fun p => p.ty.toLean p.name) ++ world).toList})"
+  let call := s!"{f.decl.mangle}({", ".intercalate (args ++ world).toList})"
   let unit (v : String) := if f.result matches .unit then "nil" else f.result.ofLean v
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
   let body := match f.effect, f.error with
