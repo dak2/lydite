@@ -184,9 +184,11 @@ def code : Helper → String
       out
     end
 
-    # Not `own(arr)` first: most Arrays were never counted, and writes in a loop pay for the call.
+    # Not `own(arr)` first: most Arrays have one holder, and writes in a loop pay for the call.
+    def push(arr, x) = (arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1 ? own(arr) : arr).push(x)
+
     def set(arr, i, v)
-      arr = own(arr) if arr.frozen? || arr.instance_variable_get(:@rc)
+      arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
       old = arr[i]
       arr[i] = v
       dec(old) unless ::Integer === old
@@ -195,7 +197,7 @@ def code : Helper → String
 
     def set_checked(arr, i, v)
       arr.fetch(i)
-      arr = own(arr) if arr.frozen? || arr.instance_variable_get(:@rc)
+      arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
       old = arr[i]
       arr[i] = v
       dec(old) unless ::Integer === old
@@ -203,13 +205,13 @@ def code : Helper → String
     end
 
     def swap(arr, i, j)
-      arr = own(arr)
+      arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
       arr[i], arr[j] = arr[j], arr[i]
       arr
     end
 
     def pop(arr)
-      arr = own(arr)
+      arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
       dec(arr.pop)
       arr
     end
