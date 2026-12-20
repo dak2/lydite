@@ -584,7 +584,7 @@ class PublicTest < Minitest::Test
       assert_equal message, assert_raises(ArgumentError, &call).message
     end
     refute_respond_to Fixture, :fins_positive
-    refute_respond_to Fixture, :fins_same
+    assert_equal 1, Fixture.fins_same([4, 5], 1)
     assert_match "def self.fins_at_: (Array[String] xs, Integer i) -> String", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
@@ -605,7 +605,23 @@ class PublicTest < Minitest::Test
       -> { Fixture::Vectors::Seg.new(ends: [1]) } => "ends must be an Array of size 2 (Vector), got [1]" }.each do |call, message|
       assert_equal message, assert_raises(ArgumentError, &call).message
     end
-    refute_respond_to Fixture, :vectors_sized
+    assert_equal 2, Fixture.vectors_sized(2, [7, 8])
+    names = %w[a b]
+    assert_equal [%w[b a], %w[a b]], [Fixture.vectors_rev(2, names), names]
+    assert_equal [4, 6], Fixture.vectors_zip(2, [1, 2], [3, 4])
+    assert_equal [5, 0], Fixture.vectors_grow(1, [5])
+    { -> { Fixture.vectors_sized(3, [1]) } => "arguments must satisfy v.size = n",
+      -> { Fixture.vectors_zip(2, [1, 2], [3]) } => "arguments must satisfy b.size = n" }.each do |call, message|
+      assert_equal message, assert_raises(ArgumentError, &call).message
+    end
+    refute_respond_to Fixture, :vectors_maybe
+    assert_equal [0, 1, 2], Fixture.vectors_indexes(3)
+    refute_respond_to Fixture, :vectors_reader
+    assert_equal [2, 1], Fixture.vectors_flip(2, [1, 2])
+    assert_equal [2, 1], Fixture.vectors_flip_some(2, [1, 2])
+    assert_equal [nil, [1, 1]], [Fixture.vectors_ones(0), Fixture.vectors_ones(2)]
+    assert_equal [2, 2], Fixture.vectors_twos(2)
+    assert_includes assert_raises(ArgumentError) { Fixture.vectors_flip(2, [1]) }.message, "v.size = n"
     rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
     assert_match "def self.vectors_push: (Array[String] v, String s) -> Array[String]", rbs
   end
@@ -641,7 +657,8 @@ class PublicTest < Minitest::Test
       -> { Fixture.proofs_ratio(1, 0) } => "arguments must satisfy b ≠ 0" }.each do |call, message|
       assert_includes assert_raises(ArgumentError, &call).message, message
     end
-    refute_respond_to Fixture, :proofs_first_of
+    assert_equal 0, Fixture.proofs_first_of(3)
+    assert_includes assert_raises(ArgumentError) { Fixture.proofs_first_of(0) }.message, "arguments must satisfy n > 0"
     refute_respond_to Fixture, :proofs_no_check
   end
 
