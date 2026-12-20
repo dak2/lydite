@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 require "json"
 
-native_file, out_dir = ARGV
+native_file, out_dir = ARGV.map { File.expand_path(_1) }
 workloads = JSON.parse(File.read(native_file)).reject { _1["bench"].zero? }
 last_file = File.join(out_dir, "bench-last.json")
 last = File.exist?(last_file) ? JSON.parse(File.read(last_file)) : {}
