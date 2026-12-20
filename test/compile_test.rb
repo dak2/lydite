@@ -266,6 +266,8 @@ class CompileTest < Minitest::Test
       report = JSON.parse(out)
       assert_equal [true, "Fixture.Whole", 7], report.values_at("ok", "module", "methods")
       assert_equal %w[whole.rb whole.rbs], report["files"].map { File.basename(it) }
+      assert_equal 7, report["exports"].size
+      assert_includes report["exports"], { "decl" => "Fixture.Whole.sumSquares", "method" => "Fixture::Whole.sum_squares" }
       kinds = report["skipped"].to_h { [it["decl"].delete_prefix("Fixture.Whole."), it["kind"]] }
       assert_equal({ "chosen" => "no_code", "add'" => "bad_name", "packed" => "unsupported_code", "twice" => "unsupported_type" },
                    kinds.slice("chosen", "add'", "packed", "twice"))
