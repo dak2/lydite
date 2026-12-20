@@ -10,6 +10,16 @@ inductive Helper where
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
 
+-- Not more classes: constructors wider than this are rare, and the rest of their fields share one Array.
+def ctorWidth : Nat := 4
+
+def fieldOf (x : String) (i : Nat) : String :=
+  if i < ctorWidth then s!"{x}.f{i}" else s!"{x}.extra[{i - ctorWidth}]"
+
+def newCtor (tag : String) (args : List String) : String :=
+  if args.length ≤ ctorWidth then s!"Lydite::Ctor{args.length}.new({", ".intercalate (tag :: args)})"
+  else s!"Lydite::CtorN.new({", ".intercalate (tag :: args.take ctorWidth)}, [{", ".intercalate (args.drop ctorWidth)}])"
+
 namespace Helper
 
 -- Not literal numbers: constructor tags and scalar slots are Lean's, read from Lean here.
@@ -40,20 +50,30 @@ def deps : Helper → List Helper
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
   | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace => []
 
--- Not a separate runtime file: generated Ruby carries only the helpers it uses.
-def code : Helper → String
-  | .ctor => "    # Not a Data: IR may write fields of a constructor it owns.
+private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
+  let fs := (List.range n).map (s!"f{·}")
+  let ps := fs ++ (if extra then ["extra"] else [])
+  let accessors := if fs.isEmpty then "" else s!"      attr_accessor {", ".intercalate (fs.map (":" ++ ·))}\n"
+  let reader := if extra then "      attr_reader :extra\n" else ""
+  let sets := ps.foldl (fun acc f => acc ++ s!"        @{f} = {f}\n") ""
+  let yields := fs.foldl (fun acc f => acc ++ s!"        yield @{f}\n") "" ++
+    (if extra then "        @extra.each { |f| yield f }\n" else "")
+  s!"    class {name} < Ctor\n{accessors}{reader}\n      def initialize({", ".intercalate ("tag" :: ps)})\n" ++
+  s!"        @tag = tag\n        @scalars = nil\n        @rc = 1\n{sets}      end\n\n" ++
+  s!"      def each_field\n{yields}      end\n    end\n"
+
+def ctorCode : String :=
+  "    # Not a Data: IR may write fields of a constructor it owns.
+    # Not an Array of fields: it doubled the allocations of every constructor.
     class Ctor
       attr_accessor :tag, :rc
       # Not created on read: IR writes every scalar of a constructor before reading it.
-      attr_reader :objs, :scalars
+      attr_reader :scalars
 
-      def initialize(tag, objs)
-        @tag = tag
-        @objs = objs
-        # Not an empty Hash here: most constructors have no scalars, and the allocation showed in profiles.
-        @scalars = nil
-        @rc = 1
+      def self.of(tag, fields)
+        return CtorN.new(tag, *fields.first(" ++ toString ctorWidth ++ "), fields.drop(" ++ toString ctorWidth ++ ")) if fields.size > " ++ toString ctorWidth ++ "
+
+        WIDTHS[fields.size].new(tag, *fields)
       end
 
       # Not really freezing: IR still writes the tag and scalars of a constructor it has shared.
@@ -65,18 +85,20 @@ def code : Helper → String
 
       def frozen? = @rc.zero?
 
-      def parts = objs
+      def fields = [].tap { |a| each_field { |f| a << f } }
+
+      def parts = fields
 
       def ==(other)
-        other.is_a?(Ctor) && tag == other.tag && objs == other.objs && known_scalars == other.known_scalars
+        other.is_a?(Ctor) && tag == other.tag && fields == other.fields && known_scalars == other.known_scalars
       end
       alias eql? ==
 
-      def hash = [tag, objs, known_scalars].hash
+      def hash = [tag, fields, known_scalars].hash
 
       def scalars! = @scalars ||= {}
 
-      def inspect = \"#<ctor #{tag} #{objs.inspect}#{known_scalars.empty? ? \"\" : \" #{known_scalars.inspect}\"}>\"
+      def inspect = \"#<ctor #{tag} #{fields.inspect}#{known_scalars.empty? ? \"\" : \" #{known_scalars.inspect}\"}>\"
 
       EMPTY = {}.freeze
       private_constant :EMPTY
@@ -85,16 +107,22 @@ def code : Helper → String
 
       def known_scalars = @scalars || EMPTY
     end
-"
+
+" ++ "\n".intercalate ((List.range (ctorWidth + 1)).map (fun n => ctorClass s!"Ctor{n}" n false) ++ [ctorClass "CtorN" ctorWidth true]) ++
+  "\n    Ctor::WIDTHS = [" ++ ", ".intercalate ((List.range (ctorWidth + 1)).map (s!"Ctor{·}")) ++ "].freeze\n"
+
+-- Not a separate runtime file: generated Ruby carries only the helpers it uses.
+def code : Helper → String
+  | .ctor => ctorCode
   | .tag => "    def tag(x) = x.is_a?(::Integer) ? x : x.tag
 "
-  | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor.new(1, [x, tail]) }
+  | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor2.new(1, x, tail) }
 "
   | .arrayOf => "    def array_of(list)
       out = []
       until list.is_a?(::Integer)
-        out << list.objs[0]
-        list = list.objs[1]
+        out << list.f0
+        list = list.f1
       end
       out
     end
@@ -130,7 +158,12 @@ def code : Helper → String
       # Not a work list up front: most freed values free nothing else, and the Array showed in profiles.
       work = nil
       while x
-        (Ctor === x ? x.objs : x).each { |c| (work ||= []) << c unless ::Integer === c || !drop(c) }
+        # Not one block for both: a Ctor yields its fields without building an Array.
+        if Ctor === x
+          x.each_field { |c| (work ||= []) << c unless ::Integer === c || !drop(c) }
+        else
+          x.each { |c| (work ||= []) << c unless ::Integer === c || !drop(c) }
+        end
         x = work&.pop
       end
     end
@@ -243,7 +276,7 @@ def code : Helper → String
       x
     end
 "
-  | .some => "    def some(o) = o.is_a?(::Integer) ? nil : o.objs[0]
+  | .some => "    def some(o) = o.is_a?(::Integer) ? nil : o.f0
 "
   | .panic => "    class Panic < ::StandardError; end
 "
@@ -377,10 +410,10 @@ def code : Helper → String
   -- Not `to_s`: Lean prints six decimals, and spells infinity `inf`.
   | .nameEq => "    def name_eq(a, b)
       until a.equal?(b)
-        return false unless a.is_a?(Ctor) && b.is_a?(Ctor) && a.tag == b.tag && a.objs[1] == b.objs[1]
+        return false unless a.is_a?(Ctor) && b.is_a?(Ctor) && a.tag == b.tag && a.f1 == b.f1
 
-        a = a.objs[0]
-        b = b.objs[0]
+        a = a.f0
+        b = b.f0
       end
       true
     end
@@ -411,14 +444,16 @@ def code : Helper → String
   | .sliceText => "    NAT = /\\A[0-9]+(?:_[0-9]+)*\\z/
     INT = /\\A-?[0-9]+(?:_[0-9]+)*\\z/
 
-    def slice_text(s) = s.objs[0].byteslice(s.objs[1], s.objs[2] - s.objs[1])
+    def slice_text(s) = s.f0.byteslice(s.f1, s.f2 - s.f1)
 "
   -- Not `strip`: Lean trims only space, tab, CR and LF.
   | .trimSlice => "    def trim_slice(s)
-      str, a, b = s.objs
+      str = s.f0
+      a = s.f1
+      b = s.f2
       a += 1 while a < b && TRIMMED.include?(str.getbyte(a))
       b -= 1 while b > a && TRIMMED.include?(str.getbyte(b - 1))
-      Ctor.new(0, [inc(str), a, b])
+      Ctor3.new(0, inc(str), a, b)
     end
 
     TRIMMED = [32, 9, 13, 10].freeze
@@ -436,16 +471,16 @@ def code : Helper → String
   -- Not new cells for a list only it holds: like Lean, it turns those cells around in place.
   | .reverseOnto => "    def reverse_onto(list, acc)
       until ::Integer === list
-        rest = list.objs[1]
+        rest = list.f1
         if list.rc == 1
-          list.objs[1] = acc
+          list.f1 = acc
           acc = list
         else
-          head = list.objs[0]
+          head = list.f0
           inc(rest)
           inc(head)
           dec(list)
-          acc = Ctor.new(1, [head, acc])
+          acc = Ctor2.new(1, head, acc)
         end
         list = rest
       end
@@ -507,7 +542,7 @@ def code : Helper → String
     end
 "
   | .stream => "    def stream(stream)
-      Ctor.new(0, [
+      Ctor.of(0, [
         Closure.new(->(_) { io { stream.flush; 0 } }, 1, []),
         Closure.new(->(n, _) { io { (stream.read(n) || \"\").b } }, 2, []),
         Closure.new(->(bytes, _) { io { stream.write(bytes); 0 } }, 2, []),
@@ -529,16 +564,16 @@ def code : Helper → String
 "
   -- Not one kind for every failure: Lean code matches on the constructors of `IO.Error`.
   | .io => "    def io(path = nil)
-      Ctor.new(0, [yield])
+      Ctor1.new(0, yield)
     rescue ::SystemCallError, ::IOError => e
-      Ctor.new(1, [io_error(e, path)])
+      Ctor1.new(1, io_error(e, path))
     end
 
     def io_error(e, path)
-      return Ctor.new(" ++ errorTag (.userError "") ++ ", [e.message]) unless e.is_a?(::SystemCallError) && e.errno
+      return Ctor1.new(" ++ errorTag (.userError "") ++ ", e.message) unless e.is_a?(::SystemCallError) && e.errno
 
       details = e.class.new.message
-      file = path ? Ctor.new(1, [path.dup]) : 0
+      file = path ? Ctor1.new(1, path.dup) : 0
       tag, objs =
         case e
         when ::Errno::ENOENT then path ? [" ++ errorTag (.noFileOrDirectory "" 0 "") ++ ", [path.dup, details]] : [" ++ errorTag (.noSuchThing none 0 "") ++ ", [0, details]]
@@ -550,7 +585,7 @@ def code : Helper → String
         when ::Errno::ENOTEMPTY then [" ++ errorTag (.unsatisfiedConstraints 0 "") ++ ", [details]]
         else [" ++ errorTag (.otherError 0 "") ++ ", [details]]
         end
-      Ctor.new(tag, objs).tap { |c| c.scalars![objs.size * " ++ toString (scalarKey 1 0) ++ "] = e.errno }
+      Ctor.of(tag, objs).tap { |c| c.scalars![objs.size * " ++ toString (scalarKey 1 0) ++ "] = e.errno }
     end
 "
   | .handle => "    class Handle
@@ -575,8 +610,8 @@ def code : Helper → String
   | .metadata => "    def metadata(path, follow)
       io(path) do
         stat = follow ? ::File.stat(path) : ::File.lstat(path)
-        time = ->(t) { Ctor.new(0, [t.to_i]).tap { |c| c.scalars![" ++ toString (scalarKey 1 0) ++ "] = t.nsec } }
-        Ctor.new(0, [time.(stat.atime), time.(stat.mtime)]).tap do |m|
+        time = ->(t) { Ctor1.new(0, t.to_i).tap { |c| c.scalars![" ++ toString (scalarKey 1 0) ++ "] = t.nsec } }
+        Ctor2.new(0, time.(stat.atime), time.(stat.mtime)).tap do |m|
           m.scalars![" ++ toString (scalarKey 2 0) ++ "] = stat.size
           m.scalars![" ++ toString (scalarKey 2 8) ++ "] = stat.nlink
           m.scalars![" ++ toString (scalarKey 2 16) ++ "] = stat.directory? ? 0 : stat.file? ? 1 : stat.symlink? ? 2 : 3

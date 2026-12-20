@@ -290,10 +290,10 @@ class CompileTest < Minitest::Test
   def test_array_in_a_constructor_is_updated_only_when_the_constructor_is_not_shared
     require File.join(OUT_DIR, "fixture.rb")
     owned = [1]
-    assert_same owned, Fixture.l_Fixture_Owned_grow(Fixture::Lydite::Ctor.new(0, [owned, 2])).objs[0]
+    assert_same owned, Fixture.l_Fixture_Owned_grow(Fixture::Lydite::Ctor2.new(0, owned, 2)).f0
     assert_equal [1, 2], owned
-    shared = Fixture::Lydite::Ctor.new(0, [owned, 3]).freeze
-    assert_equal [1, 2, 3], Fixture.l_Fixture_Owned_grow(shared).objs[0]
+    shared = Fixture::Lydite::Ctor2.new(0, owned, 3).freeze
+    assert_equal [1, 2, 3], Fixture.l_Fixture_Owned_grow(shared).f0
     assert_equal [1, 2], owned
   end
 
@@ -311,8 +311,8 @@ class CompileTest < Minitest::Test
     require File.join(OUT_DIR, "fixture.rb")
     row = Fixture.l_Fixture_Owned_tableRow(1)
     assert_predicate row, :frozen?
-    assert_predicate row.objs[0], :frozen?
-    assert_predicate row.objs[1].objs[0], :frozen?
+    assert_predicate row.f0, :frozen?
+    assert_predicate row.f1.f0, :frozen?
   end
 
   def test_an_array_lent_out_once_is_updated_in_place_again
