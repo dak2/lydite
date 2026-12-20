@@ -413,8 +413,12 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .list e, v | .array e, v | .vector e _, v =>
     let x := e.frozen "e"
     (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
-  | .map k e .., v => s!"{v}.to_h \{ |k, e| [{k.frozen "k"}, {e.frozen "e"}] }.freeze"
-  | .set e .., v => s!"::Set.new({v}) \{ |e| {e.frozen "e"} }.freeze"
+  -- Not a plain `to_h`: an identity Hash would lose the keys it holds twice.
+  -- Not `{v}` again inside the block: a field named like the block variable would be compared with itself.
+  | .map k e .., v => s!"{v}.then \{ |m| m.to_h \{ |k, e| [{k.frozen "k"}, {e.frozen "e"}] }.tap \{ |c| " ++
+    "raise ::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
+  | .set e .., v => s!"{v}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e"} }.tap \{ |c| " ++
+    "raise ::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
   | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
   | .subtype b .., v => b.frozen v
   | .generic _ _ _ copy, v => v ++ copy
@@ -427,6 +431,14 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : Stri
     if tail.isSome then els else s!"[{els}].freeze"
   | _, v => v
 
+
+-- Not the collection alone: keys distinct in Ruby may be equal in Lean (an identity Hash, Float32 rounding,
+-- a custom comparator), and building it would drop entries silently; `none` says so.
+def distinct (ty xs c : Expr) (size : Name) : MetaM Expr :=
+  Meta.withLetDecl `c ty c fun v => do
+    let same ← Meta.mkAppM ``BEq.beq #[← Meta.mkAppM size #[v], ← Meta.mkAppM ``Array.size #[xs]]
+    let body ← Meta.mkAppM ``cond #[same, ← Meta.mkAppM ``Option.some #[v], ← Meta.mkAppOptM ``Option.none #[ty]]
+    Meta.mkLetFVars #[v] body
 
 mutual
 partial def pubType (ty : Expr) : PubM (Option PubType) := do
@@ -462,9 +474,9 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``Vector _) t) n =>
     let some n ← try (natValue? n).run' catch _ => pure none | return none
     return (← pubType t).map (.vector · n)
-  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β ``Std.HashMap.ofList ``Std.HashMap.toArray #[]
-  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β ``Std.TreeMap.ofList ``Std.TreeMap.toArray #[cmp]
-  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α ``Std.HashSet.ofList ``Std.HashSet.toArray
+  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β ``Std.HashMap.ofList ``Std.HashMap.toArray ``Std.HashMap.size #[]
+  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β ``Std.TreeMap.ofList ``Std.TreeMap.toArray ``Std.TreeMap.size #[cmp]
+  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α ``Std.HashSet.ofList ``Std.HashSet.toArray ``Std.HashSet.size
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
     let some (check, prop) ← pubCheck ty α p | return none
@@ -524,7 +536,7 @@ partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
   modify fun a => { a with generics := a.generics.push (ty, t) }
   return some t
 
-partial def pubMap (ty α β : Expr) (ofList toArray : Name) (extra : Array Expr) : PubM (Option PubType) := do
+partial def pubMap (ty α β : Expr) (ofList toArray size : Name) (extra : Array Expr) : PubM (Option PubType) := do
   let some key ← pubType α | return none
   let some val ← pubType β | return none
   let params := (← get).typeParams
@@ -542,7 +554,7 @@ partial def pubMap (ty α β : Expr) (ofList toArray : Name) (extra : Array Expr
           let m ← Meta.mkAppM ofList (#[← Meta.mkAppM ``Array.toList #[xs]] ++ extra)
           -- Not any instances: the map must be the type in the signature, hashed and compared its way.
           unless ← Meta.isDefEq (← Meta.inferType m) ty do throwError "instances differ"
-          Meta.mkLambdaFVars #[xs] m
+          Meta.mkLambdaFVars #[xs] (← distinct ty xs m size)
         let toPairs ← Meta.withLocalDeclD `m ty fun m => do Meta.mkLambdaFVars #[m] (← Meta.mkAppM toArray #[m])
         return some (← instantiateMVars ofPairs, ← instantiateMVars toPairs) : MetaM _).run'
     catch _ => pure none
@@ -552,7 +564,7 @@ partial def pubMap (ty α β : Expr) (ofList toArray : Name) (extra : Array Expr
   return some (.map key val a b)
 
 -- Not a Hash of `true`s: Ruby's own `Set` says what the value is, and checks each element once.
-partial def pubSet (ty α : Expr) (ofList toArray : Name) : PubM (Option PubType) := do
+partial def pubSet (ty α : Expr) (ofList toArray size : Name) : PubM (Option PubType) := do
   let some elem ← pubType α | return none
   let params := (← get).typeParams
   if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then return some (.set elem .anonymous .anonymous)
@@ -567,7 +579,7 @@ partial def pubSet (ty α : Expr) (ofList toArray : Name) : PubM (Option PubType
           let s ← Meta.mkAppM ofList #[← Meta.mkAppM ``Array.toList #[xs]]
           -- Not any instances: the set must be the type in the signature, hashed and compared its way.
           unless ← Meta.isDefEq (← Meta.inferType s) ty do throwError "instances differ"
-          Meta.mkLambdaFVars #[xs] s
+          Meta.mkLambdaFVars #[xs] (← distinct ty xs s size)
         let toElems ← Meta.withLocalDeclD `s ty fun s => do Meta.mkLambdaFVars #[s] (← Meta.mkAppM toArray #[s])
         return some (← instantiateMVars ofElems, ← instantiateMVars toElems) : MetaM _).run'
     catch _ => pure none
@@ -1038,8 +1050,10 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .option e, v => s!"({v}.nil? ? 0 : {newCtor "1" [e.toLean v]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
-  | .map k e f _, v => s!"{methodName f}({v}.map \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })"
-  | .set e f _, v => s!"{methodName f}({v}.map \{ |e| {e.toLean "e"} })"
+  | .map k e f _, v => s!"(Lydite.some({methodName f}({v}.map \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })) || " ++
+    "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
+  | .set e f _, v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
+    "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
   | .list e, v =>
     let x := e.toLean "e"
     s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
@@ -1154,8 +1168,8 @@ def PubType.helpers : PubType → List Helper
   | .option e => [.ctor, .some] ++ e.helpers
   | .list e => [.listOf, .arrayOf] ++ e.helpers
   | .array e | .vector e _ => e.helpers
-  | .map k e .. => .ctor :: k.helpers ++ e.helpers
-  | .set e .. => e.helpers
+  | .map k e .. => .ctor :: .some :: k.helpers ++ e.helpers
+  | .set e .. => .some :: e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
   | .slice => [.ctor, .sliceText]

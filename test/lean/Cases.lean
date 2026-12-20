@@ -1372,7 +1372,7 @@ def publicRoots : List Name :=
    ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
    ``Init.useSlow, ``Init.useOff, ``Init.runCount, ``Init.forced, ``Init.brittle,
    ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped,
-   ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros,
+   ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros, ``Hashes.digits, ``Hashes.Shadow.size,
    ``Sets.size, ``Sets.add, ``Sets.ofList, ``Sets.has, ``Sets.Tags.count, ``Sets.nested,
    ``Fixture.pay, ``Fixture.settle, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
