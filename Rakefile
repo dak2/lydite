@@ -30,13 +30,13 @@ end
 
 def program_modules(json) = JSON.parse(json).map { _1["fn"].split(".").first(2).join(".") }.uniq
 
-desc "Time each program in Ruby against native Lean (RUBYOPT=--yjit to use YJIT); compares with the last run"
+desc "Time each program in Ruby against native Lean (RUBYOPT=--yjit, RUNS=n, BASE=old tmp dir); compares with the last run or BASE"
 task bench: :fixture do
   native = Dir.chdir(FIXTURE_DIR) { `lake exe programs --bench` }
   raise "lake exe programs --bench failed" unless $?.success?
 
   File.write(File.join(OUT_DIR, "native-bench.json"), native)
-  ruby "bench/run.rb", File.join(OUT_DIR, "native-bench.json"), OUT_DIR
+  ruby "bench/run.rb", File.join(OUT_DIR, "native-bench.json"), OUT_DIR, *ENV["BASE"]
 end
 
 Rake::TestTask.new(:test) do |t|

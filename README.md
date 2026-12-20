@@ -109,7 +109,7 @@ A trailing default argument with a literal value (`(fuel : Nat := 1000)`) can be
 
 Needs elan and Ruby 4.0+. `bundle exec rake` builds `test/lean`, runs the cases in `test/lean/Cases.lean` natively, compiles them with `lydite`, and checks that Ruby gives the same results. It does the same for the realistic programs in `test/lean/Programs` (text, collections, JSON, an interpreter, numerics), each compiled with `--strict`.
 
-`bundle exec rake bench` times those programs at larger sizes in Ruby and in native Lean, and shows the change since the previous run (`RUBYOPT=--yjit` for YJIT).
+`bundle exec rake bench` times those programs at larger sizes in Ruby and in native Lean, and shows the change since the previous run (`RUBYOPT=--yjit` for YJIT). Each workload reports the median of `RUNS` passes (default 3), each in a fresh process. To compare two Lydite builds, copy `tmp` before the change and pass it as `BASE`: `cp -r tmp /tmp/base`, change Lydite, then `BASE=/tmp/base bundle exec rake bench` times both in alternation.
 
 ## License
 
