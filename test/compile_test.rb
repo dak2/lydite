@@ -270,6 +270,8 @@ class CompileTest < Minitest::Test
       assert_equal({ "chosen" => "no_code", "add'" => "bad_name", "packed" => "unsupported_code", "twice" => "unsupported_type" },
                    kinds.slice("chosen", "add'", "packed", "twice"))
       assert_match "a function cannot cross to Ruby", report["skipped"].find { it["decl"].end_with?(".twice") }["reason"]
+      assert_equal({ "module" => "Fixture.Whole", "line" => 32, "column" => 4 },
+                   report["skipped"].find { it["decl"].end_with?(".twice") }["source"])
     end
     Dir.mktmpdir do |dir|
       out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--json", "--strict", "-o", dir, chdir: FIXTURE_DIR)
