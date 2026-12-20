@@ -1572,6 +1572,20 @@ namespace Unsupported
 def size (xs : Array Float) : Nat := (ShareCommon.shareCommon' xs).size
 def add' (a b : Nat) : Nat := a + b
 def «quote"d#{x}» (f : Nat → Nat) : Nat := f 1
+structure Holder where
+  f : Nat → Nat
+def held (h : Holder) : Nat := h.f 1
+def counter (n : Nat) : StateM Nat Unit := set n
+def same [BEq Nat] (a : Nat) : Bool := a == a
+def flag (n : Nat) : Option Unit := if n > 0 then some () else none
+def results (xs : List (Except String Nat)) : Nat := xs.length
+def badPart (x : Sum Primed Nat) : Nat := match x with | .inl _ => 0 | .inr n => n
+structure Forest where
+  trees : List Forest
+def forestSize (f : Forest) : Nat := f.trees.length
+abbrev MaybeNat := Option Nat
+def maybeTwice (x : Option MaybeNat) : Nat := (x.getD none).getD 0
+def actions (xs : List (IO Nat)) : Nat := xs.length
 
 end Unsupported
 

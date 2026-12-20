@@ -634,8 +634,58 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   return some s
 end
 
-def notPublic (what : String) (ty : Expr) : PubM String :=
-  return s!"{what} `{← (Meta.ppExpr ty).run'}` is not a public type yet"
+-- Not changing the state or the environment: probing a part must not add classes or checks to the generated Ruby.
+-- Not failing on a part that throws (a bad field name): it is reported when used, and only a warning is being built.
+def probeType (ty : Expr) : PubM (Except Exception (Option PubType)) := do
+  let saved ← get
+  let env ← getEnv
+  let r ← try pure (.ok (← pubType ty)) catch e => pure (.error e)
+  set saved
+  setEnv env
+  return r
+
+def probePublic (ty : Expr) : PubM Bool := do
+  return match ← probeType ty with | .ok t => t.isSome | .error _ => true
+
+def monads : List Name := [``StateT, ``StateM, ``ReaderT, ``ReaderM, ``ExceptT, ``OptionT, ``EStateM, ``StateRefT']
+
+-- Not a bare "not public": a reader, human or agent, needs the reason and what to write instead.
+partial def whyNot (ty : Expr) (seen : List Name := []) : PubM (Option String) := do
+  if ty.isForall then return some "a function cannot cross to Ruby; take and return plain values"
+  match ty.getAppFn, ty.getAppArgs with
+  | .const ``Option _, #[t] =>
+    -- Not matching `t` by name alone: an abbreviation (`abbrev MaybeNat := Option Nat`) hides the same clash.
+    match ← probeType t with
+    | .ok (some (.option _)) => return some "`none` and `some none` would both be Ruby `nil`; use an inductive with named constructors"
+    | .ok (some .unit) => return some "`none` and `some ()` would both be Ruby `nil`; return `Bool`"
+    | _ => pure ()
+  | .const n _, _ =>
+    if n == ``Except || n == ``EIO || n == ``BaseIO || n == ``IO then
+      return some s!"`{n}` is public only as a function's whole result, where an error raises in Ruby"
+    if monads.contains n then
+      return some "a monadic action; expose a function that runs it (e.g. `(act x).run s`) and returns plain values"
+    let env ← getEnv
+    if ty.getAppArgs.isEmpty && isStructure env n && !seen.contains n then
+      if let some (.inductInfo i) := env.find? n then
+        if i.isRec then return some s!"`{n}` is a recursive structure; write it as an `inductive` instead"
+      if (← constPath n).isNone then
+        return some s!"`{n}` is declared outside namespace `{(← get).mod}`, and only types inside it become Ruby classes"
+      let some (.ctorInfo c) := env.find? (getStructureCtor env n).name | return none
+      let fields ← (Meta.forallTelescopeReducing c.type fun xs _ =>
+        xs.mapM fun (x : Expr) => return ((← x.fvarId!.getUserName), ← Meta.inferType x)).run'
+      for (f, t) in fields do
+        if t.hasFVar || (← Meta.isProp t |>.run') || (← probePublic t) then continue
+        let reason := (← whyNot t (n :: seen)).map (": " ++ ·) |>.getD ""
+        return some s!"in `{n}`, field `{f}` has type `{← (Meta.ppExpr t).run'}`{reason}"
+  | _, _ => pure ()
+  for a in ty.getAppArgs do
+    if a.hasLooseBVars || (← probePublic a) then continue
+    if let some r ← whyNot a seen then return some r
+  return none
+
+def notPublic (what : String) (ty : Expr) : PubM String := do
+  let reason := (← try whyNot ty catch _ => pure none).map (": " ++ ·) |>.getD ""
+  return s!"{what} `{← (Meta.ppExpr ty).run'}` is not a public type yet{reason}"
 
 -- Not every default: Ruby allows omitting only trailing arguments here, so an earlier default stays required.
 def trailingDefaults (ps : Array PubParam) : Array PubParam :=
@@ -653,7 +703,9 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
   match ty with
   | .forallE n t b bi =>
     let n' := n.eraseMacroScopes
-    unless bi.isExplicit do return .error s!"parameter `{n'}` is implicit"
+    if bi.isInstImplicit then
+      return .error s!"parameter `{n'}` is a type class instance `[{← (Meta.ppExpr t).run'}]`; expose a wrapper for a concrete type"
+    unless bi.isExplicit do return .error s!"parameter `{n'}` is implicit; expose a wrapper for a concrete type"
     if b.hasLooseBVars then return .error s!"its type depends on parameter `{n'}`"
     let some pt ← pubType t | return .error (← notPublic s!"parameter `{n'}` of type" t)
     let default ← match t with
