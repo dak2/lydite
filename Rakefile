@@ -19,7 +19,24 @@ task :fixture do
 
     File.write(File.join(OUT_DIR, "cases.json"), cases)
     sh LYDITE, "compile", "Fixture", *JSON.parse(cases).fetch("roots"), "-o", OUT_DIR
+
+    programs = `lake exe programs`.force_encoding(Encoding::UTF_8)
+    raise "lake exe programs failed" unless $?.success?
+
+    File.write(File.join(OUT_DIR, "programs.json"), programs)
+    program_modules(programs).each { |m| sh LYDITE, "compile", m, "--strict", "-o", OUT_DIR }
   end
+end
+
+def program_modules(json) = JSON.parse(json).map { _1["fn"].split(".").first(2).join(".") }.uniq
+
+desc "Time each program in Ruby against native Lean (RUBYOPT=--yjit to use YJIT); compares with the last run"
+task bench: :fixture do
+  native = Dir.chdir(FIXTURE_DIR) { `lake exe programs --bench` }
+  raise "lake exe programs --bench failed" unless $?.success?
+
+  File.write(File.join(OUT_DIR, "native-bench.json"), native)
+  ruby "bench/run.rb", File.join(OUT_DIR, "native-bench.json"), OUT_DIR
 end
 
 Rake::TestTask.new(:test) do |t|

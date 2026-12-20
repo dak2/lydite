@@ -1,5 +1,5 @@
 name = "fixture"
-defaultTargets = ["Fixture", "cases", "LyditeTest"]
+defaultTargets = ["Fixture", "cases", "LyditeTest", "Programs", "programs"]
 
 [leanOptions]
 autoImplicit = false
@@ -18,3 +18,11 @@ name = "LyditeTest"
 [[lean_exe]]
 name = "cases"
 root = "Cases"
+
+[[lean_lib]]
+name = "Programs"
+defaultFacets = ["leanArts"]
+
+[[lean_exe]]
+name = "programs"
+root = "ProgramsMain"
