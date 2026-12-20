@@ -1354,7 +1354,7 @@ def publicRoots : List Name :=
    ``BitVecs.bump, ``BitVecs.wide, ``BitVecs.empty,
    ``Slices.trimmed, ``Slices.size, ``Slices.dropTwo, ``Slices.afterPrefix, ``Slices.parts,
    ``Vectors.sum, ``Vectors.make, ``Vectors.push, ``Vectors.swap, ``Vectors.Seg.width, ``Vectors.first, ``Vectors.rows, ``Vectors.sized,
-   ``Vectors.rev, ``Vectors.zip, ``Vectors.grow, ``Vectors.maybe, ``Vectors.indexes, ``Vectors.reader, ``Vectors.flip, ``Vectors.flipSome, ``Vectors.ones, ``Vectors.twos,
+   ``Vectors.rev, ``Vectors.zip, ``Vectors.grow, ``Vectors.maybe, ``Vectors.indexes, ``Vectors.reader, ``Vectors.flip, ``Vectors.flipSome, ``Vectors.ones, ``Vectors.twos, ``Vectors.maybeRow, ``Vectors.maybeAt, ``Vectors.allRows,
    ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
    ``Files.roundTrip, ``Files.append, ``Files.info, ``Files.read, ``Files.readOr, ``Files.binary, ``Files.create, ``Files.tree, ``Files.env, ``Files.cwd, ``Files.joined, ``Files.nap, ``Files.misuse, ``Files.say, ``Files.quit, ``Fixture.sleep, ``Fixture.exit, ``Fixture.shadowed, ``Fixture.climb, ``Fixture.format,
    ``Signed.Delta.flip, ``Signed.clamp, ``Signed.widen, ``Thunks.unforced, ``Generics.Box.get, ``Generics.Box.wrap, ``Generics.Box.map, ``Generics.Box.flag, ``Generics.Box.nested, ``Generics.Box.items, ``Generics.Pair.swap, ``Generics.Pair.all, ``Generics.Crate.total, ``Generics.Shelf.grow,

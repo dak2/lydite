@@ -630,7 +630,18 @@ class PublicTest < Minitest::Test
       -> { Fixture.vectors_zip(2, [1, 2], [3]) } => "arguments must satisfy b.size = n" }.each do |call, message|
       assert_equal message, assert_raises(ArgumentError, &call).message
     end
-    refute_respond_to Fixture, :vectors_maybe
+    assert_equal [0, 2, 0], [Fixture.vectors_maybe(2, nil), Fixture.vectors_maybe(2, [1, 2]), Fixture.vectors_maybe(0, [])]
+    assert_equal [0, 3], [Fixture.vectors_maybe_row(2, nil), Fixture.vectors_maybe_row(2, [1, 2])]
+    assert_equal [3, 2, 3], [Fixture.vectors_maybe_at(3, nil), Fixture.vectors_maybe_at(3, 2), Fixture.vectors_maybe_at(3)]
+    { -> { Fixture.vectors_maybe(2, [1]) } => "arguments must satisfy ∀ (x : Array Nat), x ∈ v → x.size = n",
+      -> { Fixture.vectors_maybe_row(1, [1, 2]) } => "arguments must satisfy ∀ (x : Array Nat), x ∈ v → x.size = n",
+      -> { Fixture.vectors_maybe_at(3, 3) } => "arguments must satisfy ∀ (x : Nat), x ∈ i → x < n",
+      -> { Fixture.vectors_maybe(2, "x") } => "v must be an Array or nil, got \"x\"" }.each do |call, message|
+      assert_equal message, assert_raises(ArgumentError, &call).message
+    end
+    refute_respond_to Fixture, :vectors_all_rows
+    assert_match "def self.vectors_maybe: (Integer n, Array[Integer]? v) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_match "def self.vectors_maybe_at: (Integer n, ?Integer? i) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
     assert_equal [0, 1, 2], Fixture.vectors_indexes(3)
     refute_respond_to Fixture, :vectors_reader
     assert_equal [2, 1], Fixture.vectors_flip(2, [1, 2])
