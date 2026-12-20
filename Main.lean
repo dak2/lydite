@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR] [--strict] [--json]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR] [--strict] [--json] [--check]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -44,7 +44,7 @@ def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.
 
 -- Not stdout for the report: under `--json` it goes to a file that the parent `lydite` prints.
 unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false)
-    (json : Option IO.FS.Stream := none) : IO UInt32 := do
+    (json : Option IO.FS.Stream := none) (check := false) : IO UInt32 := do
   let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[]) : IO UInt32 := do
     if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
     return 1
@@ -94,6 +94,13 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
         for s in missing do
           IO.eprintln s!"lydite: error: `{s.decl}` gets no public method: {s.why}"
       return 1
+    let warn := missing.forM fun s => IO.eprintln s!"lydite: warning: `{s.decl}` gets no public method: {s.why}"
+    -- Not writing under `--check`: the run only says whether the module compiles and what it exports.
+    if check then
+      if let some out := json then report out mod.toString true [] methods missing; return 0
+      IO.println s!"{mod} compiles: {api.fns.size} public methods"
+      warn
+      return 0
     let sig := file.withExtension "rbs"
     let mut written := []
     for (path, text) in [(file, src), (sig, rbs)] do
@@ -108,14 +115,14 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     if let some out := json then report out mod.toString true [file, sig] methods missing; return 0
     IO.println s!"wrote {file} and {sig}"
     if whole then IO.println s!"{api.fns.size} public methods"
-    for s in missing do
-      IO.eprintln s!"lydite: warning: `{s.decl}` gets no public method: {s.why}"
+    warn
     return 0
 
 unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt32 := do
   let strict := argv.contains "--strict"
   let json := argv.contains "--json"
-  let args := argv.filter (fun a => a != "--strict" && a != "--json")
+  let check := argv.contains "--check"
+  let args := argv.filter (fun a => a != "--strict" && a != "--json" && a != "--check")
   let (outDir, args) := match args.reverse with
     | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
     | _ => ("lydite_out", args)
@@ -125,7 +132,7 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
   let mod :: roots := args | bad ""
   -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
   if (mod :: roots).any (·.startsWith "-") then return ← bad mod
-  let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json
+  let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json check
   unless json do return ← run none
   if let some path := reportTo then
     return ← run (some (IO.FS.Stream.ofHandle (← IO.FS.Handle.mk path .write)))
