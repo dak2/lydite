@@ -362,10 +362,23 @@ class CompileTest < Minitest::Test
     end
   end
 
-  def test_unknown_decl_fails
+  def test_unknown_or_codeless_decl_fails_with_a_reason
     out, status = compile("Fixture.nope")
     refute status.success?
-    assert_match "no IR for `Fixture.nope`", out
+    assert_match "no definition `Fixture.nope`", out
+    out, status = compile("Fixture.ad")
+    refute status.success?
+    assert_match "no definition `Fixture.ad`; did you mean `Fixture.add`?", out
+    Dir.mktmpdir do |dir|
+      out, status = Open3.capture2(LYDITE, "compile", "Fixture.Whole", "Fixture.Whole.sumSqures", "Fixture.Whole.chosen", "--json", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      skipped = JSON.parse(out)["skipped"]
+      assert_equal %w[unknown_name no_code], skipped.map { it["kind"] }
+      assert_equal ["Fixture.Whole.sumSquares", "Fixture.Whole.sum_squares"], skipped[0]["suggestions"]
+      assert_match "cannot be compiled: it is noncomputable", skipped[1]["reason"]
+      assert_equal 40, skipped[1].dig("source", "line")
+      assert_empty Dir.children(dir)
+    end
   end
 
   def test_out_of_bounds_array_access_raises

@@ -30,7 +30,8 @@ def initProjectSearchPath (mod : Name) : IO Unit := do
 def Lydite.Skip.json (s : Lydite.Skip) : Json :=
   Json.mkObj <| [("decl", toJson s.decl.toString), ("kind", toJson s.kind.id), ("reason", toJson s.why)] ++
     (s.source.map fun (m, p) => [("source", Json.mkObj
-      [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD []
+      [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD [] ++
+    (if s.suggestions.isEmpty then [] else [("suggestions", toJson (s.suggestions.map (·.toString)))])
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
@@ -69,6 +70,25 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
           else if let some impl := Compiler.getImplementedBy? env r then s!"its code is `{impl}` (implemented_by)"
           else "it has no compiled code"
         left := left.push { decl := r, kind := .noCode, why }
+  -- Not "no IR" later: a misspelled or code-less name is the caller's to fix, so say which and why.
+  let unusable := roots.filterMap fun r =>
+    if !env.contains r then
+      let near := Lydite.suggest env r
+      let hint := if near.isEmpty then "" else s!"; did you mean {", ".intercalate (near.map (s!"`{·}`")).toList}?"
+      some { decl := r, kind := .unknownName, why := s!"no definition `{r}`{hint}", suggestions := near : Lydite.Skip }
+    else if (IR.findEnvDecl env r).isNone then
+      let why := if isNoncomputable env r then "it is noncomputable"
+        else if let some impl := Compiler.getImplementedBy? env r then s!"its code is `{impl}` (implemented_by)"
+        else "it has no compiled code"
+      some { decl := r, kind := .noCode, why := s!"`{r}` cannot be compiled: {why}" }
+    else none
+  if !unusable.isEmpty then
+    let some out := json | do
+      for s in unusable do IO.eprintln s!"lydite: {s.why}"
+      return 1
+    let located ← try (unusable.mapM Lydite.Skip.locate).toIO' ctx { env } catch _ => pure unusable
+    report out mod.toString false [] #[] located s!"{unusable.size} of the named definitions cannot be compiled"
+    return 1
   let keys ← Lydite.specKeys env
   let accept env names := discard <| Lydite.collect env names keys >>= (Lydite.checkExterns ·.1)
   let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
