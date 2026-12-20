@@ -123,6 +123,24 @@ structure PubFn where
   -- Not proofs: a `Fin e` index is an argument itself, so nothing is inserted for it.
   bounds : Array (Name × String × Nat) := #[]
 
+-- Not the reason text alone: a tool or agent acting on the output branches on a stable kind.
+inductive SkipKind where
+  | noCode | unsupportedType | uncheckedCondition | badName | unsupportedCode
+  deriving BEq, Inhabited, Repr
+
+def SkipKind.id : SkipKind → String
+  | .noCode => "no_code"
+  | .unsupportedType => "unsupported_type"
+  | .uncheckedCondition => "unchecked_condition"
+  | .badName => "bad_name"
+  | .unsupportedCode => "unsupported_code"
+
+structure Skip where
+  decl : Name
+  kind : SkipKind
+  why : String
+  deriving Inhabited
+
 structure Api where
   mod : Name
   -- Not one check per use: the same subtype in two signatures shares its compiled condition.
@@ -133,7 +151,7 @@ structure Api where
   fns : Array PubFn := #[]
   structs : Array PubStruct := #[]
   variants : Array PubVariant := #[]
-  skipped : Array (Name × String) := #[]
+  skipped : Array Skip := #[]
 
 def snakeCase (s : String) : String := Id.run do
   let mut out := ""
@@ -834,31 +852,31 @@ def stripProofs (ty : Expr) :
     return if stripped.hasFVar then none else some (stripped, proofs, bounds)
 
 -- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
-def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option String) := do
-  let reject (why : MessageData) : PubM (Option String) := do
+def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (SkipKind × String)) := do
+  let reject (why : MessageData) : PubM (Option (SkipKind × String)) := do
     unless lenient do throwError "`{r}` {why}; rename it"
-    return some (← why.toString)
+    return some (.badName, ← why.toString)
   let (ty, proofs, bounds) := (← (stripProofs info.type).run').getD (info.type, #[], #[])
   let mut checks := #[]
   for (i, cond) in proofs do
-    let some (value, prop, arity) := cond | return some s!"a proof parameter cannot be checked (no Decidable instance, or it mentions another proof)"
-    let some check ← addCheck value value | return some s!"the condition `{prop}` did not compile"
+    let some (value, prop, arity) := cond | return some (.uncheckedCondition, s!"a proof parameter cannot be checked (no Decidable instance, or it mentions another proof)")
+    let some check ← addCheck value value | return some (.uncheckedCondition, s!"the condition `{prop}` did not compile")
     checks := checks.push (i, check, prop, arity)
   let mut limits := #[]
   for cond in bounds do
-    let some (value, prop, arity) := cond | return some s!"a `Fin` or `Vector` bound over the parameters cannot be checked (it mentions a proof)"
-    let some check ← addCheck value value | return some s!"the condition `{prop}` did not compile"
+    let some (value, prop, arity) := cond | return some (.uncheckedCondition, s!"a `Fin` or `Vector` bound over the parameters cannot be checked (it mentions a proof)")
+    let some check ← addCheck value value | return some (.uncheckedCondition, s!"the condition `{prop}` did not compile")
     limits := limits.push (check, prop, arity)
   let (params, result, error, effect) ← match ← signature (dropDependentDefaults ty) with
     | .ok sig => pure sig
-    | .error why => return some why
+    | .error why => return some (.unsupportedType, why)
   let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
   let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
   unless isMethodName name do return ← reject m!"cannot be a Ruby method name (`{name}`)"
   if moduleMethods.contains name then return ← reject m!"would replace the module's `{name}` method in Ruby"
   if let some other := (← get).fns.find? (·.name == name) then
     unless lenient do throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
-    return some s!"`{other.decl}` already is the Ruby method `{name}`"
+    return some (.badName, s!"`{other.decl}` already is the Ruby method `{name}`")
   modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect, proofs := checks, bounds := limits } }
   return none
 
@@ -874,7 +892,8 @@ def publicApi (mod : Name) (roots : Array Name) (lenient := false)
       let saved ← get
       let env ← getEnv
       let why? ← if lenient then
-          try addFn mod r info lenient catch e => pure (some (← e.toMessageData.toString))
+          -- Not another kind: what throws while building the signature is a Ruby name clash.
+          try addFn mod r info lenient catch e => pure (some (.badName, ← e.toMessageData.toString))
         else addFn mod r info lenient
       let why? ← match why? with
         | some why => pure (some why)
@@ -882,11 +901,13 @@ def publicApi (mod : Name) (roots : Array Name) (lenient := false)
           let added := ((← get).checks.extract saved.checks.size).map (·.2)
           match accept (← getEnv) (#[r] ++ added) with
           | .ok () => pure none
-          | .error why => pure (some why)
-      if let some why := why? then
+          | .error why =>
+            let kind := if (IR.findEnvDecl (← getEnv) r).isNone then .noCode else .unsupportedCode
+            pure (some (kind, why))
+      if let some (kind, why) := why? then
         -- Not keeping the environment: a check compiled for a skipped root would take its name from the next one.
         setEnv env
-        set { saved with skipped := saved.skipped.push (r, why) }
+        set { saved with skipped := saved.skipped.push { decl := r, kind, why } }
   return ((← run.run { mod }).2, ← getEnv)
 
 -- Not only the listed roots: a raised `IO.Error` is turned into its message by Lean's own function.
