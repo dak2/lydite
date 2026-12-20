@@ -324,12 +324,24 @@ def code : Helper → String
   | .stringSet => "    def string_set(s, i, c)
       return s unless char_start?(s, i)
 
+      # Not through `pack` for ASCII over ASCII: the packed String and its byte walk were most of the allocations of a `String.map`.
+      if c < 0x80 && s.getbyte(i) < 0x80
+        s = +s
+        s.setbyte(i, c)
+        return s
+      end
+
       char = [c].pack(\"U\")
       width = next_pos(s, i) - i
       return s.byteslice(0, i) + char + s.byteslice(i + width..) unless char.bytesize == width
 
       s = +s
-      char.each_byte.with_index { |b, k| s.setbyte(i + k, b) }
+      # Not `each_byte.with_index`: the Enumerator is an allocation per call.
+      k = i
+      char.each_byte do |b|
+        s.setbyte(k, b)
+        k += 1
+      end
       s
     end
 "
