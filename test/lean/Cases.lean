@@ -498,7 +498,11 @@ def taskCases : List Case :=
   ⟨``Tasks.parSum, [v ([] : List Nat)], v (Tasks.parSum [])⟩,
   ⟨``Tasks.shared, [v (#[] : Array Nat)], v (Tasks.shared #[])⟩]
 
+-- Not in floatSamples: these sit just below or above a rounding tie at six decimals, where Ruby's `format("%f")` was off by one.
+def nearTies : List Float := [Float.ofBits 13814032910349792004, 6146.4354945000005, 0.0078125, -0.0234375, 0.5000005]
+
 def floatCases : List Case :=
+  (nearTies.map fun a => ⟨``Floats.show_, [v a], v (Floats.show_ a)⟩) ++
   floatSamples.flatMap (fun a => [
     ⟨``Floats.show_, [v a], v (Floats.show_ a)⟩,
     ⟨``Floats.literal, [v a], v (Floats.literal a)⟩,
@@ -1249,6 +1253,94 @@ def coverageCases : List Case :=
     ⟨``Coverage.twoCaptured, [v x, v y, v xs], v (Coverage.twoCaptured x y xs)⟩) ++
   [⟨``Coverage.platform, [], v Coverage.platform⟩]
 
+-- Not fixed inputs: a seeded generator reaches combinations nobody lists by hand, and the seed reproduces them.
+abbrev Rand := StateM StdGen
+
+def below (n : Nat) : Rand Nat := modifyGet fun g => randNat g 0 (n - 1)
+def pick {α : Type} [Inhabited α] (xs : List α) : Rand α := do return xs[← below xs.length]!
+
+def genNat : Rand Nat := do
+  match ← below 6 with
+  | 0 => below 10
+  | 1 => below 1000
+  | 2 => pick [2 ^ 31 - 1, 2 ^ 31, 2 ^ 32 - 1, 2 ^ 32, 2 ^ 62, 2 ^ 63 - 1, 2 ^ 63, 2 ^ 64 - 1, 2 ^ 64, 2 ^ 64 + 1]
+  | 3 => do below (2 ^ (← below 200) + 1)
+  | 4 => below (2 ^ 64)
+  | _ => below 100000
+def genInt : Rand Int := do
+  let n ← genNat
+  return if (← below 2) == 0 then n else -n
+-- Not arbitrary sizes for shifts, exponents and lengths: a bignum there only exhausts memory.
+def genSmall : Rand Nat := do if (← below 4) == 0 then pick [63, 64, 65, 128] else below 12
+def alphabet : List Char := ['a', 'b', 'A', 'Z', '0', '7', ' ', ',', '-', '_', 'é', 'ß', '語', '🎉', '\n', '.', 'x', 'İ']
+def genString : Rand String := do
+  match ← below 6 with
+  | 0 => return toString (← genInt)
+  | 1 => return toString (← genNat) ++ (← pick ["", "_000", "x", " "])
+  | _ =>
+    let mut s := ""
+    for _ in [0:← below 14] do s := s.push (← pick alphabet)
+    return s
+-- Not an unrelated second String: a separator taken from the first one makes `splitOn` and `replace` match.
+def genPart (s : String) : Rand String := do
+  if (← below 3) == 0 || s.isEmpty then genString else
+  let a ← below (s.length + 1)
+  return String.ofList ((s.toList.drop a).take ((← below 3) + 1))
+def genList : Rand (List Nat) := do
+  let range ← pick [3, 20, 1000]
+  let mut xs := []
+  for _ in [0:← below 15] do xs := (← below range) :: xs
+  return xs
+def genFloat : Rand Float := do
+  match ← below 5 with
+  | 0 => pick [0.0, -0.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 0.5, 2.5, -2.5, 255.5, 1e19, 1.8446744073709552e19]
+  | 1 => return Float.ofInt (← genInt)
+  | _ => return Float.ofScientific (← below 10000000) ((← below 2) == 0) (← below 25) * (if (← below 2) == 0 then 1 else -1)
+
+def randomCase : Rand Case := do
+  match ← below 21 with
+  | 0 => let (a, b, k) := (← genNat, ← genNat, ← genSmall); return ⟨``Lib.nats, [v a, v b, v k], v (Lib.nats a b k)⟩
+  | 1 => let (a, b, k) := (← genInt, ← genInt, ← genSmall); return ⟨``Lib.ints, [v a, v b, v k], v (Lib.ints a b k)⟩
+  | 2 | 3 =>
+    let s ← genString
+    let (t, k) := (← genPart s, ← genSmall)
+    return ⟨``Lib.strings, [v s, v t, v k], v (Lib.strings s t k)⟩
+  | 4 =>
+    let c := Char.ofNat (← pick [← below 128, ← below 0x800, ← below 0x30000, (← pick alphabet).toNat])
+    return ⟨``Lib.chars, [v c], v (Lib.chars c)⟩
+  | 5 => let (xs, ys, k) := (← genList, ← genList, ← below 20); return ⟨``Lib.lists, [v xs, v ys, v k], v (Lib.lists xs ys k)⟩
+  | 6 => let (xs, k) := ((← genList).toArray, ← below 18); return ⟨``Lib.arrays, [v xs, v k], v (Lib.arrays xs k)⟩
+  | 7 =>
+    let mut xs := #[]
+    for _ in [0:← below 6] do xs := xs.push (← genString)
+    let k ← below 7
+    return ⟨``Lib.owned, [v xs, v k], v (Lib.owned xs k)⟩
+  | 8 =>
+    let (ks, vs, extra) := (← genList, ← genList, ← genList)
+    let pairs := ks.zip vs
+    return ⟨``Lib.maps, [v pairs, v (ks.take 3 ++ extra)], v (Lib.maps pairs (ks.take 3 ++ extra))⟩
+  | 9 =>
+    let mut pairs := []
+    for _ in [0:← below 12] do pairs := (← genString, ← genNat) :: pairs
+    let ks := pairs.map (·.1) |>.take 2
+    let ks := ks ++ [← genString]
+    return ⟨``Lib.strMaps, [v pairs, v ks], v (Lib.strMaps pairs ks)⟩
+  | 10 | 11 => let (a, b) := (← genFloat, ← genFloat); return ⟨``Lib.floats, [v a, v b], v (Lib.floats a b)⟩
+  | 12 => let (a, b, f) := (← genNat, ← genNat, ← genFloat); return ⟨``Coverage.u8, [v a, v b, v f], v (Coverage.u8 a b f)⟩
+  | 13 => let (a, b, f) := (← genNat, ← genNat, ← genFloat); return ⟨``Coverage.u16, [v a, v b, v f], v (Coverage.u16 a b f)⟩
+  | 14 => let (a, b, f) := (← genNat, ← genNat, ← genFloat); return ⟨``Coverage.u32, [v a, v b, v f], v (Coverage.u32 a b f)⟩
+  | 15 => let (a, b, f) := (← genNat, ← genNat, ← genFloat); return ⟨``Coverage.u64, [v a, v b, v f], v (Coverage.u64 a b f)⟩
+  | 16 => let (a, b, f) := (← genInt, ← genInt, ← genFloat); return ⟨``Signed.facts8, [v a, v b, v f], v (Signed.facts8 a b f)⟩
+  | 17 => let (a, b, f) := (← genInt, ← genInt, ← genFloat); return ⟨``Signed.facts64, [v a, v b, v f], v (Signed.facts64 a b f)⟩
+  | 18 => let (a, b) := (← genInt, ← genInt); return ⟨``Signed.arith32, [v a, v b], v (Signed.arith32 a b)⟩
+  | 19 => let (a, b) := (← genInt, ← genInt); return ⟨``Signed.arith64, [v a, v b], v (Signed.arith64 a b)⟩
+  | _ => let (a, b) := (← genInt, ← genInt); return ⟨``Signed.arith8, [v a, v b], v (Signed.arith8 a b)⟩
+
+def libRoots : List Name := [``Lib.nats, ``Lib.ints, ``Lib.strings, ``Lib.chars, ``Lib.lists, ``Lib.arrays, ``Lib.owned, ``Lib.maps, ``Lib.strMaps, ``Lib.floats]
+
+def randomCases (seed count : Nat) : List Case :=
+  (List.range count |>.mapM fun _ => randomCase).run' (mkStdGen seed)
+
 -- Not differential: these test the public layer, in public_test.rb.
 def publicRoots : List Name :=
   [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap, ``Shop.Account.deposit, ``Shop.inner.Tag.next, ``Order.total, ``Strings.Person.rename, ``Strings.controls,
@@ -1284,5 +1376,9 @@ def publicRoots : List Name :=
 
 def main : IO Unit := do
   let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
-  let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
+  let seed := (← IO.getEnv "LYDITE_SEED").bind String.toNat? |>.getD 1
+  let count := (← IO.getEnv "LYDITE_RANDOM").bind String.toNat? |>.getD 400
+  let cases := cases ++ randomCases seed count
+  -- Not every root from the cases alone: with LYDITE_RANDOM=0 the Lib functions would drop out and change the compiled fixture.
+  let roots := (cases.map (·.fn) ++ libRoots ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
