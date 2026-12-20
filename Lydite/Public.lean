@@ -33,6 +33,11 @@ inductive PubType where
   deriving BEq, Inhabited
 
 -- Not nested pairs: Lean's `a × b × c` is `a × (b × c)`, which Ruby callers expect as `[a, b, c]`.
+-- Not the subtype itself: it is its base value in Ruby, so `nil` clashes and dropped calls follow the base.
+def PubType.reprBase : PubType → PubType
+  | .subtype b .. => b.reprBase
+  | t => t
+
 def PubType.arity : PubType → Nat
   | .prod _ b@(.prod ..) => 1 + b.arity
   | .prod .. => 2
@@ -469,7 +474,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     return (← pubType b).map (.prod a)
   | .app (.const ``Option _) t =>
     -- Not nesting, and not `Option Unit`: `nil` could not tell `none` from `some none` or `some ()`.
-    return (← pubType t).bind fun | .option _ | .unit => none | e => some (.option e)
+    return (← pubType t).bind fun e => match e.reprBase with | .option _ | .unit => none | _ => some (.option e)
   | .const n [] =>
     if let some s ← pubStruct n then return some (.struct s.ruby)
     if let some e := pubEnum (← getEnv) n then return some e
@@ -742,7 +747,7 @@ partial def whyNot (ty : Expr) (seen : List Name := []) : PubM (Option String) :
   match ty.getAppFn, ty.getAppArgs with
   | .const ``Option _, #[t] =>
     -- Not matching `t` by name alone: an abbreviation (`abbrev MaybeNat := Option Nat`) hides the same clash.
-    match ← probeType t with
+    match ((← probeType t).map (·.map PubType.reprBase) : Except Exception (Option PubType)) with
     | .ok (some (.option _)) => return some "`none` and `some none` would both be Ruby `nil`; use an inductive with named constructors"
     | .ok (some .unit) => return some "`none` and `some ()` would both be Ruby `nil`; return `Bool`"
     | _ => pure ()
@@ -1267,7 +1272,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   -- Not without the world: an `IO` function takes it as its last argument.
   let world := if f.effect == .pure then #[] else #["nil"]
   let call := s!"{f.decl.mangle}({", ".intercalate (args ++ world).toList})"
-  let unit (v : String) := if f.result matches .unit then "nil" else f.result.ofLean v
+  let unit (v : String) := if f.result.reprBase matches .unit then "nil" else f.result.ofLean v
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
   let body := match f.effect, f.error with
     -- Not a bare `IOError`: a structure of the module may have that name.
@@ -1276,7 +1281,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
     | .eio, some e =>
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 1\n\n      {unit "r.f0"}\n    end\n"
     -- Not `nil` alone: the call that yields the unit still has to run.
-    | _, none => if f.result matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
+    | _, none => if f.result.reprBase matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
     | _, some e =>
       -- Not a local variable: it could take the name of a parameter.
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 0\n\n" ++

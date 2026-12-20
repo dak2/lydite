@@ -287,6 +287,36 @@ class CompileTest < Minitest::Test
     end
   end
 
+  def test_subtype_is_seen_through_for_nil_clashes_and_unit_results
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"sub\"\n\n[[lean_lib]]\nname = \"Sub\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Sub.lean"), <<~LEAN)
+        namespace Sub
+        abbrev U := { x : Unit // True }
+        abbrev M := { x : { y : Option Nat // True } // True }
+        def unit : Option U := some ⟨(), trivial⟩
+        def none? (x : Option M) : Bool := x.isNone
+        def run : BaseIO U := do let _ ← (IO.println "ran").toBaseIO; return ⟨(), trivial⟩
+        def positive (x : Option { n : Nat // n > 0 }) : Nat := x.map (·.1) |>.getD 0
+        end Sub
+      LEAN
+      out_dir = File.join(dir, "out")
+      out, status = Open3.capture2e(LYDITE, "compile", "Sub", "-o", out_dir, chdir: dir)
+      assert status.success?, out
+      assert_includes out, "`Sub.unit` gets no public method: result type `Option Sub.U` is not a public type yet: `none` and `some ()` would both be Ruby `nil`"
+      assert_includes out, "`Sub.none?` gets no public method: parameter `x` of type `Option Sub.M` is not a public type yet: `none` and `some none` would both be Ruby `nil`"
+      script = "require #{File.join(out_dir, "sub.rb").dump}; p Sub.run; p Sub.positive(3); p Sub.positive(nil); " \
+               "begin; Sub.positive(0); rescue ArgumentError; puts :rejected; end"
+      ruby_out, ruby_status = Open3.capture2e(RbConfig.ruby, "-e", script)
+      assert ruby_status.success?, ruby_out
+      assert_equal "ran\nnil\n3\n0\nrejected\n", ruby_out
+      out, status = Open3.capture2e(LYDITE, "compile", "Sub", "--strict", "--json", "--check", chdir: dir)
+      refute status.success?
+      assert_equal %w[unsupported_type unsupported_type], JSON.parse(out)["skipped"].map { _1["kind"] }
+    end
+  end
+
   def test_root_without_public_method_warns_with_the_reason
     out, status = compile("Fixture.add", "Fixture.Containers.nested", "Fixture.applyTwice", "Fixture.idv", "Fixture.Fins.positive")
     assert status.success?
