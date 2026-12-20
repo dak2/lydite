@@ -596,6 +596,10 @@ class PublicTest < Minitest::Test
       -> { Fixture.sets_nested([Set[1], [2]]) } => "ss[1] must be a Set, got [2]" }.each do |call, message|
       assert_equal message, assert_raises(ArgumentError, &call).message
     end
+    twice = Set.new.compare_by_identity.tap { |t| t << +"x" << +"x" }
+    set_dup = "Set has elements that are distinct in Ruby but equal in Lean"
+    assert_equal set_dup, assert_raises(ArgumentError) { Fixture.sets_add(twice, "y") }.message
+    assert_equal set_dup, assert_raises(ArgumentError) { Fixture::Sets::Tags.new(names: twice) }.message
     assert_match "def self.sets_add: (::Set[String] s, String x) -> ::Set[String]", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
@@ -887,6 +891,18 @@ class PublicTest < Minitest::Test
     end
     assert_equal 'm["a"][1] must be a valid UTF-8 String, got 2', assert_raises(ArgumentError) { Fixture.hashes_nested({ "a" => { 1 => 2 } }) }.message
     assert_equal "stock key must be a valid UTF-8 String, got :a", assert_raises(ArgumentError) { Fixture::Hashes::Inv.new(stock: { a: 1 }, name: "") }.message
+    twice = {}.compare_by_identity.tap { |h| h[+"tea"] = 2; h[+"tea"] = 5 }
+    hash_dup = "Hash has keys that are distinct in Ruby but equal in Lean"
+    assert_equal hash_dup, assert_raises(ArgumentError) { Fixture.hashes_total(twice) }.message
+    assert_equal hash_dup, assert_raises(ArgumentError) { Fixture::Hashes::Inv.new(stock: twice, name: "x") }.message
+    assert_equal hash_dup, assert_raises(ArgumentError) { Fixture.hashes_digits({ 3 => "a", 13 => "b" }) }.message
+    assert_equal 2, Fixture.hashes_digits({ 3 => "a", 4 => "b" })
+    shadow = Fixture::Hashes::Shadow
+    assert_equal 3, Fixture.hashes_shadow_size(shadow.new(h: { "a" => 1 }, m: { "b" => 2 }, c: Set["c"]))
+    twice_set = Set.new.compare_by_identity.tap { |t| t << +"x" << +"x" }
+    [{ h: twice, m: {}, c: Set[] }, { h: {}, m: twice, c: Set[] }, { h: {}, m: {}, c: twice_set }].each do |fields|
+      assert_raises(ArgumentError) { shadow.new(**fields) }
+    end
     assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "attr_reader entries: Hash[String, A]"
     assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.hashes_nested: (Hash[String, Hash[Integer, String]] m) -> Hash[Integer, String]?"
   end

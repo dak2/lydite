@@ -1553,6 +1553,13 @@ structure Inv where
   stock : Std.HashMap String Nat
   name : String
 
+structure Shadow where
+  h : Std.HashMap String Nat
+  m : Std.HashMap String Nat
+  c : Std.HashSet String
+
+def Shadow.size (x : Shadow) : Nat := x.h.size + x.m.size + x.c.size
+
 def count (ws : List String) : Std.HashMap String Nat := ws.foldl (fun m w => m.insert w (m.getD w 0 + 1)) {}
 def total (m : Std.HashMap String Nat) : Nat := m.fold (fun n _ v => n + v) 0
 def bump (m : Std.HashMap String Nat) (k : String) : Std.HashMap String Nat := m.insert k (m.getD k 0 + 1)
@@ -1567,6 +1574,9 @@ structure Index (α : Type) where
 def lookup (i : Index Nat) (k : String) : Nat := i.entries.getD k 0
 
 def bitsCmp (a b : Float) : Ordering := compare a.toBits b.toBits
+def lastDigit (a b : Nat) : Ordering := compare (a % 10) (b % 10)
+def digits (m : Std.TreeMap Nat String lastDigit) : Nat := m.size
+
 def zeros (n : Nat) : Std.TreeMap Float Nat bitsCmp := (({} : Std.TreeMap Float Nat bitsCmp).insert 0.0 n).insert (-0.0) (n + 1)
 
 end Hashes
