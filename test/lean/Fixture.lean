@@ -1064,6 +1064,24 @@ def empty (i : Fin 0) : Nat := i.val
 
 end Fins
 
+namespace Vectors
+
+abbrev Pair := Vector Nat (1 + 1)
+
+structure Seg where
+  ends : Vector Int 2
+
+def sum (v : Vector Nat 3) : Nat := v[0] + v[1] + v[2]
+def make (n : Nat) : Vector Nat 2 := #v[n, n + 1]
+def push (v : Vector String 2) (s : String) : Vector String 3 := v.push s
+def swap (p : Pair) : Pair := #v[p[1], p[0]]
+def Seg.width (s : Seg) : Int := s.ends[1] - s.ends[0]
+def first (v : Option (Vector Nat 1)) : Nat := v.map (·[0]) |>.getD 7
+def rows (vs : List (Vector Nat 2)) : Nat := vs.foldl (fun a v => a + v[0] * v[1]) 0
+def sized (n : Nat) (v : Vector Nat n) : Nat := v.size
+
+end Vectors
+
 namespace Proofs
 
 abbrev PosNat := { n : Nat // n > 0 }

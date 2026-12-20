@@ -538,6 +538,28 @@ class PublicTest < Minitest::Test
     assert_match "a must be a Float, got 1", error.message
   end
 
+  def test_vector_is_a_size_checked_array
+    assert_equal 6, Fixture.vectors_sum([1, 2, 3])
+    assert_equal [4, 5], Fixture.vectors_make(4)
+    names = %w[a b]
+    assert_equal %w[a b c], Fixture.vectors_push(names, "c")
+    assert_equal %w[a b], names
+    assert_equal [2, 1], Fixture.vectors_swap([1, 2])
+    assert_equal 4, Fixture.vectors_seg_width(Fixture::Vectors::Seg.new(ends: [-1, 3]))
+    assert_equal [7, 5], [Fixture.vectors_first(nil), Fixture.vectors_first([5])]
+    assert_equal 14, Fixture.vectors_rows([[1, 2], [3, 4]])
+    { -> { Fixture.vectors_sum([1, 2]) } => "v must be an Array of size 3 (Vector), got [1, 2]",
+      -> { Fixture.vectors_sum([1, 2, -3]) } => "v[2] must be a non-negative Integer (Nat), got -3",
+      -> { Fixture.vectors_first([1, 2]) } => "v must be an Array of size 1 (Vector) or nil, got [1, 2]",
+      -> { Fixture.vectors_rows([[1]]) } => "vs[0] must be an Array of size 2 (Vector), got [1]",
+      -> { Fixture::Vectors::Seg.new(ends: [1]) } => "ends must be an Array of size 2 (Vector), got [1]" }.each do |call, message|
+      assert_equal message, assert_raises(ArgumentError, &call).message
+    end
+    refute_respond_to Fixture, :vectors_sized
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_match "def self.vectors_push: (Array[String] v, String s) -> Array[String]", rbs
+  end
+
   def test_fin_is_a_range_checked_integer
     assert_equal 0, Fixture.fins_next(9)
     assert_equal "c", Fixture.fins_pick(%w[a b c], 2)
