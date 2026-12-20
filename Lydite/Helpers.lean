@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -18,7 +18,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -38,7 +38,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace => []
 
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
@@ -254,6 +254,22 @@ def code : Helper → String
       def initialize(value)
         @value = value
         super(value.is_a?(::String) ? value : value.inspect)
+      end
+    end
+"
+  | .trace => "    # Not a SystemStackError: `rescue => e` skips it, so a caller could not recover from deep recursion.
+    class StackOverflow < ::StandardError; end
+
+    # Not rewriting `e.backtrace`: callers and tools expect Ruby's own frames there.
+    def backtrace(e)
+      locs = e.backtrace_locations
+      # Not the locations alone: `set_backtrace` replaces the strings but keeps them.
+      return e.backtrace || [] unless locs && locs.map(&:to_s) == e.backtrace
+
+      locs.map do |l|
+        # Not by name alone: a method of the same name in another file is not this module's.
+        name = l.path == __FILE__ && LEAN_NAMES[l.base_label.to_s.delete_prefix(\"init_\").delete_suffix(\"_lean!\")]
+        name ? \"#{l.path}:#{l.lineno}:in '#{name}'\" : l.to_s
       end
     end
 "

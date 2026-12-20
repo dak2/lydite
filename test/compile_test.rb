@@ -85,7 +85,9 @@ class CompileTest < Minitest::Test
     Dir.mktmpdir do |dir|
       _, status = Open3.capture2e(LYDITE, "compile", "Fixture", "Fixture.add", "-o", dir, chdir: FIXTURE_DIR)
       assert status.success?
-      refute_match "module Lydite", File.read(File.join(dir, "fixture.rb"))
+      src = File.read(File.join(dir, "fixture.rb"))
+      refute_match "class Ctor", src
+      assert_match "class StackOverflow", src
     end
     assert_match "class Ctor", File.read(File.join(OUT_DIR, "fixture.rb"))
   end

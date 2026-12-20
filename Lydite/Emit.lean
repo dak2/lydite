@@ -264,8 +264,79 @@ def rubyModuleName (mod : Name) : Except String String := do
       throw s!"module `{mod}`: `{p}` must start with an uppercase letter to name a Ruby module"
   return "::".intercalate parts
 
+-- Not every `_` part: a declaration a user wrote may be named `_x` or `spec_1`.
+def generatedPart (p : String) : Bool :=
+  ["_redArg", "_boxed", "_unsafe_rec", "_override"].contains p ||
+    ["_lam_", "_elam_", "_closed_", "_boxed_const_"].any fun pre => p.startsWith pre && (p.drop pre.length).toString.isNat
+
+def specPart (p : String) : Bool := p.startsWith "spec_" && (p.drop 5).toString.isNat
+
+-- Not every subset: a branch with fewer candidates left than cuts to make yields nothing.
+def choose (xs : List Nat) (k : Nat) : List (List Nat) :=
+  if xs.length < k then [] else if xs.length == k then [xs] else
+  match xs, k with
+  | _, 0 => [[]]
+  | [], _ + 1 => []
+  | x :: xs, k + 1 => (choose xs k).map (x :: ·) ++ choose xs (k + 1)
+
+-- Not `Name.toString`: compiler-made parts (`_private`, `_redArg`, `_at_`) hide the declaration a reader wrote.
+-- Not by the parts alone: `source` keeps a declaration a user named `_boxed`, `spec_1` or `_at_`.
+def leanName (source : Name → Bool) (n : Name) : String := Id.run do
+  let join (cs : List Name) := cs.foldl (· ++ ·) .anonymous
+  let mut tags : Array String := #[]
+  -- Not past a declaration of the source: what remains is a name the user wrote.
+  let peel (cs : List Name) (tags : Array String) : List Name × Array String := Id.run do
+    let mut cs := cs.reverse
+    let mut tags := tags
+    for _ in [0:cs.length] do
+      let some c := cs.head? | break
+      let p := c.toString (escape := false)
+      unless !source (join cs.reverse) && generatedPart p do break
+      if p.startsWith "_lam_" || p.startsWith "_elam_" then tags := tags.push "lambda"
+      if p.startsWith "_closed_" || p.startsWith "_boxed_const_" then tags := tags.push "constant"
+      cs := cs.tail
+    return (cs.reverse, tags)
+  let (cs, ts) := peel n.eraseMacroScopes.components tags
+  tags := ts
+  if source (join cs) then return (privateToUserName (join cs)).toString ++ (if tags.isEmpty then "" else s!" ({", ".intercalate tags.toList.eraseDups})")
+  let ats := cs.filter (· == `_at_) |>.length
+  -- Not more than the `_at_`s: each adds one `spec_N`.
+  let maxSpecs := (cs.reverse.takeWhile fun c => specPart (c.toString (escape := false))).length |>.min ats
+  let split (comps : List Name) (cuts : List Nat) : List (List Name) := Id.run do
+    let mut segs : Array (List Name) := #[[]]
+    for h : i in [0:comps.length] do
+      segs := if cuts.contains i then segs.push [] else segs.modify (segs.size - 1) (· ++ [comps[i]])
+    return segs.toList
+  let score (segs : List (List Name)) := segs.countP fun seg => source (join (peel seg #[]).1)
+  -- Not the first reading: a user may name a caller `spec_1` or a namespace `_at_`, so the reading that names
+  -- most declarations wins, and on a tie the one with more specializations, as the compiler names them.
+  let mut best : List (List Name) := [cs]
+  let mut bestScore := score [cs]
+  let mut bestSpecs := 0
+  -- Not every reading of a long chain: the subsets grow as 2^n, and only hand-written names are ambiguous.
+  let search := ats ≤ 6
+  for specs in [(if search then 1 else maxSpecs):maxSpecs + 1] do
+    let comps := cs.take (cs.length - specs)
+    let positions := (List.range comps.length).filter (comps[·]! == `_at_)
+    for cuts in (if search then choose positions specs else [positions.take specs]) do
+      let segs := split comps cuts
+      let sc := score segs
+      if sc > bestScore || (sc == bestScore && specs > bestSpecs) then
+        best := segs
+        bestScore := sc
+        bestSpecs := specs
+  let mut names : Array String := #[]
+  for seg in best do
+    let (seg, ts) := peel seg tags
+    tags := ts
+    names := names.push (privateToUserName (join seg)).toString
+  let kinds := tags.toList.eraseDups
+  let base := names[0]! ++ (if kinds.isEmpty then "" else s!" ({", ".intercalate kinds})")
+  return names.toList.tail.foldl (fun out t => s!"{out}, specialized for {t}") base
+
 def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api)
-    (inits : Name → Option Name := fun _ => none) (specs : NameMap SpecCall := {}) : Except String String := do
+    (inits : Name → Option Name := fun _ => none) (specs : NameMap SpecCall := {})
+    (source : Name → Bool := fun _ => false) : Except String String := do
   checkExterns decls
   let table := decls.foldl (fun m d => m.insert d.name d) ({} : Std.HashMap Name Decl)
   let irHash := hash (decls.map (toString <| format ·)).toList
@@ -279,6 +350,9 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api
     out := out ++ s!"module {"::".intercalate (parts.take k)}; end\n"
   out := out ++ s!"module {path}\n  extend self\n\n"
   out := out ++ "  ENTRYPOINTS = {\n" ++ String.join entries ++ "  }.freeze\n"
+  unless api.fns.isEmpty do
+    let names := decls.toList.map fun d => s!"    {rubyStr (methodName d.name)} => {rubyStr (leanName source d.name)},\n"
+    out := out ++ "  LEAN_NAMES = {\n" ++ String.join names ++ "  }.freeze\n"
   out := out ++ api.ruby
   let mut fns := ""
   let mut helpers := api.helpers

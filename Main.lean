@@ -58,6 +58,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let result := do
     let (decls, specs) ← Lydite.collect env (roots ++ api.roots) keys
     let src ← Lydite.emitModule mod roots decls api (Lean.getInitFnNameFor? env) specs
+      -- Not `env.contains` alone: an `implemented_by` target such as `Lean.Name.str._override` is generated too.
+      fun n => env.contains n && Compiler.getImplementedBy? env n.getPrefix != some n
     return (src, Lydite.emitRbs api)
   match result with
   | .error e => IO.eprintln s!"lydite: {e}"; return 1
