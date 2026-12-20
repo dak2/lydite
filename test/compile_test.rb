@@ -168,6 +168,22 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Primed`: field `x'` cannot be a Ruby name", out
   end
 
+  def test_warning_says_why_a_type_is_not_public_and_what_to_do
+    roots = %w[held counter same flag results badPart forestSize maybeTwice actions].map { "Fixture.Unsupported.#{_1}" }
+    out, status = compile("Fixture.add", *roots, "Fixture.Containers.nested")
+    assert status.success?
+    assert_includes out, "would both be Ruby `nil`; use an inductive with named constructors"
+    assert_includes out, "`Option Unit` is not a public type yet: `none` and `some ()` would both be Ruby `nil`; return `Bool`"
+    assert_includes out, "in `Fixture.Unsupported.Holder`, field `f` has type `Nat → Nat`: a function cannot cross to Ruby"
+    assert_includes out, "`StateM Nat Unit` is not a public type yet: a monadic action; expose a function that runs it"
+    assert_includes out, "parameter `inst` is a type class instance `[BEq Nat]`; expose a wrapper for a concrete type"
+    assert_includes out, "`List (Except String Nat)` is not a public type yet: `Except` is public only as a function's whole result"
+    assert_includes out, "`Fixture.Unsupported.badPart` gets no public method"
+    assert_includes out, "`Fixture.Unsupported.Forest` is a recursive structure; write it as an `inductive` instead"
+    assert_includes out, "`Option Fixture.Unsupported.MaybeNat` is not a public type yet: `none` and `some none`"
+    assert_includes out, "`List (IO Nat)` is not a public type yet: `IO` is public only as a function's whole result"
+  end
+
   def test_root_without_public_method_warns_with_the_reason
     out, status = compile("Fixture.add", "Fixture.Containers.nested", "Fixture.applyTwice", "Fixture.idv", "Fixture.Fins.positive")
     assert status.success?
