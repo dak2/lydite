@@ -551,6 +551,22 @@ class PublicTest < Minitest::Test
     assert_match "def self.bit_vecs_bump: (Integer x, ?Integer by_) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
+  def test_string_slice_crosses_as_the_text_it_covers
+    assert_equal "héllo", Fixture.slices_trimmed("  héllo \n")
+    assert_equal ["a", "bé", "", "c"], Fixture.slices_parts("a bé  c")
+    assert_equal 5, Fixture.slices_size("héllo")
+    assert_equal ["llo", ""], [Fixture.slices_drop_two("héllo"), Fixture.slices_drop_two("é")]
+    assert_equal ["c", nil], [Fixture.slices_after_prefix("abc", "ab"), Fixture.slices_after_prefix("abc", "b")]
+    text = Fixture.slices_trimmed(" x ")
+    assert_equal Encoding::UTF_8, text.encoding
+    refute text.frozen?
+    error = assert_raises(ArgumentError) { Fixture.slices_size(:x) }
+    assert_match "s must be a valid UTF-8 String, got :x", error.message
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_match "def self.slices_trimmed: (String s) -> String", rbs
+    assert_match "def self.slices_after_prefix: (String s, String p) -> String?", rbs
+  end
+
   def test_hash_set_is_a_copied_set
     assert_equal 3, Fixture.sets_size(Set[1, 2, 3])
     names = Set["a"]

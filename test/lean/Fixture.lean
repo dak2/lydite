@@ -1827,6 +1827,16 @@ def floats (a b : Float) : List Float × List String × List Nat :=
 
 end Lib
 
+namespace Slices
+
+def trimmed (s : String) : String.Slice := s.trimAscii
+def size (s : String.Slice) : Nat := s.copy.length
+def dropTwo (s : String.Slice) : String.Slice := s.drop 2
+def afterPrefix (s : String.Slice) (p : String) : Option String.Slice := s.dropPrefix? p
+def parts (s : String) : List String.Slice := (s.split ' ').toList
+
+end Slices
+
 namespace Clash
 inductive Item where
   | one (n : Nat)
