@@ -321,6 +321,21 @@ class CompileTest < Minitest::Test
     end
   end
 
+  def test_check_compiles_without_writing
+    Dir.mktmpdir do |dir|
+      out, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "-o", dir, chdir: FIXTURE_DIR)
+      assert status.success?, err
+      assert_equal "Fixture.Whole compiles: 7 public methods\n", out
+      assert_match "warning: `Fixture.Whole.twice` gets no public method", err
+      out, = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "--json", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal [true, [], 7], JSON.parse(out).values_at("ok", "files", "methods")
+      _, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "--strict", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      assert_match "error: `Fixture.Whole.twice`", err
+      assert_empty Dir.children(dir)
+    end
+  end
+
   def test_json_report_is_alone_on_stdout_when_an_initializer_writes_there
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "lakefile.toml"), "name = \"loud\"\n\n[[lean_lib]]\nname = \"Loud\"\n\n[[lean_lib]]\nname = \"Quits\"\n")
