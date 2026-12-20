@@ -1061,6 +1061,11 @@ def all (is : List (Fin 4)) : Nat := is.foldl (· + ·.val) 0
 def last : Fin 5 := Fin.last 4
 def Slot.shift (s : Slot) : Slot := { s with day := s.day + 1, hour := s.hour + 23 }
 def empty (i : Fin 0) : Nat := i.val
+def at_ (xs : Array String) (i : Fin xs.size) : String := xs[i]
+def item (xs : List Nat) (i : Fin xs.length) : Nat := xs[i]
+def window (n : Nat) (i : Fin n) (j : Fin (n + 1)) : Nat := i.val + j.val
+def positive (xs : Array Nat) (i : Fin xs.size) (h : xs[i] > 0) : Nat := xs[i]
+def same (xs : Array Nat) (i : Fin xs.size) : Fin xs.size := i
 
 end Fins
 
