@@ -459,6 +459,7 @@ def bytes (s : String) : Nat := s.utf8ByteSize
 def eq (a b : String) : Bool := a == b
 def lt (a b : String) : Bool := a < b
 def exclaim (s : String) (c : Char) : String := (s.push c).push '!'
+def numbered (n : Nat) (c : Char) : String := (toString n).push c
 def ofChars (cs : List Char) : String := String.ofList cs
 def quoted : String := "say \"hi\" #{not interpolated} \\ \n 日本語 🎉"
 def controls : String := "tab\there\r\x00\x01\x7f\u0085 'single' end"

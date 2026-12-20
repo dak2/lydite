@@ -526,19 +526,26 @@ def code : Helper → String
 
     # Not `apply` for an exact call: packing the arguments into new Arrays costs more than the call.
     def apply1(f, a)
-      return apply(f, a) unless f.arity == f.fixed.size + 1
-      return f.fn.call(a) if f.fixed.empty?
+      fixed = f.fixed
+      return apply(f, a) unless f.arity == fixed.size + 1
+      return f.fn.call(a) if fixed.empty?
 
-      f.fixed.each(&:freeze) if f.frozen?
-      f.fn.call(*f.fixed, a)
+      fixed.each(&:freeze) if f.frozen?
+      # Not the splat for one captured value: it builds an Array on every call.
+      return f.fn.call(fixed[0], a) if fixed.size == 1
+
+      f.fn.call(*fixed, a)
     end
 
     def apply2(f, a, b)
-      return apply(f, a, b) unless f.arity == f.fixed.size + 2
-      return f.fn.call(a, b) if f.fixed.empty?
+      fixed = f.fixed
+      return apply(f, a, b) unless f.arity == fixed.size + 2
+      return f.fn.call(a, b) if fixed.empty?
 
-      f.fixed.each(&:freeze) if f.frozen?
-      f.fn.call(*f.fixed, a, b)
+      fixed.each(&:freeze) if f.frozen?
+      return f.fn.call(fixed[0], a, b) if fixed.size == 1
+
+      f.fn.call(*fixed, a, b)
     end
 "
   | .stream => "    def stream(stream)
