@@ -878,6 +878,29 @@ class PublicTest < Minitest::Test
     $stdin = stdin if stdin
   end
 
+  def test_rarely_used_runtime_calls
+    assert_output("", "n = 4\n") { assert_equal 5, Fixture.coverage_traced(4) }
+    assert_equal [5, "IO.TaskState.finished"], Fixture.coverage_tasks(5)
+    assert_equal true, Fixture.coverage_pid
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "a.txt")
+      File.write(path, "")
+      assert_equal ["bye", false], Fixture.coverage_handles(path)
+      assert_equal [File.realpath(path), true, true], Fixture.coverage_paths(path)
+      sub = File.join(dir, "sub")
+      Dir.mkdir(sub)
+      assert_match "directory not empty", assert_raises(IOError) { Fixture.coverage_not_empty(sub) }.message
+    end
+  end
+
+  def test_stream_read_and_tty
+    stdin = $stdin
+    $stdin = StringIO.new("héllo")
+    assert_equal [$stdout.tty?, "hé"], Fixture.coverage_streams
+  ensure
+    $stdin = stdin if stdin
+  end
+
   def test_files_and_environment
     Dir.mktmpdir do |dir|
       path = File.join(dir, "a.txt")

@@ -1227,6 +1227,28 @@ def cases : List Case := [
   ⟨``zipSum, [v (List.range 3000), v (List.range 3000)], v (zipSum (List.range 3000) (List.range 3000))⟩
 ]
 
+def coverageSamples : List Nat := [0, 1, 3, 7, 200, 255, 65535, 2 ^ 32 - 1, 2 ^ 63, 2 ^ 64 - 1, 2 ^ 64 + 5]
+
+-- Not one function per extern: each width checks every UIntN extern at once.
+def coverageCases : List Case :=
+  (coverageSamples.flatMap fun a => (coverageSamples.zip [0.0, 3.7, -1.0, 1e30, 0.0 / 0.0, 255.9, 7.0, 1e19, -0.0, 65536.5, 2.0]).flatMap fun (b, f) => [
+    ⟨``Coverage.u8, [v a, v b, v f], v (Coverage.u8 a b f)⟩,
+    ⟨``Coverage.u16, [v a, v b, v f], v (Coverage.u16 a b f)⟩,
+    ⟨``Coverage.u32, [v a, v b, v f], v (Coverage.u32 a b f)⟩,
+    ⟨``Coverage.u64, [v a, v b, v f], v (Coverage.u64 a b f)⟩,
+    ⟨``Coverage.usize, [v a, v b, v f], v (Coverage.usize a b f)⟩]) ++
+  (([-6, -1, 0, 5, 2 ^ 70] : List Int).flatMap fun a => ([-3, 1, 7, -(2 ^ 65)] : List Int).map fun b =>
+    ⟨``Coverage.ints, [v a, v b], v (Coverage.ints a b)⟩) ++
+  ([0, 2, 3, 9].map fun i => ⟨``Coverage.bytes, [v [1, 2, 3], v i, v 255], v (Coverage.bytes [1, 2, 3] i 255)⟩) ++
+  ([0, 1, 2, 5].map fun i => ⟨``Coverage.floats, [v [1.5, -0.0], v i, v 2.25], v (Coverage.floats [1.5, -0.0] i 2.25)⟩) ++
+  ([0, 1, 2, 3, 40].map fun i => ⟨``Coverage.strings, [v "aé", v i], v (Coverage.strings "aé" i)⟩) ++
+  ([0, 2 ^ 70].map fun n => ⟨``Coverage.refs, [v n], v (Coverage.refs n)⟩) ++
+  ([("a", "b", 1), ("a", "b", 2), ("a", "c", 1), ("é", "é", 0)].map fun (a, b, n) =>
+    ⟨``Coverage.names, [v a, v b, v n], v (Coverage.names a b n)⟩) ++
+  ([(0, 0, [1, 2]), (3, 5, [1, 2, 3]), (2 ^ 70, 1, [4])].map fun (x, y, xs) =>
+    ⟨``Coverage.twoCaptured, [v x, v y, v xs], v (Coverage.twoCaptured x y xs)⟩) ++
+  [⟨``Coverage.platform, [], v Coverage.platform⟩]
+
 -- Not differential: these test the public layer, in public_test.rb.
 def publicRoots : List Name :=
   [``Flagged.toggle, ``Meters.double, ``Segment.ofPoints, ``Segment.close, ``Segment.width, ``Pos.get, ``Shape.area, ``Pixel.swap, ``Shop.Account.deposit, ``Shop.inner.Tag.next, ``Order.total, ``Strings.Person.rename, ``Strings.controls,
@@ -1257,9 +1279,10 @@ def publicRoots : List Name :=
    ``Init.useSlow, ``Init.useOff, ``Init.runCount, ``Init.forced, ``Init.brittle,
    ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped,
    ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros,
-   ``Sets.size, ``Sets.add, ``Sets.ofList, ``Sets.has, ``Sets.Tags.count, ``Sets.nested]
+   ``Sets.size, ``Sets.add, ``Sets.ofList, ``Sets.has, ``Sets.Tags.count, ``Sets.nested,
+   ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
