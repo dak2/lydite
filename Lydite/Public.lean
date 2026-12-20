@@ -7,6 +7,8 @@ namespace Lydite
 
 inductive PubType where
   | nat | int | bool | string | char | unit | float | float32
+  -- Not the String with its offsets: Ruby has no view type, so a Slice crosses as the text it covers.
+  | slice
   | uint (lean : String) (bits : Nat)
   | sint (lean : String) (bits : Nat)
   | fin (bound : Nat)
@@ -39,7 +41,7 @@ def PubType.arity : PubType → Nat
 def PubType.rbs (t : PubType) (tail := false) : String :=
   match t with
   | .nat | .int | .uint .. | .sint .. | .fin _ | .bitvec _ => "Integer"
-  | .string | .char | .bytes => "String"
+  | .string | .char | .bytes | .slice => "String"
   | .bool => "bool"
   | .unit => "nil"
   | .float | .float32 => "Float"
@@ -290,7 +292,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none
+    | .float | .float32 | .bytes | .slice | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none
   catch _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
@@ -325,7 +327,7 @@ def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Opt
 -- in `initialize`.
 def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
-  | .string, v | .char, v => s!"-{v}"
+  | .string, v | .char, v | .slice, v => s!"-{v}"
   | .bytes, v => s!"{v}.b.freeze"
   | .list e, v | .array e, v | .vector e _, v =>
     let x := e.frozen "e"
@@ -351,6 +353,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``Nat [] => return some .nat
   | .const ``Int [] => return some .int
   | .const ``String [] => return some .string
+  | .const ``String.Slice [] => return some .slice
   | .const ``ByteArray [] => return some .bytes
   -- Not a class of its own: inside generated code a FloatArray is already an Array of Floats.
   | .const ``FloatArray [] => return some (.array .float)
@@ -898,6 +901,9 @@ def utf8 (v : String) : String :=
 
 def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" ++ ·))
 
+def utf8Copy (v : String) : String :=
+  s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
+
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
@@ -906,8 +912,9 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .float32, v => s!"[{v}.abs < 3.4028235677973366e38 ? {v}.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : {v}].pack(\"f\").unpack1(\"f\")"
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
-  | .string, v => s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
+  | .string, v => utf8Copy v
   | .bytes, v => s!"{v}.b"
+  | .slice, v => s!"{utf8Copy v}.then \{ |s| {newCtor "0" ["s", "0", "s.bytesize"]} }"
   -- Not the Integer itself: generated code holds a signed value as its two's complement bits.
   | .sint _ b, v => s!"({v} & (2**{b} - 1))"
   | .char, v => s!"{v}.ord"
@@ -945,7 +952,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   match t with
   | .nat => fail s!"{v}.is_a?(::Integer) && {v} >= 0" "a non-negative Integer (Nat)"
   | .int => fail s!"{v}.is_a?(::Integer)" "an Integer (Int)"
-  | .string => fail s!"{v}.is_a?(::String) && {utf8 v}" "a valid UTF-8 String"
+  | .string | .slice => fail s!"{v}.is_a?(::String) && {utf8 v}" "a valid UTF-8 String"
   | .char => fail s!"{v}.is_a?(::String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
   | .uint l b => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
   | .sint l b => fail s!"{v}.is_a?(::Integer) && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
@@ -1003,6 +1010,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
   | .string, v | .bytes, v => s!"{v}.dup"
+  | .slice, v => s!"Lydite.slice_text({v})"
   | .sint _ b, v => s!"(({v} ^ 2**{b - 1}) - 2**{b - 1})"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
@@ -1040,6 +1048,7 @@ def PubType.helpers : PubType → List Helper
   | .set e .. => e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
+  | .slice => [.ctor, .sliceText]
   | _ => []
 
 def PubType.hasCondition : PubType → Bool

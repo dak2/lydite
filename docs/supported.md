@@ -23,6 +23,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Float32` | `Float` | `Float` | a Float, rounded to single precision; an Integer is rejected |
 | `Bool` | `true` / `false` | `bool` | |
 | `String` | `String` | `String` | valid UTF-8 |
+| `String.Slice` | `String`, the text it covers | `String` | valid UTF-8; the slice is the whole String |
 | `ByteArray` | binary `String` | `String` | a String of any encoding; its bytes are taken |
 | `FloatArray` | `Array` of `Float` | `Array[Float]` | an Array of Floats |
 | `Unit` | `nil` | `nil` | `nil`; `Option Unit` is not public |
