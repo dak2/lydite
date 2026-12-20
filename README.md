@@ -86,6 +86,7 @@ Without names, each definition written in the module becomes a snake_case method
 | `ByteArray` | binary `String` |
 | `List α`, `Array α`, `Vector α n` | `Array`, copied on the way in and out (a `Vector` size-checked) |
 | `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out |
+| `Std.HashSet α` | `Set`, copied on the way in and out |
 | `α × β × γ` | flat `Array` (`[1, true, "x"]`) |
 | `Option α` | the value or `nil` (a nested `Option (Option α)` stays internal) |
 | structure | `Data` class, nested like its namespace (`Shop.Account` is `Shop::Account`) |

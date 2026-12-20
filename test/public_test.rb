@@ -551,6 +551,26 @@ class PublicTest < Minitest::Test
     assert_match "def self.bit_vecs_bump: (Integer x, ?Integer by_) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
+  def test_hash_set_is_a_copied_set
+    assert_equal 3, Fixture.sets_size(Set[1, 2, 3])
+    names = Set["a"]
+    assert_equal Set["a", "b"], Fixture.sets_add(names, "b")
+    assert_equal Set["a"], names
+    assert_equal Set[1, -2], Fixture.sets_of_list([1, -2, 1])
+    assert_equal [false, true], [Fixture.sets_has(nil, 1), Fixture.sets_has(Set[1], 1)]
+    word = +"x"
+    tags = Fixture::Sets::Tags.new(names: Set[word])
+    word << "y"
+    assert_equal [Set["x"], true, 1], [tags.names, tags.names.frozen?, Fixture.sets_tags_count(tags)]
+    assert_equal 3, Fixture.sets_nested([Set[1, 2], Set[3]])
+    { -> { Fixture.sets_size([1]) } => "s must be a Set, got [1]",
+      -> { Fixture.sets_size(Set[-1]) } => "s element must be a non-negative Integer (Nat), got -1",
+      -> { Fixture.sets_nested([Set[1], [2]]) } => "ss[1] must be a Set, got [2]" }.each do |call, message|
+      assert_equal message, assert_raises(ArgumentError, &call).message
+    end
+    assert_match "def self.sets_add: (::Set[String] s, String x) -> ::Set[String]", File.read(File.join(OUT_DIR, "fixture.rbs"))
+  end
+
   def test_vector_is_a_size_checked_array
     assert_equal 6, Fixture.vectors_sum([1, 2, 3])
     assert_equal [4, 5], Fixture.vectors_make(4)

@@ -1533,6 +1533,20 @@ def zeros (n : Nat) : Std.TreeMap Float Nat bitsCmp := (({} : Std.TreeMap Float 
 
 end Hashes
 
+namespace Sets
+
+structure Tags where
+  names : Std.HashSet String
+
+def size (s : Std.HashSet Nat) : Nat := s.size
+def add (s : Std.HashSet String) (x : String) : Std.HashSet String := s.insert x
+def ofList (xs : List Int) : Std.HashSet Int := Std.HashSet.ofList xs
+def has (s : Option (Std.HashSet Nat)) (k : Nat) : Bool := s.any (·.contains k)
+def Tags.count (t : Tags) : Nat := t.names.size
+def nested (ss : List (Std.HashSet Nat)) : Nat := ss.foldl (· + ·.size) 0
+
+end Sets
+
 namespace Unsupported
 
 def size (xs : Array Float) : Nat := (ShareCommon.shareCommon' xs).size
