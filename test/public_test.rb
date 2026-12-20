@@ -571,6 +571,23 @@ class PublicTest < Minitest::Test
     assert_match "def self.sets_add: (::Set[String] s, String x) -> ::Set[String]", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
+  def test_fin_bound_by_a_parameter_is_checked_against_it
+    assert_equal "b", Fixture.fins_at_(%w[a b], 1)
+    assert_equal 6, Fixture.fins_item([5, 6], 1)
+    assert_equal 5, Fixture.fins_window(3, 2, 3)
+    { -> { Fixture.fins_at_(%w[a b], 2) } => "arguments must satisfy i < xs.size",
+      -> { Fixture.fins_at_([], 0) } => "arguments must satisfy i < xs.size",
+      -> { Fixture.fins_at_(%w[a], -1) } => "i must be a non-negative Integer (Nat), got -1",
+      -> { Fixture.fins_item([5], 1) } => "arguments must satisfy i < xs.length",
+      -> { Fixture.fins_window(3, 3, 0) } => "arguments must satisfy i < n",
+      -> { Fixture.fins_window(3, 0, 4) } => "arguments must satisfy j < n + 1" }.each do |call, message|
+      assert_equal message, assert_raises(ArgumentError, &call).message
+    end
+    refute_respond_to Fixture, :fins_positive
+    refute_respond_to Fixture, :fins_same
+    assert_match "def self.fins_at_: (Array[String] xs, Integer i) -> String", File.read(File.join(OUT_DIR, "fixture.rbs"))
+  end
+
   def test_vector_is_a_size_checked_array
     assert_equal 6, Fixture.vectors_sum([1, 2, 3])
     assert_equal [4, 5], Fixture.vectors_make(4)

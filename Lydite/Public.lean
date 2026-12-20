@@ -118,6 +118,8 @@ structure PubFn where
   effect : Effect := .pure
   -- Not parameters in Ruby: each proof is checked from the data parameters before it, and Lean gets `nil`.
   proofs : Array (Nat × Name × String × Nat) := #[]
+  -- Not proofs: a `Fin e` index is an argument itself, so nothing is inserted for it.
+  bounds : Array (Name × String × Nat) := #[]
 
 structure Api where
   mod : Name
@@ -702,10 +704,19 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
 
 -- Not the proofs themselves: Ruby has none to give. Each proof parameter leaves the type, with its
 -- position and condition, unless a later type mentions it.
-def stripProofs (ty : Expr) : MetaM (Option (Expr × Array (Nat × Option (Expr × String × Nat)))) :=
+-- Not `Fin e` itself: Ruby passes the index as a Nat, so its type becomes `Nat` and `i < e` a check.
+def natBinders (e : Expr) (ks : Array Nat) (k : Nat := 0) : Expr :=
+  match e with
+  | .forallE n t b bi => .forallE n (if ks.contains k then mkConst ``Nat else t) (natBinders b ks (k + 1)) bi
+  | e => e
+
+def stripProofs (ty : Expr) :
+    MetaM (Option (Expr × Array (Nat × Option (Expr × String × Nat)) × Array (Option (Expr × String × Nat)))) :=
   Meta.forallTelescope ty fun xs body => do
     let mut data := #[]
     let mut proofs := #[]
+    let mut bounds := #[]
+    let mut nats := #[]
     for x in xs, i in [0:xs.size] do
       let t := (← Meta.inferType x).cleanupAnnotations
       if ← Meta.isProp t then
@@ -713,22 +724,37 @@ def stripProofs (ty : Expr) : MetaM (Option (Expr × Array (Nat × Option (Expr 
         let text ← propText t
         proofs := proofs.push (i, fn.map (·, text, data.size))
       else
+        -- Not a bound that later types mention: they would need the `Fin` itself, not its value.
+        if t.isAppOfArity ``Fin 1 && t.appArg!.hasFVar then
+          let later ← (xs.extract (i + 1) xs.size).anyM fun y => return (← Meta.inferType y).containsFVar x.fvarId!
+          unless later || body.containsFVar x.fvarId! do
+            let cond ← Meta.withLocalDeclD (← x.fvarId!.getUserName) (mkConst ``Nat) fun y => do
+              let prop ← Meta.mkAppM ``LT.lt #[y, t.appArg!]
+              let fn ← try checkFn prop (data.push y) catch _ => pure none
+              return fn.map (·, s!"{← propText prop}", data.size + 1)
+            bounds := bounds.push cond
+            nats := nats.push data.size
         data := data.push x
-    if proofs.isEmpty then return none
-    let stripped ← Meta.mkForallFVars data body
-    return if stripped.hasFVar then none else some (stripped, proofs)
+    if proofs.isEmpty && bounds.isEmpty then return none
+    let stripped := natBinders (← Meta.mkForallFVars data body) nats
+    return if stripped.hasFVar then none else some (stripped, proofs, bounds)
 
 -- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
 def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option String) := do
   let reject (why : MessageData) : PubM (Option String) := do
     unless lenient do throwError "`{r}` {why}; rename it"
     return some (← why.toString)
-  let (ty, proofs) := (← (stripProofs info.type).run').getD (info.type, #[])
+  let (ty, proofs, bounds) := (← (stripProofs info.type).run').getD (info.type, #[], #[])
   let mut checks := #[]
   for (i, cond) in proofs do
     let some (value, prop, arity) := cond | return some s!"a proof parameter cannot be checked (no Decidable instance, or it mentions another proof)"
     let some check ← addCheck value value | return some s!"the condition `{prop}` did not compile"
     checks := checks.push (i, check, prop, arity)
+  let mut limits := #[]
+  for cond in bounds do
+    let some (value, prop, arity) := cond | return some s!"a `Fin` bound cannot be checked"
+    let some check ← addCheck value value | return some s!"the condition `{prop}` did not compile"
+    limits := limits.push (check, prop, arity)
   let (params, result, error, effect) ← match ← signature (dropDependentDefaults ty) with
     | .ok sig => pure sig
     | .error why => return some why
@@ -739,7 +765,7 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option S
   if let some other := (← get).fns.find? (·.name == name) then
     unless lenient do throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
     return some s!"`{other.decl}` already is the Ruby method `{name}`"
-  modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect, proofs := checks } }
+  modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect, proofs := checks, bounds := limits } }
   return none
 
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
@@ -1029,7 +1055,8 @@ def Api.helpers (a : Api) : List Helper :=
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
   let lean := f.params.map fun p => p.ty.toLean p.name
-  let checks := f.proofs.foldl (init := checks) fun out (_, check, prop, arity) =>
+  let conds := f.bounds ++ f.proofs.map (·.2)
+  let checks := conds.foldl (init := checks) fun out (check, prop, arity) =>
     out ++ s!"    raise ::ArgumentError, \"arguments must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({", ".intercalate (lean.extract 0 arity).toList}) == 1\n"
   let args := f.proofs.foldl (init := lean) fun as (i, _) => as.insertIdxIfInBounds i "nil"
   -- Not without the world: an `IO` function takes it as its last argument.
