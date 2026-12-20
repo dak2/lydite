@@ -183,7 +183,7 @@ class CompileTest < Minitest::Test
     assert_includes out, "`Fixture.Unsupported.Forest` is a recursive structure; write it as an `inductive` instead"
     assert_includes out, "`Option Fixture.Unsupported.MaybeNat` is not a public type yet: `none` and `some none`"
     assert_includes out, "`List (IO Nat)` is not a public type yet: `IO` is public only as a function's whole result"
-    assert_includes out, "`Lean.Json` is declared in another module"
+    assert_includes out, "`Lean.Json` is a type of Lean's library (`Lean.Data.Json.Basic`), which has no Ruby class"
     assert_match(/Secret` is private or compiler-internal/, out)
   end
 
@@ -191,6 +191,63 @@ class CompileTest < Minitest::Test
     out, status = compile("Fixture.Clash.both")
     refute status.success?
     assert_match "both become the Ruby constant `Clash::Item`", out
+  end
+
+  def test_imported_type_on_a_taken_ruby_constant_fails
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"shop\"\n\n[[lean_lib]]\nname = \"Common\"\n\n[[lean_lib]]\nname = \"Shop\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Common.lean"), "structure Common.Money where\n  cents : Int\n")
+      File.write(File.join(dir, "Shop.lean"), "import Common\nstructure Shop.Common.Money where\n  yen : Nat\n" \
+                 "def Shop.both (a : _root_.Common.Money) (b : Shop.Common.Money) : Int := a.1 + b.1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.both", "-o", File.join(dir, "out"), chdir: dir)
+      refute status.success?
+      assert_match "both become the Ruby constant `Common::Money`", out
+      File.write(File.join(dir, "Shop.lean"), "import Common\nstructure Shop.Common.Money where\n  yen : Nat\n" \
+                 "def Shop.yen (b : Shop.Common.Money) : Nat := b.1\n" \
+                 "def Shop.call (a : _root_.Common.Money) (f : Nat → Nat) : Nat := f a.1.toNat\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.yen", "Shop.call", "-o", File.join(dir, "out"), chdir: dir)
+      assert status.success?, out
+      assert_match "`Shop.call` gets no public method", out
+      File.write(File.join(dir, "Common.lean"), "structure Array.Meta where\n  n : Nat\n")
+      File.write(File.join(dir, "Shop.lean"), "import Common\ndef Shop.size (m : Array.Meta) : Nat := m.1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.size", "-o", File.join(dir, "out"), chdir: dir)
+      refute status.success?
+      assert_match "`Array.Meta` would hide Ruby's `Array` in the generated RBS", out
+      File.write(File.join(dir, "Common.lean"), "structure Array.Callback where\n  run : Nat → Nat\n")
+      File.write(File.join(dir, "Shop.lean"), "import Common\ndef Shop.call (c : Array.Callback) : Nat := c.1 1\ndef Shop.one : Nat := 1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.call", "Shop.one", "-o", File.join(dir, "out"), chdir: dir)
+      assert status.success?, out
+      assert_match "`Shop.call` gets no public method", out
+      File.write(File.join(dir, "Common.lean"), "inductive Array.Callback where\n  | blank\n  | run (f : Nat → Nat)\n")
+      File.write(File.join(dir, "Shop.lean"), "import Common\ndef Shop.call : Array.Callback → Nat\n  | .blank => 0\n  | .run f => f 1\ndef Shop.one : Nat := 1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.call", "Shop.one", "-o", File.join(dir, "out"), chdir: dir)
+      assert status.success?, out
+      assert_match "`Shop.call` gets no public method", out
+      File.write(File.join(dir, "Common.lean"), "structure Array.Meta where\n  n : Nat\n")
+      File.write(File.join(dir, "Shop.lean"), "import Common\ndef Shop.call (m : Array.Meta) (f : Nat → Nat) : Nat := f m.n\ndef Shop.one : Nat := 1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.call", "Shop.one", "-o", File.join(dir, "out"), chdir: dir)
+      assert status.success?, out
+      assert_match "`Shop.call` gets no public method", out
+      File.write(File.join(dir, "Common.lean"), "inductive Array.Kind where\n  | blank\n  | tag (s : String)\n")
+      File.write(File.join(dir, "Shop.lean"), "import Common\ndef Shop.kind : Array.Kind → Nat\n  | .blank => 0\n  | .tag _ => 1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "Shop.kind", "-o", File.join(dir, "out"), chdir: dir)
+      refute status.success?
+      assert_match "`Array.Kind` would hide Ruby's `Array` in the generated RBS", out
+    end
+  end
+
+  def test_imported_type_from_a_project_module_named_like_lean_is_public
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"shop\"\n\n[[lean_lib]]\nname = \"Ext\"\nroots = [\"Lean.Extensions\"]\n\n[[lean_lib]]\nname = \"Shop\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      FileUtils.mkdir_p(File.join(dir, "Lean"))
+      File.write(File.join(dir, "Lean/Extensions.lean"), "structure Shared.Money where\n  cents : Int\n")
+      File.write(File.join(dir, "Shop.lean"), "import Lean.Extensions\ndef Shop.cents (m : Shared.Money) : Int := m.1\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Shop", "-o", File.join(dir, "out"), chdir: dir)
+      assert status.success?, out
+      assert_match "1 public methods", out
+    end
   end
 
   def test_root_without_public_method_warns_with_the_reason

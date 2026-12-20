@@ -183,6 +183,10 @@ structure Api where
   structs : Array PubStruct := #[]
   variants : Array PubVariant := #[]
   skipped : Array Skip := #[]
+  -- Not by name: a project module may be called `Lean.Extensions`; these come from Lean's own install.
+  library : NameSet := {}
+  -- Not thrown at once: a signature that turns out unsupported is only skipped, and must not stop compilation.
+  clash : Option MessageData := none
 
 def snakeCase (s : String) : String := Id.run do
   let mut out := ""
@@ -236,29 +240,52 @@ def isConstName (s : String) : Bool :=
 -- Not allowing these as structure names: generated code defines them in the same module.
 def generatedConsts : List String := ["ENTRYPOINTS", "LEAN_NAMES", "Lydite"]
 
+-- Not allowing these as the first part of a Ruby path: the RBS names Ruby's classes without `::`.
+def rbsCoreConsts : List String := ["Integer", "String", "Float", "Array", "Hash"]
+
 -- Not `::` in method names: the private converters of `Shop::Account` are `encode_Shop_Account`.
 def structIdent (ruby : String) : String := ruby.replace "::" "_"
 
 abbrev PubM := StateT Api CoreM
 
--- Not only names under the module's namespace: a type the module itself declares elsewhere (`structure Invoice`
--- above `namespace Orders`) nests under the Ruby module all the same. Not an imported type: its class belongs to its own module.
+def nameClash (m : MessageData) : PubM Unit :=
+  modify fun a => if a.clash.isSome then a else { a with clash := some m }
+
+-- Not Lean's own library: its types (`Lean.Json`, `Std.Format`) have internals Ruby callers should not build.
+def libraryModule (env : Environment) (library : NameSet) (n : Name) : Option Name := do
+  let idx ← env.getModuleIdxFor? n
+  let m := env.header.moduleNames[idx.toNat]!
+  guard (library.contains m)
+  pure m
+
+-- Not only names under the module's namespace: a type declared elsewhere, in this module (`structure Invoice`
+-- above `namespace Orders`) or in an imported one (`Common.Money`), nests under the Ruby module all the same.
+-- Not a top-level `::Common::Money`: two generated files would both define it, so each file gets its own class.
 def constPath (n : Name) : PubM (Option (List String)) := do
   let mod := (← get).mod
   let env ← getEnv
-  let rel ← if mod.isPrefixOf n && n != mod then pure (n.replacePrefix mod .anonymous)
-    else if (env.getModuleIdxFor? n).isSome && env.getModuleIdxFor? n == env.getModuleIdx? mod then pure n
-    else return none
+  let some idx := env.getModuleIdxFor? n | return none
+  -- Not by the namespace: a module named `System` would otherwise take in Lean's `System.FilePath`.
+  if (libraryModule env (← get).library n).isSome && env.getModuleIdx? mod != some idx then return none
+  let rel := if mod.isPrefixOf n && n != mod then n.replacePrefix mod .anonymous else n
   unless !rel.isAnonymous && !rel.isInternal do return none
   let parts := rel.components.filterMap fun | .str .anonymous p => some p | _ => none
   unless parts.length == rel.components.length do return none
-  return some (parts.map String.capitalize)
+  let path := parts.map String.capitalize
+  return some path
+
+def checkReserved (n : Name) (ruby : String) : PubM Unit := do
+  let path := ruby.splitOn "::"
+  if let some g := path.head?.filter generatedConsts.contains then
+    nameClash m!"`{n}` would clash with the generated `{g}` constant in Ruby; rename it"
+  if let some g := path.head?.filter rbsCoreConsts.contains then
+    nameClash m!"`{n}` would hide Ruby's `{g}` in the generated RBS; move it into another namespace"
 
 def checkHelperName (decl : Name) (ruby : String) : PubM Unit := do
   let a ← get
   let taken := a.structs.map (fun s => (s.decl, s.ruby)) ++ a.variants.map fun v => (v.decl, v.ruby)
   if let some (other, _) := taken.find? fun (_, r) => r != ruby && structIdent r == structIdent ruby then
-    throwError "`{decl}` and `{other}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
+    nameClash m!"`{decl}` and `{other}` both need the Ruby helper `encode_{structIdent ruby}`; rename one"
 
 def methodName (n : Name) : String := n.mangle
 
@@ -600,9 +627,9 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
   let some path ← constPath n | return none
   let ruby := "::".intercalate path
   if let some other := (← get).variants.find? (·.ruby == ruby) then
-    throwError "`{n}` and `{other.decl}` both become the Ruby module `{ruby}`"
+    nameClash m!"`{n}` and `{other.decl}` both become the Ruby module `{ruby}`"
   if let some other := (← get).structs.find? (·.ruby == ruby) then
-    throwError "`{n}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+    nameClash m!"`{n}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   checkHelperName n ruby
   -- Not after the constructors: a recursive field has to find its own type already there.
   modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[] } }
@@ -661,11 +688,11 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
       | _, _ => pure #[]
     -- Not the subobject's own name: Ruby sees only the fields it lends.
     for (rn, ln) in if inherited.isEmpty then #[(name, b)] else inherited.map fun g => (g.name, g.lean) do
-      unless isIdent rn do throwError "`{decl}`: field `{ln}` cannot be a Ruby name (`{rn}`); rename it"
+      unless isIdent rn do nameClash m!"`{decl}`: field `{ln}` cannot be a Ruby name (`{rn}`); rename it"
       if let some (_, other) := leanNames.find? (·.1 == rn) then
-        throwError "`{decl}`: fields `{other}` and `{ln}` both become the Ruby field `{rn}`"
+        nameClash m!"`{decl}`: fields `{other}` and `{ln}` both become the Ruby field `{rn}`"
       if dataMethods.contains rn then
-        throwError "`{decl}`: field `{ln}` would replace Data's `{rn}` method in Ruby; rename it"
+        nameClash m!"`{decl}`: field `{ln}` would replace Data's `{rn}` method in Ruby; rename it"
       leanNames := leanNames.push (rn, ln)
     let slot ← if trivial then pure (.obj 0) else
       match slotOf layout.ctorInfo f with
@@ -676,14 +703,12 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
       | some d => (fieldDefault fty d).run'
       | none => pure none
     fields := fields.push { name, ty := fty, slot, default, inherited, lean := b }
-  unless path.all isConstName do throwError "`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
-  if let some g := path.head?.filter generatedConsts.contains then
-    throwError "`{n}` would clash with the generated `{g}` constant in Ruby; rename it"
+  unless path.all isConstName do nameClash m!"`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
   let sameClass := (← get).structs.any fun o => o.ruby == ruby && o.decl == decl && generic.isSome
   if let some other := (← get).structs.find? fun o => o.ruby == ruby && !sameClass then
-    throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+    nameClash m!"`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   if let some other := (← get).variants.find? (·.ruby == ruby) then
-    throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+    nameClash m!"`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   unless sameClass do checkHelperName decl ruby
   -- Not `toPos.n` in a message: Ruby callers know the inherited field as `n`.
   let subs := fields.filter (fun (f : PubField) => !f.inherited.isEmpty) |>.map fun f => s!"{f.lean}."
@@ -728,9 +753,9 @@ partial def whyNot (ty : Expr) (seen : List Name := []) : PubM (Option String) :
       return some "a monadic action; expose a function that runs it (e.g. `(act x).run s`) and returns plain values"
     let env ← getEnv
     if ty.getAppArgs.isEmpty && (env.find? n matches some (.inductInfo _)) && (← constPath n).isNone then
-      if env.getModuleIdxFor? n == env.getModuleIdx? (← get).mod then
-        return some s!"`{n}` is private or compiler-internal, so it has no Ruby name; make it a plain declaration"
-      return some s!"`{n}` is declared in another module outside namespace `{(← get).mod}`; move it into that namespace or the compiled module, or wrap the value"
+      if let some m := libraryModule env (← get).library n then
+        return some s!"`{n}` is a type of Lean's library (`{m}`), which has no Ruby class; convert it to plain values, e.g. a `String`"
+      return some s!"`{n}` is private or compiler-internal, so it has no Ruby name; make it a plain declaration"
     if ty.getAppArgs.isEmpty && isStructure env n && !seen.contains n then
       if let some (.inductInfo i) := env.find? n then
         if i.isRec then return some s!"`{n}` is a recursive structure; write it as an `inductive` instead"
@@ -920,9 +945,14 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (
     let some (value, prop, arity) := cond | return some (.uncheckedCondition, s!"a `Fin` or `Vector` bound over the parameters cannot be checked (it mentions a proof)")
     let some check ← addCheck value value | return some (.uncheckedCondition, s!"the condition `{prop}` did not compile")
     limits := limits.push (check, prop, arity)
+  let before ← get
   let (params, result, error, effect) ← match ← signature (dropDependentDefaults ty) with
     | .ok sig => pure sig
     | .error why => return some (.unsupportedType, why)
+  for s in (← get).structs.extract before.structs.size do
+    if s.variant.isNone then checkReserved s.decl s.ruby
+  for v in (← get).variants.extract before.variants.size do checkReserved v.decl v.ruby
+  if let some m := (← get).clash then throwError m
   let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
   let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
   unless isMethodName name do return ← reject m!"cannot be a Ruby method name (`{name}`)"
@@ -936,7 +966,7 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
 -- Not always failing on a root Ruby cannot take: in a whole module nobody asked for that function.
 -- `accept` sees the root with the checks it added, so code the emitter rejects skips only that root.
-def publicApi (mod : Name) (roots : Array Name) (lenient := false)
+def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := false)
     (accept : Environment → Array Name → Except String Unit := fun _ _ => .ok ()) :
     CoreM (Api × Environment) := do
   let run : PubM Unit := do
@@ -961,7 +991,7 @@ def publicApi (mod : Name) (roots : Array Name) (lenient := false)
         -- Not keeping the environment: a check compiled for a skipped root would take its name from the next one.
         setEnv env
         set { saved with skipped := saved.skipped.push { decl := r, kind, why } }
-  return ((← run.run { mod }).2, ← getEnv)
+  return ((← run.run { mod, library }).2, ← getEnv)
 
 -- Not only the listed roots: a raised `IO.Error` is turned into its message by Lean's own function.
 def Api.roots (a : Api) : Array Name :=

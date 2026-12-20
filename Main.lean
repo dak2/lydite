@@ -15,7 +15,7 @@ def lake (args : Array String) : IO String := do
   return out.stdout.trimAsciiEnd.toString
 
 -- Not findSysroot: it needs `lean` on PATH; lake reports the sysroot and search path it builds with.
-def initProjectSearchPath (mod : Name) : IO Unit := do
+def initProjectSearchPath (mod : Name) : IO System.FilePath := do
   unless (← System.FilePath.pathExists "lakefile.toml") || (← System.FilePath.pathExists "lakefile.lean") do
     throw <| .userError "no lakefile.toml or lakefile.lean here: run lydite in the Lake project of <Module>"
   let sysroot ← lake #["env", "printenv", "LEAN_SYSROOT"]
@@ -26,6 +26,7 @@ def initProjectSearchPath (mod : Name) : IO Unit := do
   discard <| lake #["build", mod.toString]
   let path ← lake #["env", "printenv", "LEAN_PATH"]
   initSearchPath sysroot (System.SearchPath.parse path)
+  return sysroot
 
 def Lydite.Skip.json (s : Lydite.Skip) : Json :=
   Json.mkObj <| [("decl", toJson s.decl.toString), ("kind", toJson s.kind.id), ("reason", toJson s.why)] ++
@@ -60,7 +61,7 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[]) : IO UInt32 := do
     if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
     return 1
-  try initProjectSearchPath mod catch e => return ← fatal (toString e)
+  let sysroot ← try initProjectSearchPath mod catch e => return ← fatal (toString e)
   enableInitializersExecution
   let env ← try importModules #[{ module := mod }] {} (loadExts := true)
     catch e => return ← fatal s!"cannot load `{mod}`: {e}"
@@ -102,7 +103,14 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     return 1
   let keys ← Lydite.specKeys env
   let accept env names := discard <| Lydite.collect env names keys >>= (Lydite.checkExterns ·.1)
-  let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
+  -- Not `normalize`: it keeps symlinks, and a string prefix also matches a sibling like `lib/lean-extra`.
+  let canonical (p : System.FilePath) : IO (List String) := do
+    return (← try IO.FS.realPath p catch _ => pure p.normalize).components
+  let lib ← canonical (← getLibDir sysroot)
+  let library ← env.header.moduleNames.foldlM (init := {}) fun set m => do
+    let olean ← try findOLean m catch _ => return set
+    return if lib.isPrefixOf (← canonical olean) then set.insert m else set
+  let (api, env) ← try (Lydite.publicApi mod roots library whole accept).toIO' ctx { env }
     catch e => return ← fatal (toString e)
   if whole then roots := api.fns.map (·.decl)
   let methods := api.fns.map fun f => (f.decl, f.json mod)

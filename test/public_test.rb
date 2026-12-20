@@ -551,6 +551,18 @@ class PublicTest < Minitest::Test
     assert_match "def self.bit_vecs_bump: (Integer x, ?Integer by_) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
+  def test_imported_types_nest_under_the_compiled_module
+    money = Fixture::Shared::Money
+    assert_equal money.new(cents: 5), Fixture.imports_add(money.new(cents: 2), money.new(cents: 3))
+    assert_equal ["a", ""], [Fixture.imports_name(Fixture::Shared::Tag::Label.new(s: "a")), Fixture.imports_name(Fixture::Shared::Tag::Blank.new)]
+    assert_equal [Fixture::Shared::Tag::Label.new(s: "x"), Fixture::Shared::Tag::Blank.new], Fixture.imports_tags(["x", ""])
+    assert_equal 3, Fixture.imports_step(Fixture::Shared::Pos.new(n: 2)).n
+    assert_raises(ArgumentError) { Fixture::Shared::Pos.new(n: 0) }
+    assert_raises(ArgumentError) { Fixture.imports_add(1, money.new(cents: 3)) }
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_match "def self.imports_add: (Shared::Money a, Shared::Money b) -> Shared::Money", rbs
+  end
+
   def test_string_slice_crosses_as_the_text_it_covers
     assert_equal "héllo", Fixture.slices_trimmed("  héllo \n")
     assert_equal ["a", "bé", "", "c"], Fixture.slices_parts("a bé  c")

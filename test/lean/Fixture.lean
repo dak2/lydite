@@ -1,4 +1,5 @@
 import Fixture.Nested
+import Fixture.Shared
 import Std.Data.HashMap
 import Std.Data.HashSet
 import Std.Data.TreeMap
@@ -1829,6 +1830,15 @@ def floats (a b : Float) : List Float × List String × List Nat :=
    [a.toUInt64.toNat, a.toUInt8.toNat, a.toUSize.toNat, (decide (a < b)).toNat, (a == b).toNat, a.isNaN.toNat])
 
 end Lib
+
+namespace Imports
+
+def add (a b : Shared.Money) : Shared.Money := ⟨a.cents + b.cents⟩
+def name (t : Shared.Tag) : String := match t with | .label s => s | .blank => ""
+def tags (xs : List String) : List Shared.Tag := xs.map fun s => if s.isEmpty then .blank else .label s
+def step (p : Shared.Pos) : Shared.Pos := ⟨p.n + 1, by have := p.pos; omega⟩
+
+end Imports
 
 namespace Slices
 
