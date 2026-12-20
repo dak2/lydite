@@ -530,10 +530,14 @@ def code : Helper → String
       return apply(f, a) unless f.arity == fixed.size + 1
       return f.fn.call(a) if fixed.empty?
 
-      fixed.each(&:freeze) if f.frozen?
-      # Not the splat for one captured value: it builds an Array on every call.
-      return f.fn.call(fixed[0], a) if fixed.size == 1
+      # Not the splat or `each` for one captured value: on a frozen closure both cost more than the call.
+      if fixed.size == 1
+        c = fixed[0]
+        c.freeze if f.frozen?
+        return f.fn.call(c, a)
+      end
 
+      fixed.each(&:freeze) if f.frozen?
       f.fn.call(*fixed, a)
     end
 
@@ -542,9 +546,13 @@ def code : Helper → String
       return apply(f, a, b) unless f.arity == fixed.size + 2
       return f.fn.call(a, b) if fixed.empty?
 
-      fixed.each(&:freeze) if f.frozen?
-      return f.fn.call(fixed[0], a, b) if fixed.size == 1
+      if fixed.size == 1
+        c = fixed[0]
+        c.freeze if f.frozen?
+        return f.fn.call(c, a, b)
+      end
 
+      fixed.each(&:freeze) if f.frozen?
       f.fn.call(*fixed, a, b)
     end
 "
