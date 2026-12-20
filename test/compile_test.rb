@@ -237,6 +237,43 @@ class CompileTest < Minitest::Test
     end
   end
 
+  def test_with_puts_several_modules_in_one_file
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"multi\"\n" + %w[Common Billing Shipping].map { "\n[[lean_lib]]\nname = \"#{_1}\"\n" }.join)
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Common.lean"), "structure Common.Money where\n  cents : Int\ndef A.cost : Nat := 1\n")
+      File.write(File.join(dir, "Billing.lean"), "import Common\ndef Billing.total (xs : List Nat) : Common.Money := ⟨(xs.foldl (· + ·) 0 : Nat)⟩\n")
+      File.write(File.join(dir, "Shipping.lean"), "import Common\nnamespace Shipping\ndef _root_.A.cost.tax : Nat := 2\nstructure Address where\n  city : String\n" \
+                 "def quote (m : Common.Money) (a : Address) : String := s!\"{a.city}: {m.cents + 500}\"\nend Shipping\n")
+      out_dir = File.join(dir, "out")
+      out, status = Open3.capture2e(LYDITE, "compile", "Billing", "--with", "Shipping", "--with", "Billing", "-o", out_dir, chdir: dir)
+      assert status.success?, out
+      assert_match "3 public methods", out
+      src = File.read(File.join(out_dir, "billing.rb"))
+      assert_equal 1, src.scan("Common::Money = ").size
+      script = "require #{File.join(out_dir, "billing.rb").dump}; m = Billing.total([100, 250]); " \
+               "puts Billing.shipping_quote(m, Billing::Shipping::Address.new(city: \"Kyoto\"))"
+      ruby_out, ruby_status = Open3.capture2e(RbConfig.ruby, "-e", script)
+      assert ruby_status.success?, ruby_out
+      assert_equal "Kyoto: 850\n", ruby_out
+      assert_includes File.read(File.join(out_dir, "billing.rbs")), "def self.shipping_quote: (Common::Money m, Shipping::Address a) -> String"
+      out, _ = Open3.capture2(LYDITE, "compile", "Billing", "--with", "Shipping", "--json", "--check", chdir: dir)
+      report = JSON.parse(out)
+      assert report["ok"]
+      assert_equal [["Billing.total", "Billing.total"], ["A.cost.tax", "Billing.a_cost_tax"],
+                    ["Shipping.quote", "Billing.shipping_quote"]],
+                   report["exports"].map { [_1["decl"], _1["method"]] }
+      [%w[Billing Billing.total --with Shipping], %w[Billing --with], %w[Billing --with -o out], %w[Billing --with --strict Shipping]].each do |args|
+        out, status = Open3.capture2e(LYDITE, "compile", *args, chdir: dir)
+        assert_equal 2, status.exitstatus, out
+        assert_match "usage:", out
+      end
+      out, status = Open3.capture2e(LYDITE, "compile", "Billing", "--with", "Nowhere", chdir: dir)
+      refute status.success?
+      assert_match "Nowhere", out
+    end
+  end
+
   def test_imported_type_from_a_project_module_named_like_lean_is_public
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "lakefile.toml"), "name = \"shop\"\n\n[[lean_lib]]\nname = \"Ext\"\nroots = [\"Lean.Extensions\"]\n\n[[lean_lib]]\nname = \"Shop\"\n")
