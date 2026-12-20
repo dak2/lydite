@@ -1641,4 +1641,97 @@ structure Struct where
 def shadowed (e : Encoding) (p : Process) (d : Data) (m : Math) (a : ArgumentError) (i : IndexError) (s : Struct) : String × Nat :=
   (p.name ++ "!", e.bits + p.pid + d.bytes.size + a.code + i.pos + (if s.ok then 1 else 0) + match m with | .add a b => a + b | .neg _ => 0)
 
+namespace Coverage
+
+def u8 (a b : Nat) (f : Float) : List Nat × Float × Float :=
+  let x := a.toUInt8
+  let y := b.toUInt8
+  ([(x / y).toNat, (x % y).toNat, (-x).toNat, (x &&& y).toNat, (x ||| y).toNat, (x ^^^ y).toNat, (~~~x).toNat,
+    (x <<< y).toNat, (x >>> y).toNat, x.log2.toNat, (decide (x < y)).toNat, (decide (x ≤ y)).toNat, (decide (x = y)).toNat,
+    x.toUInt16.toNat, x.toUInt32.toNat, x.toUInt64.toNat, x.toUSize.toNat, (decide (x < y)).toUInt8.toNat, (UInt8.ofBitVec x.toBitVec).toNat, f.toUInt8.toNat],
+   x.toFloat, (x * y).toFloat)
+def u16 (a b : Nat) (f : Float) : List Nat × Float × Float :=
+  let x := a.toUInt16
+  let y := b.toUInt16
+  ([(x / y).toNat, (x % y).toNat, (-x).toNat, (x &&& y).toNat, (x ||| y).toNat, (x ^^^ y).toNat, (~~~x).toNat,
+    (x <<< y).toNat, (x >>> y).toNat, x.log2.toNat, (decide (x < y)).toNat, (decide (x ≤ y)).toNat, (decide (x = y)).toNat,
+    x.toUInt8.toNat, x.toUInt32.toNat, x.toUInt64.toNat, x.toUSize.toNat, (decide (x < y)).toUInt16.toNat, (UInt16.ofBitVec x.toBitVec).toNat, f.toUInt16.toNat],
+   x.toFloat, (x * y).toFloat)
+def u32 (a b : Nat) (f : Float) : List Nat × Float × Float :=
+  let x := a.toUInt32
+  let y := b.toUInt32
+  ([(x / y).toNat, (x % y).toNat, (-x).toNat, (x &&& y).toNat, (x ||| y).toNat, (x ^^^ y).toNat, (~~~x).toNat,
+    (x <<< y).toNat, (x >>> y).toNat, x.log2.toNat, (decide (x < y)).toNat, (decide (x ≤ y)).toNat, (decide (x = y)).toNat,
+    x.toUInt8.toNat, x.toUInt16.toNat, x.toUInt64.toNat, x.toUSize.toNat, (decide (x < y)).toUInt32.toNat, (UInt32.ofBitVec x.toBitVec).toNat, f.toUInt32.toNat],
+   x.toFloat, (x * y).toFloat)
+def u64 (a b : Nat) (f : Float) : List Nat × Float × Float :=
+  let x := a.toUInt64
+  let y := b.toUInt64
+  ([(x / y).toNat, (x % y).toNat, (-x).toNat, (x &&& y).toNat, (x ||| y).toNat, (x ^^^ y).toNat, (~~~x).toNat,
+    (x <<< y).toNat, (x >>> y).toNat, x.log2.toNat, (decide (x < y)).toNat, (decide (x ≤ y)).toNat, (decide (x = y)).toNat,
+    x.toUInt8.toNat, x.toUInt16.toNat, x.toUInt32.toNat, x.toUSize.toNat, (decide (x < y)).toUInt64.toNat, (UInt64.ofBitVec x.toBitVec).toNat, f.toUInt64.toNat],
+   x.toFloat, (x * y).toFloat)
+def usize (a b : Nat) (f : Float) : List Nat × Float × Float :=
+  let x := a.toUSize
+  let y := b.toUSize
+  ([(x / y).toNat, (x % y).toNat, (-x).toNat, (x &&& y).toNat, (x ||| y).toNat, (x ^^^ y).toNat, (~~~x).toNat,
+    (x <<< y).toNat, (x >>> y).toNat, x.log2.toNat, (decide (x < y)).toNat, (decide (x ≤ y)).toNat, (decide (x = y)).toNat,
+    x.toUInt8.toNat, x.toUInt16.toNat, x.toUInt32.toNat, x.toUInt64.toNat, (decide (x < y)).toUSize.toNat, (USize.ofBitVec x.toBitVec).toNat, f.toUSize.toNat],
+   x.toFloat, (x * y).toFloat)
+def ints (a b : Int) : List Int × Bool :=
+  ([Int.divExact (a * b) b (Int.dvd_mul_left a b), Int.divExact 0 b (Int.dvd_zero b)], (Int.decNonneg a).decide)
+def bytes (xs : List Nat) (i b : Nat) : List Nat :=
+  let bs := ByteArray.mk (xs.map (·.toUInt8)).toArray
+  let s := if h : i < bs.size then bs.set i b.toUInt8 h else bs
+  let u := if h : i.toUSize.toNat < bs.size then bs.uset i.toUSize (b + 1).toUInt8 h else bs
+  (s.markLinear.toList ++ (bs.propagateMark u).toList).map (·.toNat)
+def floats (xs : List Float) (i : Nat) (x : Float) : List Float :=
+  let fs := FloatArray.mk xs.toArray
+  let got := if h : i < fs.size then [fs.get i h] else []
+  let s := if h : i < fs.size then fs.set i x h else fs
+  let u := if h : i.toUSize.toNat < fs.size then fs.uset i.toUSize (x * 2) h else fs
+  got ++ s.markLinear.toList ++ u.toList
+def strings (s : String) (i : Nat) : List Nat × String :=
+  let byte := if h : i.toUSize.toNat < s.utf8ByteSize then [(String.Internal.ugetUTF8Byte s i.toUSize h).toNat] else []
+  (byte, s.propagateMark (s ++ "!"))
+def refs (n : Nat) : Bool × Bool × Nat := runST fun σ => do
+  let r : ST.Ref σ Nat ← ST.mkRef n
+  let s : ST.Ref σ Nat ← ST.mkRef n
+  r.set (n + 1)
+  return (← r.ptrEq r, ← r.ptrEq s, ← r.get)
+def traced (n : Nat) : Nat := dbgTraceIfShared "shared" (dbgTrace s!"n = {n}" fun _ => n + 1)
+def tasks (n : Nat) : BaseIO (Nat × String) := do
+  let t := Task.pure n
+  return (t.get, toString (repr (← IO.getTaskState t)))
+def platform : List Bool := [System.Platform.isWindows, System.Platform.isOSX, System.Platform.isLinux, System.Platform.isEmscripten]
+def handles (path : String) : IO (String × Bool) := do
+  let h ← IO.FS.Handle.mk path .readWrite
+  h.putStr "hello world"
+  h.flush
+  h.rewind
+  h.truncate
+  h.putStr "bye"
+  h.flush
+  return (← IO.FS.readFile path, ← h.isTty)
+def paths (path : String) : IO (String × Bool × Bool) := do
+  let real ← IO.FS.realPath path
+  let info ← System.FilePath.symlinkMetadata path
+  return (real.toString, info.type == .file, (← IO.appPath).toString.length > 0)
+def pid : IO Bool := do return (← IO.Process.getPID) > 0
+def names (a b : String) (n : Nat) : List Bool :=
+  let x := (Lean.Name.mkSimple a).str b |>.num n
+  let y := (Lean.Name.mkSimple a).str b |>.num 1
+  [x == y, x == x.getPrefix.num n, x.getPrefix == y.getPrefix, (Lean.Name.mkSimple a) == (Lean.Name.mkSimple b)]
+@[noinline] def callWith (f : Nat → Nat → Nat) (a b : Nat) : Nat := f a b
+def twoCaptured (x y : Nat) (xs : List Nat) : Nat :=
+  let f := fun a b => a * x + b * y
+  xs.foldl (fun acc a => callWith f acc a + callWith f a acc) 0
+def streams : IO (Bool × String) := do
+  return (← (← IO.getStdout).isTty, String.fromUTF8! (← (← IO.getStdin).read 3))
+def notEmpty (dir : String) : IO Unit := do
+  IO.FS.writeFile (System.FilePath.mk dir / "x") ""
+  IO.FS.removeDir dir
+
+end Coverage
+
 end Fixture
