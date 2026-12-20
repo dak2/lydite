@@ -369,6 +369,8 @@ def textCases : List Case := [
   ⟨``Text.escapedName, [v ""], v (Text.escapedName "")⟩,
   ⟨``Text.rawSet, [v "aé日🎉z", v 1, v 'e'], v (Text.rawSet "aé日🎉z" 1 'e')⟩,
   ⟨``Text.rawSet, [v "aé日🎉z", v 1, v '語'], v (Text.rawSet "aé日🎉z" 1 '語')⟩,
+  ⟨``Text.rawSet, [v "aé日🎉z", v 1, v 'ü'], v (Text.rawSet "aé日🎉z" 1 'ü')⟩,
+  ⟨``Text.rawSet, [v "aé日🎉z", v 3, v '本'], v (Text.rawSet "aé日🎉z" 3 '本')⟩,
   ⟨``Text.rawSet, [v "aé日🎉z", v 2, v 'x'], v (Text.rawSet "aé日🎉z" 2 'x')⟩,
   ⟨``Text.rawSet, [v "aé日🎉z", v 6, v '!'], v (Text.rawSet "aé日🎉z" 6 '!')⟩,
   ⟨``Text.rawSet, [v "aé日🎉z", v 10, v '🎉'], v (Text.rawSet "aé日🎉z" 10 '🎉')⟩,
