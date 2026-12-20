@@ -1084,6 +1084,20 @@ def Seg.width (s : Seg) : Int := s.ends[1] - s.ends[0]
 def first (v : Option (Vector Nat 1)) : Nat := v.map (·[0]) |>.getD 7
 def rows (vs : List (Vector Nat 2)) : Nat := vs.foldl (fun a v => a + v[0] * v[1]) 0
 def sized (n : Nat) (v : Vector Nat n) : Nat := v.size
+def rev (n : Nat) (v : Vector String n) : Vector String n := v.reverse
+def zip (n : Nat) (a b : Vector Nat n) : Vector Nat n := a.zipWith (· + ·) b
+def grow (n : Nat) (v : Vector Nat n) : Vector Nat (n + 1) := v.push 0
+def maybe (n : Nat) (v : Option (Vector Nat n)) : Nat := v.map (·.size) |>.getD 0
+def indexes (n : Nat) : Vector (Fin (n + 1)) n := Vector.ofFn fun i => i.castSucc
+abbrev Row (n : Nat) := Vector Nat n
+def flip (n : Nat) (v : Row n) : Row n := v.reverse
+def flipSome (n : Nat) (v : Row n) : Option (Row n) := some v.reverse
+abbrev Rows (n : Nat) := Option (Vector Nat n)
+def ones (n : Nat) : Rows n := if n == 0 then none else some (Vector.replicate n 1)
+abbrev RowOpt (n : Nat) := Option (Row n)
+def twos (n : Nat) : RowOpt n := some (Vector.replicate n 2)
+abbrev Reader (α : Type) := α → Nat
+def reader (n : Nat) : Reader (Fin n) := fun i => i.val
 
 end Vectors
 

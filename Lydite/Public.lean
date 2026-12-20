@@ -704,10 +704,30 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
 
 -- Not the proofs themselves: Ruby has none to give. Each proof parameter leaves the type, with its
 -- position and condition, unless a later type mentions it.
--- Not `Fin e` itself: Ruby passes the index as a Nat, so its type becomes `Nat` and `i < e` a check.
-def natBinders (e : Expr) (ks : Array Nat) (k : Nat := 0) : Expr :=
+-- Not `Fin e` or `Vector α e` itself: at runtime they are a Nat and an Array, which Ruby passes,
+-- and `i < e` or `v.size = e` becomes a check.
+def runtimeType (t : Expr) : Option Expr :=
+  if t.isAppOfArity ``Fin 1 then some (mkConst ``Nat [])
+  else if t.isAppOfArity ``Vector 2 then some (mkApp (mkConst ``Array [t.getAppFn.constLevels!.head!]) t.appFn!.appArg!)
+  else none
+
+-- Not `Expr.replace` with `runtimeType`: it stops at the Vector, leaving `Vector (Fin n) n` as `Array (Fin n)`,
+-- and it would not see through `abbrev Row (n : Nat) := Vector Nat n` inside an `Option`.
+partial def eraseBounds (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun e => do
+    unless e.hasFVar do return .done e
+    let u ← Meta.whnfR e
+    if u.isAppOfArity ``Vector 2 then
+      return .done (mkApp (mkConst ``Array [u.getAppFn.constLevels!.head!]) (← eraseBounds u.appFn!.appArg!))
+    if u.isAppOfArity ``Fin 1 then return .done (mkConst ``Nat)
+    if u == e || u.isForall then return .continue
+    -- Not every unfolding: `IO α` would turn into a form the signature no longer recognizes.
+    let erased ← eraseBounds u
+    return if erased != u then .done erased else .continue)
+
+def setBinders (e : Expr) (ks : Array (Nat × Expr)) (k : Nat := 0) : Expr :=
   match e with
-  | .forallE n t b bi => .forallE n (if ks.contains k then mkConst ``Nat else t) (natBinders b ks (k + 1)) bi
+  | .forallE n t b bi => .forallE n ((ks.find? (·.1 == k)).map (·.2) |>.getD t) (setBinders b ks (k + 1)) bi
   | e => e
 
 def stripProofs (ty : Expr) :
@@ -716,7 +736,7 @@ def stripProofs (ty : Expr) :
     let mut data := #[]
     let mut proofs := #[]
     let mut bounds := #[]
-    let mut nats := #[]
+    let mut swaps := #[]
     for x in xs, i in [0:xs.size] do
       let t := (← Meta.inferType x).cleanupAnnotations
       if ← Meta.isProp t then
@@ -724,19 +744,26 @@ def stripProofs (ty : Expr) :
         let text ← propText t
         proofs := proofs.push (i, fn.map (·, text, data.size))
       else
-        -- Not a bound that later types mention: they would need the `Fin` itself, not its value.
-        if t.isAppOfArity ``Fin 1 && t.appArg!.hasFVar then
-          let later ← (xs.extract (i + 1) xs.size).anyM fun y => return (← Meta.inferType y).containsFVar x.fvarId!
-          unless later || body.containsFVar x.fvarId! do
-            let cond ← Meta.withLocalDeclD (← x.fvarId!.getUserName) (mkConst ``Nat) fun y => do
-              let prop ← Meta.mkAppM ``LT.lt #[y, t.appArg!]
-              let fn ← try checkFn prop (data.push y) catch _ => pure none
-              return fn.map (·, s!"{← propText prop}", data.size + 1)
-            bounds := bounds.push cond
-            nats := nats.push data.size
+        -- Not a bound that later types mention: they would need the `Fin` or `Vector` itself.
+        -- Not the written type alone: `abbrev Row (n : Nat) := Vector Nat n` names the same thing.
+        let t ← do let u ← Meta.whnfR t; pure (if (runtimeType u).isSome then u else t)
+        if let some rt := runtimeType t then
+          if t.appArg!.hasFVar then
+            let later ← (xs.extract (i + 1) xs.size).anyM fun y => return (← Meta.inferType y).containsFVar x.fvarId!
+            unless later || body.containsFVar x.fvarId! do
+              let cond ← Meta.withLocalDeclD (← x.fvarId!.getUserName) rt fun y => do
+                let prop ← if rt.isConstOf ``Nat then Meta.mkAppM ``LT.lt #[y, t.appArg!]
+                  else Meta.mkEq (← Meta.mkAppM ``Array.size #[y]) t.appArg!
+                let fn ← try checkFn prop (data.push y) catch _ => pure none
+                return fn.map (·, s!"{← propText prop}", data.size + 1)
+              bounds := bounds.push cond
+              swaps := swaps.push (data.size, rt)
         data := data.push x
-    if proofs.isEmpty && bounds.isEmpty then return none
-    let stripped := natBinders (← Meta.mkForallFVars data body) nats
+    -- Not checked: a result's size or bound is Lean's own promise, so Ruby gets the plain value.
+    -- Not behind an abbreviation that unfolds to a function: its argument would lose the check.
+    let body' ← if (← Meta.whnfR body).isForall then pure body else eraseBounds body
+    if proofs.isEmpty && bounds.isEmpty && body' == body then return none
+    let stripped := setBinders (← Meta.mkForallFVars data body') swaps
     return if stripped.hasFVar then none else some (stripped, proofs, bounds)
 
 -- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
@@ -752,7 +779,7 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option S
     checks := checks.push (i, check, prop, arity)
   let mut limits := #[]
   for cond in bounds do
-    let some (value, prop, arity) := cond | return some s!"a `Fin` bound cannot be checked"
+    let some (value, prop, arity) := cond | return some s!"a `Fin` or `Vector` bound over the parameters cannot be checked (it mentions a proof)"
     let some check ← addCheck value value | return some s!"the condition `{prop}` did not compile"
     limits := limits.push (check, prop, arity)
   let (params, result, error, effect) ← match ← signature (dropDependentDefaults ty) with

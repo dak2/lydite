@@ -169,12 +169,12 @@ class CompileTest < Minitest::Test
   end
 
   def test_root_without_public_method_warns_with_the_reason
-    out, status = compile("Fixture.add", "Fixture.Containers.nested", "Fixture.applyTwice", "Fixture.idv", "Fixture.Fins.same")
+    out, status = compile("Fixture.add", "Fixture.Containers.nested", "Fixture.applyTwice", "Fixture.idv", "Fixture.Fins.positive")
     assert status.success?
     assert_includes out, "warning: `Fixture.Containers.nested` gets no public method: parameter `x` of type `Option (Option Nat)` is not a public type yet"
     assert_includes out, "warning: `Fixture.applyTwice` gets no public method: parameter `f` of type `Nat"
     assert_includes out, "warning: `Fixture.idv` gets no public method: parameter `α` is implicit"
-    assert_includes out, "warning: `Fixture.Fins.same` gets no public method: its type depends on parameter `xs`"
+    assert_includes out, "warning: `Fixture.Fins.positive` gets no public method: its type depends on parameter `xs`"
     refute_includes out, "`Fixture.add`"
   end
 
