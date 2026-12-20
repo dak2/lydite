@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,12 +28,12 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
   | .ref => [.persist]
-  | .own => [.rc, .arrayOf]
+  | .own => [.rc, .arrayOf, .indexError]
   | .apply => [.closure]
   | .thunk => [.apply, .once, .persist]
   | .stream => [.closure, .getLine]
@@ -48,7 +48,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError => []
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
   let fs := (List.range n).map (s!"f{·}")
@@ -114,6 +114,9 @@ def ctorCode : String :=
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
   | .ctor => ctorCode
+  -- Not `fetch` with a Bignum: it raises RangeError, where an index past the end of a Lean Array is an IndexError.
+  | .indexError => "    def index_error(arr, i) = raise ::IndexError, \"index #{i} outside of array bounds: #{-arr.size}...#{arr.size}\"
+"
   | .tag => "    def tag(x) = x.is_a?(::Integer) ? x : x.tag
 "
   | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor2.new(1, x, tail) }
@@ -229,7 +232,7 @@ def code : Helper → String
     end
 
     def set_checked(arr, i, v)
-      arr.fetch(i)
+      i <= 0x3fffffffffffffff ? arr.fetch(i) : index_error(arr, i)
       arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
       old = arr[i]
       arr[i] = v
