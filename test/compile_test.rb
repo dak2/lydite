@@ -434,16 +434,22 @@ class CompileTest < Minitest::Test
       assert_equal 1, status.exitstatus
       report = JSON.parse(out)
       assert_match "cannot write #{out_dir}/fixture/nested.rbs", report["error"]
-      assert_equal ["#{out_dir}/fixture/nested.rb"], report["files"]
+      assert_equal [], report["files"]
       assert_equal 1, report["methods"]
-      if File.exist?("/dev/full")
-        File.delete(File.join(out_dir, "fixture/nested.rb"))
-        Dir.rmdir(File.join(out_dir, "fixture/nested.rbs"))
-        File.symlink("/dev/full", File.join(out_dir, "fixture/nested.rbs"))
-        out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "--json", "-o", out_dir, chdir: FIXTURE_DIR)
-        assert_equal 1, status.exitstatus
-        assert_match "no space left", JSON.parse(out)["error"]
-      end
+      rb = File.join(out_dir, "fixture/nested.rb")
+      refute File.exist?(rb)
+      File.write(rb, "old")
+      _, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "-o", out_dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      assert_equal "old", File.read(rb)
+      assert_equal %w[nested.rb nested.rbs], Dir.children(File.join(out_dir, "fixture")).sort
+      Dir.rmdir(File.join(out_dir, "fixture/nested.rbs"))
+      File.write(File.join(out_dir, "fixture/nested.rbs"), "old sig")
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "-o", out_dir, chdir: FIXTURE_DIR)
+      assert status.success?, out
+      refute_equal "old", File.read(rb)
+      refute_equal "old sig", File.read(File.join(out_dir, "fixture/nested.rbs"))
+      assert_equal %w[nested.rb nested.rbs], Dir.children(File.join(out_dir, "fixture")).sort
     end
   end
 

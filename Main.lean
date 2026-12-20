@@ -55,6 +55,58 @@ def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.
      ("skipped", Json.arr (skipped.map (·.json)))] ++
     (error.map fun e => [("error", Json.str e)]).getD []
 
+-- Not a fixed name: a file or symlink already there would be written through; `.writeNew` refuses it.
+-- Not the output's name plus a suffix: a long module name would pass the file system's limit.
+def reserve (path : System.FilePath) (tag : String) : IO (System.FilePath × IO.FS.Handle) := do
+  let pid ← IO.Process.getPID
+  let mut last := ""
+  for _ in [0:20] do
+    let p := (path.parent.getD ".") / s!".lydite-{tag}-{pid}-{← IO.rand 0 999999}"
+    try return (p, ← IO.FS.Handle.mk p .writeNew)
+    catch e => last := toString e
+  throw <| .userError s!"cannot create a file beside {path}: {last}"
+
+-- Not crash-proof: two renames cannot replace a pair at once, but an error leaves the old pair in place.
+-- Not keeping a replaced file's permissions: Lean's `Metadata` has no mode to copy.
+-- Not `let mut` for what was done: a `catch` sees such variables as they were before its `try`.
+def publish (files : List (System.FilePath × String)) : IO (Option String) := do
+  let remove (ps : List System.FilePath) := ps.forM fun p => discard (IO.FS.removeFile p).toBaseIO
+  let staged ← IO.mkRef ([] : List (System.FilePath × System.FilePath))
+  for (path, text) in files do
+    try
+      if let some dir := path.parent then IO.FS.createDirAll dir
+      if ← path.isDir then throw <| .userError "it is a directory"
+      let (t, h) ← reserve path "new"
+      staged.modify (· ++ [(path, t)])
+      -- Not `IO.FS.writeFile`: it drops the error of its final flush, so a full disk passes as written.
+      h.putStr text
+      h.flush
+    catch e =>
+      remove ((← staged.get).map (·.2))
+      return some s!"cannot write {path}: {e}"
+  let saved ← IO.mkRef ([] : List (System.FilePath × System.FilePath))
+  let placed ← IO.mkRef ([] : List System.FilePath)
+  for (path, t) in ← staged.get do
+    try
+      -- Not `pathExists`: it follows a symlink, and a dangling one would be replaced without a backup.
+      let there ← try discard path.symlinkMetadata; pure true catch | .noFileOrDirectory .. => pure false | e => throw e
+      if there then
+        let (b, _) ← reserve path "old"
+        try IO.FS.rename path b catch e => discard (IO.FS.removeFile b).toBaseIO; throw e
+        saved.modify (· ++ [(path, b)])
+      IO.FS.rename t path
+      placed.modify (· ++ [path])
+    catch e =>
+      remove (← placed.get)
+      let mut lost := []
+      for (p, b) in ← saved.get do
+        if let .error _ ← (IO.FS.rename b p).toBaseIO then lost := lost ++ [s!"{p} is kept as {b}"]
+      remove ((← staged.get).map (·.2))
+      let note := if lost.isEmpty then "" else s!" (could not restore: {", ".intercalate lost})"
+      return some s!"cannot write {path}: {e}{note}"
+  remove ((← saved.get).map (·.2))
+  return none
+
 -- Not stdout for the report: under `--json` it goes to a file that the parent `lydite` prints.
 -- Not one file per module: a type two modules share (`Common.Money`) must be one Ruby class to pass between
 -- them, so `with` modules join `mod`'s file and namespace (`Shipping.quote` → `Billing.shipping_quote`).
@@ -145,16 +197,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
       warn
       return 0
     let sig := file.withExtension "rbs"
-    let mut written := []
-    for (path, text) in [(file, src), (sig, rbs)] do
-      try
-        if let some dir := path.parent then IO.FS.createDirAll dir
-        -- Not `IO.FS.writeFile`: it drops the error of its final flush, so a full disk passes as written.
-        let h ← IO.FS.Handle.mk path .write
-        h.putStr text
-        h.flush
-        written := written ++ [path]
-      catch e => return ← fatal s!"cannot write {path}: {e}" written methods missing
+    -- Not writing in place: a failure on the second file would leave new Ruby beside stale signatures.
+    if let some e ← publish [(file, src), (sig, rbs)] then return ← fatal e [] methods missing
     if let some out := json then report out mod.toString true [file, sig] methods missing; return 0
     IO.println s!"wrote {file} and {sig}"
     if whole then IO.println s!"{api.fns.size} public methods"
