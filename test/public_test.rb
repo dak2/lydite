@@ -538,6 +538,19 @@ class PublicTest < Minitest::Test
     assert_match "a must be a Float, got 1", error.message
   end
 
+  def test_bitvec_is_a_width_checked_integer
+    assert_equal [0, 6, 4], [Fixture.bit_vecs_bump(251), Fixture.bit_vecs_bump(1), Fixture.bit_vecs_bump(2, 2)]
+    assert_equal 2**127, Fixture.bit_vecs_wide(2**127)
+    assert_equal 0, Fixture.bit_vecs_empty(0)
+    { -> { Fixture.bit_vecs_bump(256) } => "x must be an Integer in 0...2**8 (BitVec 8), got 256",
+      -> { Fixture.bit_vecs_bump(-1) } => "x must be an Integer in 0...2**8 (BitVec 8), got -1",
+      -> { Fixture.bit_vecs_wide(2**128) } => "x must be an Integer in 0...2**128 (BitVec 128), got #{2**128}",
+      -> { Fixture.bit_vecs_empty(1) } => "x must be an Integer in 0...2**0 (BitVec 0), got 1" }.each do |call, message|
+      assert_equal message, assert_raises(ArgumentError, &call).message
+    end
+    assert_match "def self.bit_vecs_bump: (Integer x, ?Integer by_) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
+  end
+
   def test_vector_is_a_size_checked_array
     assert_equal 6, Fixture.vectors_sum([1, 2, 3])
     assert_equal [4, 5], Fixture.vectors_make(4)

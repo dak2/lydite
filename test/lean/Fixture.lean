@@ -1407,6 +1407,21 @@ def figure (s : String) : String :=
 
 end Derived
 
+namespace BitVecs
+
+def arith8 (a b : BitVec 8) : List Nat :=
+  [a + b, a - b, a * b, a / b, a % b, a &&& b, a ||| b, a ^^^ b, ~~~a, -a, a <<< (b.toNat % 9), a >>> (b.toNat % 9),
+   a.sshiftRight (b.toNat % 9), a.rotateLeft (b.toNat % 9), a.sdiv b, a.smod b].map (·.toNat)
+def facts8 (a b : BitVec 8) : List Bool := [a < b, a ≤ b, a == b, a.slt b, a.sle b, a.msb, a.getLsbD 3]
+def widths (a : BitVec 8) (b : BitVec 128) : List Int :=
+  [(a.zeroExtend 16).toNat, (a.signExtend 16).toNat, a.toInt, (b * b + 1).toNat, (b.truncate 8).toNat, (a ++ a).toNat, b.toInt]
+def ofNats (n : Nat) (i : Int) : List Nat := [(BitVec.ofNat 8 n).toNat, (BitVec.ofInt 8 i).toNat, (BitVec.ofNat 0 n).toNat]
+def bump (x : BitVec 8) (by_ : BitVec 8 := 5#8) : BitVec 8 := x + by_
+def wide (x : BitVec 128) : BitVec 128 := x * 3
+def empty (x : BitVec 0) : Nat := x.toNat
+
+end BitVecs
+
 namespace Signed
 
 def arith8 (a b : Int) : List Int :=

@@ -10,6 +10,7 @@ inductive PubType where
   | uint (lean : String) (bits : Nat)
   | sint (lean : String) (bits : Nat)
   | fin (bound : Nat)
+  | bitvec (width : Nat)
   | struct (ruby : String)
   | enum (lean : String) (syms : List String)
   | option (elem : PubType)
@@ -36,7 +37,7 @@ def PubType.arity : PubType → Nat
 
 def PubType.rbs (t : PubType) (tail := false) : String :=
   match t with
-  | .nat | .int | .uint .. | .sint .. | .fin _ => "Integer"
+  | .nat | .int | .uint .. | .sint .. | .fin _ | .bitvec _ => "Integer"
   | .string | .char | .bytes => "String"
   | .bool => "bool"
   | .unit => "nil"
@@ -243,6 +244,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .nat => return (← natValue? e).map toString
     | .uint l _ => return (← natValue? (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
     | .fin _ => return (← natValue? (← Meta.mkAppM ``Fin.val #[e])).map toString
+    | .bitvec _ => return (← natValue? (← Meta.mkAppM ``BitVec.toNat #[e])).map toString
     | .sint l b =>
       -- Not `toInt`: it does not reduce to a literal; the bits as a Nat do.
       let u := if l == "ISize" then "USize" else "U" ++ l
@@ -356,6 +358,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``Float32 [] => return some .float32
   -- Not a bound that depends on an argument: the entry check needs a number known at compile time.
   | .app (.const ``Fin _) n => return (← try (natValue? n).run' catch _ => pure none).map .fin
+  | .app (.const ``BitVec _) n => return (← try (natValue? n).run' catch _ => pure none).map .bitvec
   | .const ``Unit [] | .const ``PUnit _ => return some .unit
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
@@ -751,7 +754,7 @@ def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v => v
+  | .nat, v | .int, v | .uint .., v | .fin _, v | .bitvec _, v | .float, v => v
   -- Not rejecting a Float that single precision cannot hold: C rounds it the same way when it converts.
   | .float32, v => s!"[{v}.abs < 3.4028235677973366e38 ? {v}.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : {v}].pack(\"f\").unpack1(\"f\")"
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
@@ -799,6 +802,8 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .uint l b => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
   | .sint l b => fail s!"{v}.is_a?(::Integer) && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
   | .fin n => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
+  -- Not `{v} < 2**{n}`: a wide BitVec would build a huge bound on every call.
+  | .bitvec n => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v}.bit_length <= {n}" s!"an Integer in 0...2**{n} (BitVec {n})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
   | .unit => fail s!"{v}.nil?" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
@@ -842,7 +847,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
-  | .nat, v | .int, v | .uint .., v | .fin _, v | .float, v | .float32, v => v
+  | .nat, v | .int, v | .uint .., v | .fin _, v | .bitvec _, v | .float, v | .float32, v => v
   -- Not the String itself: a shared container or constant may still hold it, and the caller may
   -- change what it gets.
   | .string, v | .bytes, v => s!"{v}.dup"
