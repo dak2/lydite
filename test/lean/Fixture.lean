@@ -481,6 +481,17 @@ def showList (xs : List Nat) : String := toString xs
 def showU8 (a : UInt8) : String := toString a
 def firstOf (xs : List Nat) : Nat := xs.head!
 def checked (n : Nat) : Nat := if n > 3 then panic! "too big" else n
+def spec_price (n : Nat) : Nat := checked n + 1
+def spec_1 (n : Nat) : Nat := (List.range n).foldl (fun a b => a + spec_price (b % 4)) 0
+def _boxed (n : Nat) : Nat := checked n + 2
+def _lam_1 (n : Nat) : Nat := _boxed n * 3
+def _at_.limit (n : Nat) : Nat := checked n + (List.range 50).foldl (· + ·) 0
+@[noinline] def «a.b» (n : Nat) : Nat := checked n
+def dotted (n : Nat) : Nat := «a.b» n + 1
+@[specialize, noinline] def _at_.twice (f : Nat → Nat) (n : Nat) : Nat := f (f (checked n))
+def useTwice (n : Nat) : Nat := _at_.twice (· + n) n
+def _at_.spec_1 (n : Nat) : Nat := (List.range n).foldl (fun a b => a + checked (b % 4)) 0
+def _at_.Nat.add.spec_1 (n : Nat) : Nat := checked n + 4
 
 end Strings
 

@@ -97,10 +97,12 @@ Without names, each definition written in the module becomes a snake_case method
 
 A trailing default argument with a literal value (`(fuel : Nat := 1000)`) can be omitted in Ruby, and so can a structure field with one (`qty : Nat := 1`). A `Data` keeps frozen copies of its Strings and Arrays. [docs/supported.md](docs/supported.md) has the full list and the differences from native Lean.
 
+`<Module>::Lydite.backtrace(e)` gives an exception's backtrace with Lean declaration names (`Shop.total`, `List.foldl, specialized for Shop.total`) in place of generated method names.
+
 ## Limits
 
 - An out-of-bounds `xs[i]!` or `xs.set!` raises `IndexError`, like Ruby's `fetch`, and `panic!` raises `<Module>::Lydite::Panic` with Lean's message; native Lean prints a message and continues with a default value.
-- Recursion other than a self tail call uses Ruby's stack, which overflows (`SystemStackError`) at roughly 10,000 levels; Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists, or give Ruby a bigger stack when it starts: `RUBY_THREAD_VM_STACK_SIZE=268435456 ruby app.rb` reaches 100,000 levels and more.
+- Recursion other than a self tail call uses Ruby's stack, which overflows at roughly 10,000 levels and raises `<Module>::Lydite::StackOverflow` (a `StandardError` naming the function); Lean itself goes much deeper. Prefer tail-recursive or library functions (`foldl`, `map`) for long lists, or give Ruby a bigger stack when it starts: `RUBY_THREAD_VM_STACK_SIZE=268435456 ruby app.rb` reaches 100,000 levels and more.
 
 ## Development
 

@@ -206,6 +206,37 @@ class PublicTest < Minitest::Test
     assert_raises(Fixture::Lydite::Panic) { Fixture.l_Fixture_Strings_firstOf(0) }
   end
 
+  def test_backtrace_names_lean_declarations
+    error = assert_raises(Fixture::Lydite::Panic) { Fixture.strings_checked(4) }
+    trace = Fixture::Lydite.backtrace(error)
+    assert_includes trace.map { it[/in '(.*)'/, 1] }, "Fixture.Strings.checked"
+    assert_equal error.backtrace.size, trace.size
+    assert_equal error.backtrace.last, trace.last
+    assert_equal [], Fixture::Lydite.backtrace(IndexError.new)
+    error.set_backtrace(["custom"])
+    assert_equal ["custom"], Fixture::Lydite.backtrace(error)
+    assert_equal "Fixture.Text.replaced", Fixture::LEAN_NAMES["l_Fixture_Text_replaced"]
+    assert_equal "Fixture.Strings.spec_price", Fixture::LEAN_NAMES["l_Fixture_Strings_spec__price"]
+    assert_equal "Fixture.Strings.spec_1", Fixture::LEAN_NAMES["l_Fixture_Strings_spec__1"]
+    assert_includes Fixture::LEAN_NAMES.values, "List.foldl, specialized for Fixture.Strings.spec_1"
+    assert_equal "Fixture.Strings._boxed", Fixture::LEAN_NAMES["l_Fixture_Strings___boxed"]
+    assert_equal "Fixture.Strings._lam_1", Fixture::LEAN_NAMES["l_Fixture_Strings___lam__1"]
+    assert_equal "Fixture.Strings._at_.limit (constant)", Fixture::LEAN_NAMES["l_Fixture_Strings___at___00limit___closed__0"]
+    assert_equal "Fixture.Strings.«a.b»", Fixture::LEAN_NAMES["l_Fixture_Strings_a_x2eb"]
+    assert_includes Fixture::LEAN_NAMES.values, "List.foldl, specialized for Fixture.Strings._at_.spec_1"
+    assert_includes Fixture::LEAN_NAMES.values, "Fixture.Strings._at_.Nat.add.spec_1"
+    assert_equal "Lean.Name.str", Fixture::LEAN_NAMES["l_Lean_Name_str___override"]
+    assert_equal "Fixture.Strings._at_.twice, specialized for Fixture.Strings.useTwice", Fixture::LEAN_NAMES["l_Fixture_Strings___at___00twice___at___00Fixture_Strings_useTwice_spec__0"]
+    elsewhere = Module.new { def self.l_Fixture_Strings_checked = raise("not Lean") }
+    error = assert_raises(RuntimeError) { elsewhere.l_Fixture_Strings_checked }
+    assert_equal error.backtrace.first, Fixture::Lydite.backtrace(error).first
+    assert(Fixture::LEAN_NAMES.values.any? { it.include?(", specialized for Fixture.") })
+    refute(Fixture::LEAN_NAMES.values.map { it.sub(/Strings\.(spec_1|_boxed|_lam_1|_at_\.\w+.*)\z/, "") }.any? { it.match?(/_private|_redArg|_boxed|_at_|_lam_|_closed_|_hyg|spec_\d/) })
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_match "def self.backtrace: (::Exception e) -> ::Array[::String]", rbs
+    assert_match "class StackOverflow < ::StandardError", rbs
+  end
+
   def test_names_are_snake_case
     assert_equal 13, Fixture.sum_squares(2, 3)
     assert_equal true, Fixture.is_even(4)
@@ -811,14 +842,16 @@ class PublicTest < Minitest::Test
   end
 
   def test_deep_recursion_names_the_function_and_the_stack_setting
-    error = assert_raises(SystemStackError) { Fixture.climb(1_000_000) }
+    error = assert_raises(Fixture::Lydite::StackOverflow) { Fixture.climb(1_000_000) }
+    assert_kind_of StandardError, error
+    assert_kind_of SystemStackError, error.cause
     assert_equal "`Fixture.climb` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit", error.message
     out, status = Open3.capture2e({ "RUBY_THREAD_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fixture.climb(100_000)")
     assert status.success?, out
     assert_equal "100000\n", out
     nested = Fixture::Variants::Expr::Num.new(arg0: 1)
     30_000.times { nested = Fixture::Variants::Expr::Neg.new(e: nested) }
-    assert_match "`Fixture.Variants.Expr.double` ran out of", assert_raises(SystemStackError) { Fixture.variants_expr_double(nested) }.message
+    assert_match "`Fixture.Variants.Expr.double` ran out of", assert_raises(Fixture::Lydite::StackOverflow) { Fixture.variants_expr_double(nested) }.message
   end
 
   def test_signed_fixed_width_integers_are_range_checked
@@ -1033,7 +1066,7 @@ class PublicTest < Minitest::Test
     assert_equal "(Integer arg0, Array[String] arg1) -> Aliases::User", methods[:aliases_build]
     assert_equal "(Integer n) -> nil", methods[:errors_validate]
     assert_equal "(Integer n, ?nil u) -> [ Array[nil], Integer ]", methods[:errors_units]
-    error = decls.first.members.grep(RBS::AST::Declarations::Module).find { |m| m.name.to_s == "Lydite" }.members.first
+    error = decls.first.members.grep(RBS::AST::Declarations::Module).find { |m| m.name.to_s == "Lydite" }.members.find { |c| c.name.to_s == "Error" }
     assert_equal "::StandardError", error.super_class.name.to_s
     assert_equal "String | Errors::Problem | Integer | bool | Aliases::User | nil", error.members.first.type.to_s
     assert_nil methods[:errors_nested]

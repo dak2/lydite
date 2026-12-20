@@ -175,7 +175,7 @@ def isConstName (s : String) : Bool :=
   !s.isEmpty && s.front.isUpper && s.all (fun c => c.isAlphanum || c == '_')
 
 -- Not allowing these as structure names: generated code defines them in the same module.
-def generatedConsts : List String := ["ENTRYPOINTS", "Lydite"]
+def generatedConsts : List String := ["ENTRYPOINTS", "LEAN_NAMES", "Lydite"]
 
 -- Not `::` in method names: the private converters of `Shop::Account` are `encode_Shop_Account`.
 def structIdent (ruby : String) : String := ruby.replace "::" "_"
@@ -970,6 +970,7 @@ def Api.helpers (a : Api) : List Helper :=
   (if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []) ++
     (if a.variants.isEmpty then [] else [.tag]) ++
     (if a.fns.any (·.error.isSome) then [.error] else []) ++
+    (if a.fns.isEmpty then [] else [.trace]) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
@@ -996,7 +997,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 0\n\n" ++
         s!"      {f.result.ofLean "r.objs[0]"}\n    end\n"
   -- Not Ruby's own message: it names neither the Lean function nor the setting that helps.
-  let deep := s!"  rescue ::SystemStackError\n    raise ::SystemStackError, \"`{f.decl}` ran out of Ruby's stack (deep recursion or deeply nested data); " ++
+  let deep := s!"  rescue ::SystemStackError\n    raise Lydite::StackOverflow, \"`{f.decl}` ran out of Ruby's stack (deep recursion or deeply nested data); " ++
     "set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit\"\n"
   s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}{deep}  end\n"
 
@@ -1061,9 +1062,14 @@ def emitRbs (api : Api) : String := Id.run do
     out := out ++ s.rbs ind
   -- Not `untyped`: the value is one of the error types of the functions that raise.
   let errors := (api.fns.filterMap (·.error)).map (·.rbs) |>.toList.eraseDups
-  unless errors.isEmpty do
-    out := out ++ s!"{ind}module Lydite\n{ind}  class Error < ::StandardError\n" ++
-      s!"{ind}    attr_reader value: {" | ".intercalate errors}\n{ind}  end\n{ind}end\n"
+  unless api.fns.isEmpty do
+    out := out ++ s!"{ind}LEAN_NAMES: ::Hash[::String, ::String]\n{ind}module Lydite\n" ++
+      s!"{ind}  class StackOverflow < ::StandardError\n{ind}  end\n" ++
+      s!"{ind}  def self.backtrace: (::Exception e) -> ::Array[::String]\n"
+    unless errors.isEmpty do
+      out := out ++ s!"{ind}  class Error < ::StandardError\n" ++
+        s!"{ind}    attr_reader value: {" | ".intercalate errors}\n{ind}  end\n"
+    out := out ++ s!"{ind}end\n"
   for f in api.fns do
     out := out ++ f.rbs ind
   for _ in parts do
