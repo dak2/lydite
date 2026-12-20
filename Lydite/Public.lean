@@ -125,7 +125,7 @@ structure PubFn where
 
 -- Not the reason text alone: a tool or agent acting on the output branches on a stable kind.
 inductive SkipKind where
-  | noCode | unsupportedType | uncheckedCondition | badName | unsupportedCode
+  | noCode | unsupportedType | uncheckedCondition | badName | unsupportedCode | unknownName
   deriving BEq, Inhabited, Repr
 
 def SkipKind.id : SkipKind → String
@@ -134,6 +134,7 @@ def SkipKind.id : SkipKind → String
   | .uncheckedCondition => "unchecked_condition"
   | .badName => "bad_name"
   | .unsupportedCode => "unsupported_code"
+  | .unknownName => "unknown_name"
 
 structure Skip where
   decl : Name
@@ -141,7 +142,29 @@ structure Skip where
   why : String
   -- Not a file path: the build holds `.olean` files, and a module name maps to its source by Lake's layout.
   source : Option (Name × Position) := none
+  suggestions : Array Name := #[]
   deriving Inhabited
+
+def editDistance (a b : String) : Nat := Id.run do
+  let b := b.toList.toArray
+  let mut row := (List.range (b.size + 1)).toArray
+  for c in a.toList, i in [1:a.length + 1] do
+    let mut next := #[i]
+    for j in [1:b.size + 1] do
+      next := next.push (min (min (row[j]! + 1) (next[j - 1]! + 1)) (row[j - 1]! + if b[j - 1]! == c then 0 else 1))
+    row := next
+  return row[b.size]!
+
+-- Not every constant: Lean adds thousands of its own, and a typo is nearly always of a definition beside it.
+def suggest (env : Environment) (r : Name) : Array Name :=
+  let near := env.constants.fold (init := #[]) fun acc n info =>
+    if n.getPrefix == r.getPrefix && !n.isInternalDetail && info matches .defnInfo _ | .opaqueInfo _ then acc.push n else acc
+  let last (n : Name) := match n with | .str _ s => s | n => n.toString
+  let limit := max 1 ((last r).length / 3)
+  let scored := near.filterMap fun n =>
+    let d := editDistance (last r) (last n)
+    if d ≤ limit then some (d, n) else none
+  (scored.qsort (fun x y => x.1 < y.1 || (x.1 == y.1 && x.2.toString < y.2.toString))).toList.take 3 |>.toArray.map (·.2)
 
 def Skip.locate (s : Skip) : CoreM Skip := do
   let env ← getEnv
