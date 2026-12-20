@@ -28,7 +28,9 @@ def initProjectSearchPath (mod : Name) : IO Unit := do
   initSearchPath sysroot (System.SearchPath.parse path)
 
 def Lydite.Skip.json (s : Lydite.Skip) : Json :=
-  Json.mkObj [("decl", toJson s.decl.toString), ("kind", toJson s.kind.id), ("reason", toJson s.why)]
+  Json.mkObj <| [("decl", toJson s.decl.toString), ("kind", toJson s.kind.id), ("reason", toJson s.why)] ++
+    (s.source.map fun (m, p) => [("source", Json.mkObj
+      [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD []
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath) (methods : Nat)
@@ -76,10 +78,11 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
       -- Not `env.contains` alone: an `implemented_by` target such as `Lean.Name.str._override` is generated too.
       fun n => env.contains n && Compiler.getImplementedBy? env n.getPrefix != some n
     return (src, Lydite.emitRbs api)
+  let found := left ++ api.skipped
+  let missing ← try (found.mapM Lydite.Skip.locate).toIO' ctx { env } catch _ => pure found
   match result with
-  | .error e => fatal e [] api.fns.size (left ++ api.skipped)
+  | .error e => fatal e [] api.fns.size missing
   | .ok (src, rbs) =>
-    let missing := left ++ api.skipped
     -- Not writing a partial module: under `--strict` a caller relies on every definition being there.
     if strict && !missing.isEmpty then
       if let some out := json then

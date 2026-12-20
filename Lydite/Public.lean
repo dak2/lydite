@@ -139,7 +139,15 @@ structure Skip where
   decl : Name
   kind : SkipKind
   why : String
+  -- Not a file path: the build holds `.olean` files, and a module name maps to its source by Lake's layout.
+  source : Option (Name × Position) := none
   deriving Inhabited
+
+def Skip.locate (s : Skip) : CoreM Skip := do
+  let env ← getEnv
+  let some idx := env.getModuleIdxFor? s.decl | return s
+  let some r ← findDeclarationRanges? s.decl | return s
+  return { s with source := some (env.header.moduleNames[idx.toNat]!, r.selectionRange.pos) }
 
 structure Api where
   mod : Name
