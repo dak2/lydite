@@ -169,7 +169,7 @@ class CompileTest < Minitest::Test
   end
 
   def test_warning_says_why_a_type_is_not_public_and_what_to_do
-    roots = %w[held counter same flag results badPart forestSize maybeTwice actions].map { "Fixture.Unsupported.#{_1}" }
+    roots = %w[held counter same flag results badPart forestSize maybeTwice actions imported secretly].map { "Fixture.Unsupported.#{_1}" }
     out, status = compile("Fixture.add", *roots, "Fixture.Containers.nested")
     assert status.success?
     assert_includes out, "would both be Ruby `nil`; use an inductive with named constructors"
@@ -182,6 +182,14 @@ class CompileTest < Minitest::Test
     assert_includes out, "`Fixture.Unsupported.Forest` is a recursive structure; write it as an `inductive` instead"
     assert_includes out, "`Option Fixture.Unsupported.MaybeNat` is not a public type yet: `none` and `some none`"
     assert_includes out, "`List (IO Nat)` is not a public type yet: `IO` is public only as a function's whole result"
+    assert_includes out, "`Lean.Json` is declared in another module"
+    assert_match(/Secret` is private or compiler-internal/, out)
+  end
+
+  def test_structure_and_inductive_on_one_ruby_constant_fail
+    out, status = compile("Fixture.Clash.both")
+    refute status.success?
+    assert_match "both become the Ruby constant `Clash::Item`", out
   end
 
   def test_root_without_public_method_warns_with_the_reason

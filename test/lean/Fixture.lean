@@ -4,6 +4,20 @@ import Std.Data.HashSet
 import Std.Data.TreeMap
 import Lean.Data.Json
 
+structure Receipt where
+  total : Nat
+  note : String
+
+namespace Ledger
+inductive Status where
+  | draft | paid
+end Ledger
+
+namespace Clash
+structure Item where
+  n : Nat
+end Clash
+
 namespace Fixture
 
 def add (a b : Nat) : Nat := a + b
@@ -1580,6 +1594,10 @@ def same [BEq Nat] (a : Nat) : Bool := a == a
 def flag (n : Nat) : Option Unit := if n > 0 then some () else none
 def results (xs : List (Except String Nat)) : Nat := xs.length
 def badPart (x : Sum Primed Nat) : Nat := match x with | .inl _ => 0 | .inr n => n
+def imported (x : Lean.Json) : Nat := if x.isNull then 0 else 1
+private structure Secret where
+  n : Nat
+def secretly (x : Secret) : Nat := x.n
 structure Forest where
   trees : List Forest
 def forestSize (f : Forest) : Nat := f.trees.length
@@ -1808,5 +1826,23 @@ def floats (a b : Float) : List Float × List String × List Nat :=
    [a.toUInt64.toNat, a.toUInt8.toNat, a.toUSize.toNat, (decide (a < b)).toNat, (a == b).toNat, a.isNaN.toNat])
 
 end Lib
+
+namespace Clash
+inductive Item where
+  | one (n : Nat)
+  | two (s : String)
+def both (x : _root_.Clash.Item) (y : Item) : Nat := match y with | .one n => x.n + n | .two _ => x.n
+end Clash
+
+structure Wallet where
+  coins : Nat
+structure Wallet.Billing.Invoice where
+  due : Nat
+def settle (w : Wallet) (i : Wallet.Billing.Invoice) : Nat := w.coins - i.due
+
+def pay (r : Receipt) (s : Ledger.Status) : Receipt × Ledger.Status :=
+  match s with
+  | .draft => ({ r with note := r.note ++ " paid" }, .paid)
+  | .paid => (r, .paid)
 
 end Fixture
