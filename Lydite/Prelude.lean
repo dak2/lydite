@@ -16,7 +16,8 @@ def hexMask (bits : Nat) : String := "0x" ++ "".pushn 'f' (bits / 4)
 def uintExterns (t : String) (bits : Nat) : List Extern :=
   let m := hexMask bits
   let widths := [("uint8", 8), ("uint16", 16), ("uint32", 32), ("uint64", 64), ("usize", 64)]
-  [ ext s!"lean_{t}_of_nat" s!"#1 & {m}",
+  -- Not a plain mask at 64 bits: the mask is a Bignum, so `&` allocates even when the value already fits.
+  [ ext s!"lean_{t}_of_nat" (if bits < 64 then s!"#1 & {m}" else s!"(#1 <= {m} ? #1 : #1 & {m})"),
     ext s!"lean_{t}_of_nat_mk" "#1",
     ext s!"lean_{t}_to_nat" "#1",
     ext s!"lean_bool_to_{t}" "#1",
@@ -385,7 +386,9 @@ def externs : List Extern := [
   ext "lean_array_swap" "#2 < #1.size && #3 < #1.size ? Lydite.swap(#1, #2, #3) : #1" [.own],
   -- Not always copying: `+s` copies only a frozen String, which is one that may be shared.
   ext "lean_string_append" "+#1 << #2",
-  ext "lean_string_push" "+#1 << [#2].pack(\"U\")",
+  -- Not `[c].pack("U")`: it builds an Array and a String per character.
+  -- Not `<< c` for every character: a US-ASCII String (from `to_s`) would take a codepoint above 127 as a raw byte.
+  ext "lean_string_push" "#2 < 0x80 ? +#1 << #2 : +#1 << #2.chr(::Encoding::UTF_8)",
   ext "lean_string_mk" "Lydite.array_of(#1).pack(\"U*\")" [.arrayOf],
   ext "lean_string_length" "#1.length",
   ext "lean_string_of_usize" "#1.to_s",
