@@ -190,9 +190,15 @@ def structIdent (ruby : String) : String := ruby.replace "::" "_"
 
 abbrev PubM := StateT Api CoreM
 
+-- Not only names under the module's namespace: a type the module itself declares elsewhere (`structure Invoice`
+-- above `namespace Orders`) nests under the Ruby module all the same. Not an imported type: its class belongs to its own module.
 def constPath (n : Name) : PubM (Option (List String)) := do
-  let rel := n.replacePrefix (← get).mod .anonymous
-  unless (← get).mod.isPrefixOf n && !rel.isAnonymous && !rel.isInternal do return none
+  let mod := (← get).mod
+  let env ← getEnv
+  let rel ← if mod.isPrefixOf n && n != mod then pure (n.replacePrefix mod .anonymous)
+    else if (env.getModuleIdxFor? n).isSome && env.getModuleIdxFor? n == env.getModuleIdx? mod then pure n
+    else return none
+  unless !rel.isAnonymous && !rel.isInternal do return none
   let parts := rel.components.filterMap fun | .str .anonymous p => some p | _ => none
   unless parts.length == rel.components.length do return none
   return some (parts.map String.capitalize)
@@ -543,6 +549,8 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
   let ruby := "::".intercalate path
   if let some other := (← get).variants.find? (·.ruby == ruby) then
     throwError "`{n}` and `{other.decl}` both become the Ruby module `{ruby}`"
+  if let some other := (← get).structs.find? (·.ruby == ruby) then
+    throwError "`{n}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   checkHelperName n ruby
   -- Not after the constructors: a recursive field has to find its own type already there.
   modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[] } }
@@ -622,6 +630,8 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   let sameClass := (← get).structs.any fun o => o.ruby == ruby && o.decl == decl && generic.isSome
   if let some other := (← get).structs.find? fun o => o.ruby == ruby && !sameClass then
     throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+  if let some other := (← get).variants.find? (·.ruby == ruby) then
+    throwError "`{decl}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   unless sameClass do checkHelperName decl ruby
   -- Not `toPos.n` in a message: Ruby callers know the inherited field as `n`.
   let subs := fields.filter (fun (f : PubField) => !f.inherited.isEmpty) |>.map fun f => s!"{f.lean}."
@@ -665,11 +675,13 @@ partial def whyNot (ty : Expr) (seen : List Name := []) : PubM (Option String) :
     if monads.contains n then
       return some "a monadic action; expose a function that runs it (e.g. `(act x).run s`) and returns plain values"
     let env ← getEnv
+    if ty.getAppArgs.isEmpty && (env.find? n matches some (.inductInfo _)) && (← constPath n).isNone then
+      if env.getModuleIdxFor? n == env.getModuleIdx? (← get).mod then
+        return some s!"`{n}` is private or compiler-internal, so it has no Ruby name; make it a plain declaration"
+      return some s!"`{n}` is declared in another module outside namespace `{(← get).mod}`; move it into that namespace or the compiled module, or wrap the value"
     if ty.getAppArgs.isEmpty && isStructure env n && !seen.contains n then
       if let some (.inductInfo i) := env.find? n then
         if i.isRec then return some s!"`{n}` is a recursive structure; write it as an `inductive` instead"
-      if (← constPath n).isNone then
-        return some s!"`{n}` is declared outside namespace `{(← get).mod}`, and only types inside it become Ruby classes"
       let some (.ctorInfo c) := env.find? (getStructureCtor env n).name | return none
       let fields ← (Meta.forallTelescopeReducing c.type fun xs _ =>
         xs.mapM fun (x : Expr) => return ((← x.fvarId!.getUserName), ← Meta.inferType x)).run'
@@ -1075,12 +1087,12 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
         continue
       -- Not in the Data itself: a condition is a method of the module, where conversions are private.
       out := out ++ if f.ty.hasCondition then
-        s!"      {rubyPath mod}.instance_exec do\n{f.ty.check mod f.name "        "}      end\n"
+        s!"      ::{rubyPath mod}.instance_exec do\n{f.ty.check mod f.name "        "}      end\n"
       else f.ty.check mod f.name "      "
     for (check, prop, arity) in s.conditions do
       let args := ", ".intercalate ((s.fields.extract 0 arity).map fun f =>
         f.ty.toLean (if f.inherited.isEmpty then f.name else s!"__{f.name}")).toList
-      out := out ++ s!"      {rubyPath mod}.instance_exec do\n        raise ::ArgumentError, \"{r} must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({args}) == 1\n      end\n"
+      out := out ++ s!"      ::{rubyPath mod}.instance_exec do\n        raise ::ArgumentError, \"{r} must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({args}) == 1\n      end\n"
     for f in s.fields.filter (·.inherited.isEmpty) do
       let copy := f.ty.frozen f.name
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"
@@ -1172,9 +1184,11 @@ def Api.containers (a : Api) : List String :=
     (List.range s.path.length).drop 1 |>.map fun n => "::".intercalate (s.path.take n)
   all.eraseDups.filter fun c => !a.structs.any (·.ruby == c)
 
+-- Not all containers first: `module Account::Billing` needs the `Account` class above it, so both go by depth.
 def Api.ruby (a : Api) : String :=
-  String.join (a.containers.map (s!"\n  module {·}; end\n")) ++
-  String.join (a.sortedStructs.map (fun s => "\n" ++ s.ruby' a.mod)).toList ++
+  let items := (a.containers.map fun c => ((c.splitOn "::").length, s!"\n  module {c}; end\n")).toArray ++
+    a.sortedStructs.map fun s => (s.path.length, "\n" ++ s.ruby' a.mod)
+  String.join (items.insertionSort (·.1 < ·.1) |>.map (·.2)).toList ++
     String.join (a.variants.map (fun v => "\n" ++ v.ruby')).toList ++
     String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
 

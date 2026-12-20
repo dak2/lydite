@@ -878,6 +878,16 @@ class PublicTest < Minitest::Test
     $stdin = stdin if stdin
   end
 
+  def test_types_declared_outside_the_module_namespace_nest_under_the_module
+    receipt, status = Fixture.pay(Fixture::Receipt.new(total: 5, note: "x"), :draft)
+    assert_equal [Fixture::Receipt.new(total: 5, note: "x paid"), :paid], [receipt, status]
+    assert_raises(ArgumentError) { Fixture.pay(Fixture::Receipt.new(total: 5, note: "x"), :open) }
+  end
+
+  def test_class_with_a_namespace_below_it_loads_before_that_namespace
+    assert_equal 3, Fixture.settle(Fixture::Wallet.new(coins: 5), Fixture::Wallet::Billing::Invoice.new(due: 2))
+  end
+
   def test_rarely_used_runtime_calls
     assert_output("", "n = 4\n") { assert_equal 5, Fixture.coverage_traced(4) }
     assert_equal [5, "IO.TaskState.finished"], Fixture.coverage_tasks(5)

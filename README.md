@@ -89,7 +89,7 @@ Without names, each definition written in the module becomes a snake_case method
 | `Std.HashSet α` | `Set`, copied on the way in and out |
 | `α × β × γ` | flat `Array` (`[1, true, "x"]`) |
 | `Option α` | the value or `nil` (a nested `Option (Option α)` stays internal) |
-| structure | `Data` class, nested like its namespace (`Shop.Account` is `Shop::Account`) |
+| structure | `Data` class, nested like its namespace (`Shop.Account` is `Shop::Account`; one the module declares outside its namespace nests under it too) |
 | inductive without fields | `Symbol` (`Color.red` is `:red`) |
 | other inductive | module with one `Data` class per constructor (`Shape.circle 2` is `Shape::Circle.new(r: 2)`; an unnamed field is `arg0`, `arg1`, ...) |
 | subtype, proof field or proof parameter with a decidable condition | the value, checked (`ArgumentError`) |
