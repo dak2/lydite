@@ -267,7 +267,9 @@ class CompileTest < Minitest::Test
       assert_equal [true, "Fixture.Whole", 7], report.values_at("ok", "module", "methods")
       assert_equal %w[whole.rb whole.rbs], report["files"].map { File.basename(it) }
       assert_equal 7, report["exports"].size
-      assert_includes report["exports"], { "decl" => "Fixture.Whole.sumSquares", "method" => "Fixture::Whole.sum_squares" }
+      assert_includes report["exports"], { "decl" => "Fixture.Whole.sumSquares", "method" => "Fixture::Whole.sum_squares",
+                                           "params" => [{ "name" => "n", "type" => "Integer", "optional" => false }],
+                                           "returns" => "Integer", "raises" => [] }
       kinds = report["skipped"].to_h { [it["decl"].delete_prefix("Fixture.Whole."), it["kind"]] }
       assert_equal({ "chosen" => "no_code", "add'" => "bad_name", "packed" => "unsupported_code", "twice" => "unsupported_type" },
                    kinds.slice("chosen", "add'", "packed", "twice"))
@@ -319,6 +321,17 @@ class CompileTest < Minitest::Test
         assert_match "no space left", JSON.parse(out)["error"]
       end
     end
+  end
+
+  def test_json_exports_say_how_to_call_each_method
+    out, status = Open3.capture2(LYDITE, "compile", "Fixture", "Fixture.Vectors.maybeAt", "Fixture.Errors.parse", "Fixture.Effects.hello",
+                                 "--check", "--json", chdir: FIXTURE_DIR)
+    assert status.success?, out
+    at, parse, hello = JSON.parse(out)["exports"]
+    assert_equal [false, true], at["params"].map { it["optional"] }
+    assert_equal "Integer?", at["params"][1]["type"]
+    assert_equal [["Fixture::Lydite::Error"], ["IOError"]], [parse["raises"], hello["raises"]]
+    assert_equal "nil", hello["returns"]
   end
 
   def test_check_compiles_without_writing

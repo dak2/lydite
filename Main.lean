@@ -33,13 +33,24 @@ def Lydite.Skip.json (s : Lydite.Skip) : Json :=
       [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD [] ++
     (if s.suggestions.isEmpty then [] else [("suggestions", toJson (s.suggestions.map (·.toString)))])
 
+-- Not the RBS file alone: an agent writing a caller gets each method's call shape without parsing it.
+def Lydite.PubFn.json (f : Lydite.PubFn) (mod : Name) : Json :=
+  let raises := match f.effect, f.error with
+    | .io, _ => ["IOError"]
+    | _, some _ => [s!"{Lydite.rubyPath mod}::Lydite::Error"]
+    | _, none => []
+  Json.mkObj [("decl", toJson f.decl.toString), ("method", toJson s!"{Lydite.rubyPath mod}.{f.name}"),
+    ("params", Json.arr (f.params.map fun p => Json.mkObj
+      [("name", toJson p.name), ("type", toJson p.ty.rbs), ("optional", toJson p.default.isSome)])),
+    ("returns", toJson f.result.rbs), ("raises", toJson raises)]
+
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
-    (methods : Array (Name × String)) (skipped : Array Lydite.Skip) (error : Option String := none) : IO Unit :=
+    (methods : Array (Name × Json)) (skipped : Array Lydite.Skip) (error : Option String := none) : IO Unit :=
   out.putStrLn <| Json.compress <| Json.mkObj <|
     [("ok", toJson ok), ("module", toJson mod), ("files", toJson (files.map (·.toString))),
      ("methods", toJson methods.size),
-     ("exports", Json.arr (methods.map fun (d, m) => Json.mkObj [("decl", toJson d.toString), ("method", toJson m)])),
+     ("exports", Json.arr (methods.map (·.2))),
      ("skipped", Json.arr (skipped.map (·.json)))] ++
     (error.map fun e => [("error", Json.str e)]).getD []
 
@@ -94,7 +105,7 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
     catch e => return ← fatal (toString e)
   if whole then roots := api.fns.map (·.decl)
-  let methods := api.fns.map fun f => (f.decl, s!"{Lydite.rubyPath mod}.{f.name}")
+  let methods := api.fns.map fun f => (f.decl, f.json mod)
   let result := do
     let (decls, specs) ← Lydite.collect env (roots ++ api.roots) keys
     let src ← Lydite.emitModule mod roots decls api (Lean.getInitFnNameFor? env) specs
