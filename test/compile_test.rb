@@ -4,6 +4,7 @@ require "test_helper"
 require "fileutils"
 require "timeout"
 require "rbconfig"
+require "json"
 
 class CompileTest < Minitest::Test
   def compile(*decls)
@@ -254,6 +255,80 @@ class CompileTest < Minitest::Test
       out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "--stict", "-o", dir, chdir: FIXTURE_DIR)
       assert_equal 2, status.exitstatus, out
       assert_match "usage:", out
+    end
+  end
+
+  def test_json_report_names_each_skipped_definition_with_a_kind
+    Dir.mktmpdir do |dir|
+      out, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--json", "-o", dir, chdir: FIXTURE_DIR)
+      assert status.success?, err
+      assert_empty err
+      report = JSON.parse(out)
+      assert_equal [true, "Fixture.Whole", 7], report.values_at("ok", "module", "methods")
+      assert_equal %w[whole.rb whole.rbs], report["files"].map { File.basename(it) }
+      kinds = report["skipped"].to_h { [it["decl"].delete_prefix("Fixture.Whole."), it["kind"]] }
+      assert_equal({ "chosen" => "no_code", "add'" => "bad_name", "packed" => "unsupported_code", "twice" => "unsupported_type" },
+                   kinds.slice("chosen", "add'", "packed", "twice"))
+      assert_match "a function cannot cross to Ruby", report["skipped"].find { it["decl"].end_with?(".twice") }["reason"]
+    end
+    Dir.mktmpdir do |dir|
+      out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--json", "--strict", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      report = JSON.parse(out)
+      assert_equal [false, []], report.values_at("ok", "files")
+      assert_match "get no public method (--strict)", report["error"]
+      refute_empty report["skipped"]
+      assert_empty Dir.children(dir)
+      out, _, status = Open3.capture3(LYDITE, "compile", "Nope", "Nope.f", "--json", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      assert_match "`lake build Nope` failed", JSON.parse(out)["error"]
+      out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "--json", "--stict", chdir: FIXTURE_DIR)
+      assert_equal 2, status.exitstatus
+      assert_match "usage:", JSON.parse(out)["error"]
+      out, _, status = Open3.capture3({ "TMPDIR" => File.join(dir, "none") }, LYDITE, "compile", "Fixture.Nested", "--json", chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      assert_match "cannot run the compiler", JSON.parse(out)["error"]
+      file = File.join(dir, "file")
+      File.write(file, "")
+      out, _, status = Open3.capture3(LYDITE, "compile", "Fixture", "Fixture.Unsupported.size", "--json", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      assert_equal ["Fixture.Unsupported.size"], JSON.parse(out)["skipped"].map { it["decl"] }
+      out, = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "Fixture.Whole.chosen", "--json", "-o", dir, chdir: FIXTURE_DIR)
+      assert_equal ["no_code"], JSON.parse(out)["skipped"].map { it["kind"] }
+      out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "--json", "-o", file, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      assert_match "cannot write", JSON.parse(out)["error"]
+      out_dir = File.join(dir, "out")
+      FileUtils.mkdir_p(File.join(out_dir, "fixture/nested.rbs"))
+      out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "--json", "-o", out_dir, chdir: FIXTURE_DIR)
+      assert_equal 1, status.exitstatus
+      report = JSON.parse(out)
+      assert_match "cannot write #{out_dir}/fixture/nested.rbs", report["error"]
+      assert_equal ["#{out_dir}/fixture/nested.rb"], report["files"]
+      assert_equal 1, report["methods"]
+      if File.exist?("/dev/full")
+        File.delete(File.join(out_dir, "fixture/nested.rb"))
+        Dir.rmdir(File.join(out_dir, "fixture/nested.rbs"))
+        File.symlink("/dev/full", File.join(out_dir, "fixture/nested.rbs"))
+        out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "--json", "-o", out_dir, chdir: FIXTURE_DIR)
+        assert_equal 1, status.exitstatus
+        assert_match "no space left", JSON.parse(out)["error"]
+      end
+    end
+  end
+
+  def test_json_report_is_alone_on_stdout_when_an_initializer_writes_there
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"loud\"\n\n[[lean_lib]]\nname = \"Loud\"\n\n[[lean_lib]]\nname = \"Quits\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Loud.lean"), "initialize IO.println \"hello\"\ninitialize IO.FS.Stream.write (← IO.getStdout) (ByteArray.mk #[255])\ninitialize discard <| IO.Process.output { cmd := \"true\" }; let c ← IO.Process.spawn { cmd := \"echo\", args := #[\"child\"] }; discard c.wait\ndef f (n : Nat) : Nat := n\n")
+      File.write(File.join(dir, "Quits.lean"), "initialize IO.Process.exit 0\ndef f (n : Nat) : Nat := n\n")
+      out, _, status = Open3.capture3(LYDITE, "compile", "Quits", "--json", "-o", File.join(dir, "out"), chdir: dir)
+      assert_equal 1, status.exitstatus
+      assert_match "before reporting", JSON.parse(out)["error"]
+      out, err, status = Open3.capture3(LYDITE, "compile", "Loud", "--json", "-o", File.join(dir, "out"), chdir: dir)
+      assert status.success?, err
+      assert_equal 1, JSON.parse(out)["methods"]
     end
   end
 

@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR] [--strict]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR] [--strict] [--json]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -27,19 +27,34 @@ def initProjectSearchPath (mod : Name) : IO Unit := do
   let path ← lake #["env", "printenv", "LEAN_PATH"]
   initSearchPath sysroot (System.SearchPath.parse path)
 
-unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false) :
-    IO UInt32 := do
-  try initProjectSearchPath mod catch e => IO.eprintln s!"lydite: {e}"; return 1
+def Lydite.Skip.json (s : Lydite.Skip) : Json :=
+  Json.mkObj [("decl", toJson s.decl.toString), ("kind", toJson s.kind.id), ("reason", toJson s.why)]
+
+-- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
+def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath) (methods : Nat)
+    (skipped : Array Lydite.Skip) (error : Option String := none) : IO Unit :=
+  out.putStrLn <| Json.compress <| Json.mkObj <|
+    [("ok", toJson ok), ("module", toJson mod), ("files", toJson (files.map (·.toString))),
+     ("methods", toJson methods), ("skipped", Json.arr (skipped.map (·.json)))] ++
+    (error.map fun e => [("error", Json.str e)]).getD []
+
+-- Not stdout for the report: under `--json` it goes to a file that the parent `lydite` prints.
+unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false)
+    (json : Option IO.FS.Stream := none) : IO UInt32 := do
+  let fatal (msg : String) (written : List System.FilePath := []) (methods := 0) (skipped := #[]) : IO UInt32 := do
+    if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
+    return 1
+  try initProjectSearchPath mod catch e => return ← fatal (toString e)
   enableInitializersExecution
   let env ← try importModules #[{ module := mod }] {} (loadExts := true)
-    catch e => IO.eprintln s!"lydite: cannot load `{mod}`: {e}"; return 1
+    catch e => return ← fatal s!"cannot load `{mod}`: {e}"
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
   let ctx : Core.Context := { fileName := "", fileMap := default }
   -- Not failing on what cannot be compiled: with no names given, such a definition is left out.
   let whole := roots.isEmpty
   let mut roots := roots
-  let mut left : Array (Name × String) := #[]
+  let mut left : Array Lydite.Skip := #[]
   if whole then
     let found ← (Lydite.moduleRoots mod).run'.toIO' ctx { env }
     roots := #[]
@@ -49,11 +64,11 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
         let why := if isNoncomputable env r then "it is noncomputable"
           else if let some impl := Compiler.getImplementedBy? env r then s!"its code is `{impl}` (implemented_by)"
           else "it has no compiled code"
-        left := left.push (r, why)
+        left := left.push { decl := r, kind := .noCode, why }
   let keys ← Lydite.specKeys env
   let accept env names := discard <| Lydite.collect env names keys >>= (Lydite.checkExterns ·.1)
   let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
-    catch e => IO.eprintln s!"lydite: {e}"; return 1
+    catch e => return ← fatal (toString e)
   if whole then roots := api.fns.map (·.decl)
   let result := do
     let (decls, specs) ← Lydite.collect env (roots ++ api.roots) keys
@@ -62,34 +77,77 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
       fun n => env.contains n && Compiler.getImplementedBy? env n.getPrefix != some n
     return (src, Lydite.emitRbs api)
   match result with
-  | .error e => IO.eprintln s!"lydite: {e}"; return 1
+  | .error e => fatal e [] api.fns.size (left ++ api.skipped)
   | .ok (src, rbs) =>
     let missing := left ++ api.skipped
     -- Not writing a partial module: under `--strict` a caller relies on every definition being there.
     if strict && !missing.isEmpty then
-      for (r, why) in missing do
-        IO.eprintln s!"lydite: error: `{r}` gets no public method: {why}"
+      if let some out := json then
+        report out mod.toString false [] api.fns.size missing s!"{missing.size} definitions get no public method (--strict)"
+      else
+        for s in missing do
+          IO.eprintln s!"lydite: error: `{s.decl}` gets no public method: {s.why}"
       return 1
-    if let some dir := file.parent then IO.FS.createDirAll dir
-    IO.FS.writeFile file src
-    IO.FS.writeFile (file.withExtension "rbs") rbs
-    IO.println s!"wrote {file} and {file.withExtension "rbs"}"
+    let sig := file.withExtension "rbs"
+    let mut written := []
+    for (path, text) in [(file, src), (sig, rbs)] do
+      try
+        if let some dir := path.parent then IO.FS.createDirAll dir
+        -- Not `IO.FS.writeFile`: it drops the error of its final flush, so a full disk passes as written.
+        let h ← IO.FS.Handle.mk path .write
+        h.putStr text
+        h.flush
+        written := written ++ [path]
+      catch e => return ← fatal s!"cannot write {path}: {e}" written api.fns.size missing
+    if let some out := json then report out mod.toString true [file, sig] api.fns.size missing; return 0
+    IO.println s!"wrote {file} and {sig}"
     if whole then IO.println s!"{api.fns.size} public methods"
-    for (r, why) in missing do
-      IO.eprintln s!"lydite: warning: `{r}` gets no public method: {why}"
+    for s in missing do
+      IO.eprintln s!"lydite: warning: `{s.decl}` gets no public method: {s.why}"
     return 0
 
+unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt32 := do
+  let strict := argv.contains "--strict"
+  let json := argv.contains "--json"
+  let args := argv.filter (fun a => a != "--strict" && a != "--json")
+  let (outDir, args) := match args.reverse with
+    | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
+    | _ => ("lydite_out", args)
+  let bad (mod : String) : IO UInt32 := do
+    if json then report (← IO.getStdout) mod false [] 0 #[] usage else IO.eprintln usage
+    return 2
+  let mod :: roots := args | bad ""
+  -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
+  if (mod :: roots).any (·.startsWith "-") then return ← bad mod
+  let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json
+  unless json do return ← run none
+  if let some path := reportTo then
+    return ← run (some (IO.FS.Stream.ofHandle (← IO.FS.Handle.mk path .write)))
+  -- Not this process: an `initialize` of an imported module, or a process it spawns, may write to
+  -- stdout, which would break the JSON; a child `lydite` with stdout discarded writes the report to a file.
+  -- Not piped to stderr: a background process could hold the pipe open, and its bytes need not be UTF-8.
+  let out ← IO.getStdout
+  let viaChild : IO UInt32 := do
+    let (_, path) ← IO.FS.createTempFile
+    try
+      let cmd := (← IO.appPath).toString
+      let child ← IO.Process.spawn { cmd, args := (["--report-to", path.toString, "compile"] ++ argv).toArray, stdout := .null }
+      let code ← child.wait
+      let text ← IO.FS.readFile path
+      -- Not any text: a child stopped mid-write leaves a truncated object.
+      if (Json.parse text).isOk then IO.print text; return code
+      report out mod false [] 0 #[] s!"lydite exited with {code} before reporting"
+      return if code == 0 then 1 else code
+    finally
+      discard (IO.FS.removeFile path).toBaseIO
+  try viaChild catch e =>
+    report out mod false [] 0 #[] s!"cannot run the compiler: {e}"
+    return 1
+
 unsafe def main : List String → IO UInt32
-  | "compile" :: args => do
-    let strict := args.contains "--strict"
-    let args := args.filter (· != "--strict")
-    let (outDir, args) := match args.reverse with
-      | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
-      | _ => ("lydite_out", args)
-    let mod :: roots := args | IO.eprintln usage; return 2
-    -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
-    if (mod :: roots).any (·.startsWith "-") then IO.eprintln usage; return 2
-    compile mod.toName (roots.toArray.map String.toName) outDir strict
+  | "compile" :: argv => compileCmd argv none
+  -- Not an environment variable: a nested `lydite` started by an `initialize` would inherit it.
+  | "--report-to" :: path :: "compile" :: argv => compileCmd argv (some path)
   | ["--version"] => do
     -- Not the version alone: a project on another Lean cannot be compiled, so say which one this is.
     IO.println s!"lydite {Lydite.version} (Lean {Lean.versionString})"
