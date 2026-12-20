@@ -67,7 +67,7 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
 
 def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
   need .ctor
-  return s!"Lydite::Ctor.new({i.cidx}, [{argsStr ys}])"
+  return newCtor (toString i.cidx) (ys.map argStr).toList
 
 def exprStr : IR.Expr → EmitM String
   | .fap c ys => callStr c ys
@@ -80,7 +80,7 @@ def exprStr : IR.Expr → EmitM String
   -- Not reusing cells: a Ruby allocation is as cheap as rewriting one.
   | .reset _ _ => return "nil"
   | .reuse _ i _ ys => ctorStr i ys
-  | .proj i x => return s!"{varName x}.objs[{i}]"
+  | .proj i x => return fieldOf (varName x) i
   | .uproj i x => return s!"{varName x}.scalars[{scalarKey i 0}]"
   | .sproj n o x => return s!"{varName x}.scalars[{scalarKey n o}]"
   | .pap c ys => do
@@ -127,7 +127,7 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ (.proj i p) (.inc y 1 c q b) => do
     if x == y && dropsNext p b then
       need .rc
-      return s!"{pad ind}{varName x} = Lydite.take({varName p}.objs[{i}], {varName p})\n" ++ (← emitBody ind b)
+      return s!"{pad ind}{varName x} = Lydite.take({fieldOf (varName p) i}, {varName p})\n" ++ (← emitBody ind b)
     return s!"{pad ind}{varName x} = {← exprStr (.proj i p)}\n" ++ (← emitBody ind (.inc y 1 c q b))
   | .vdecl x _ e b => do
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
@@ -157,7 +157,7 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
       return assignParams ind xs ys ++ s!"{pad ind}state = {k}\n{pad ind}next\n"
     let some (xs, v) := ctx.inlined.get? j.idx | throw s!"unknown join point block_{j.idx}"
     return assignParams ind xs ys ++ (← emitBody ind v)
-  | .set x i y b => return s!"{pad ind}{varName x}.objs[{i}] = {argStr y}\n" ++ (← emitBody ind b)
+  | .set x i y b => return s!"{pad ind}{fieldOf (varName x) i} = {argStr y}\n" ++ (← emitBody ind b)
   | .setTag x c b => return s!"{pad ind}{varName x}.tag = {c}\n" ++ (← emitBody ind b)
   | .uset x i y b => return s!"{pad ind}{varName x}.scalars![{scalarKey i 0}] = {varName y}\n" ++ (← emitBody ind b)
   | .sset x i o y _ b => return s!"{pad ind}{varName x}.scalars![{scalarKey i o}] = {varName y}\n" ++ (← emitBody ind b)
@@ -230,7 +230,7 @@ def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) (spe
     if let some i := inits f then
       modify fun hs => [Helper.once, .persist].foldl (fun hs h => if hs.contains h then hs else h :: hs) hs
       -- Not `||=`: two threads could both run the initializer, and a `false` value would rerun it.
-      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.objs[0]) if r.tag == 1\n\n      @{m} = Lydite.persist(r.objs[0])\n    end\n  end\n"
+      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.f0) if r.tag == 1\n\n      @{m} = Lydite.persist(r.f0)\n    end\n  end\n"
     if let some c := specs.find? f then
       for h in c.helpers do modify fun hs => if hs.contains h then hs else h :: hs
       return ← native m xs c.ruby false

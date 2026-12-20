@@ -101,7 +101,7 @@ def floatExterns : List Extern :=
     -- Not the bits Ruby holds for NaN: Lean reports one NaN, whatever produced it.
     ext "lean_float_to_bits" "(#1.nan? ? 0x7ff8000000000000 : [#1].pack(\"D\").unpack1(\"Q\"))",
     ext "lean_float_scaleb" scaleb,
-    ext "lean_float_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
+    ext "lean_float_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor2.new(0, f, e) }" [.ctor],
     ext "lean_float_maximum" "Lydite.float_pick(#1, #2, true, false)" [.floatPick],
     ext "lean_float_minimum" "Lydite.float_pick(#1, #2, false, false)" [.floatPick],
     ext "lean_float_maximum_number" "Lydite.float_pick(#1, #2, true, true)" [.floatPick],
@@ -149,7 +149,7 @@ def float32Externs : List Extern :=
     ext "lean_float32_of_bits" "[#1].pack(\"L\").unpack1(\"f\")",
     ext "lean_float32_to_bits" "(#1.nan? ? 0x7fc00000 : [#1].pack(\"f\").unpack1(\"L\"))",
     ext "lean_float32_scaleb" (f32 scaleb) [.f32],
-    ext "lean_float32_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor.new(0, [f, e]) }" [.ctor],
+    ext "lean_float32_frexp" "::Math.frexp(#1).then { |f, e| Lydite::Ctor2.new(0, f, e) }" [.ctor],
     ext "lean_float32_maximum" "Lydite.float_pick(#1, #2, true, false)" [.floatPick],
     ext "lean_float32_minimum" "Lydite.float_pick(#1, #2, false, false)" [.floatPick],
     ext "lean_float32_maximum_number" "Lydite.float_pick(#1, #2, true, true)" [.floatPick],
@@ -277,7 +277,7 @@ def taskExterns : List Extern :=
     ext "lean_io_map_task" "Lydite::Thunk.new(nil, Lydite.apply(#1, #2.get, nil).freeze)" [.thunk, .apply],
     ext "lean_io_bind_task" "Lydite.apply(#2, #1.get, nil)" [.thunk, .apply],
     ext "lean_io_wait" "#1.get" [.thunk],
-    ext "lean_io_wait_any" "#1.objs[0].get" [.thunk],
+    ext "lean_io_wait_any" "#1.f0.get" [.thunk],
     ext "lean_io_cancel" "0",
     ext "lean_io_check_canceled" "0",
     ext "lean_io_get_task_state" "2" ]
@@ -304,10 +304,10 @@ def fileExterns : List Extern :=
     ext "lean_io_remove_dir" "Lydite.io(#1) { ::Dir.rmdir(#1); 0 }" [.io],
     ext "lean_io_rename" "Lydite.io(#1) { ::File.rename(#1, #2); 0 }" [.io],
     ext "lean_io_realpath" s!"Lydite.io(#1) \{ ::File.realpath(#1){utf8} }" [.io],
-    ext "lean_io_read_dir" s!"Lydite.io(#1) \{ ::Dir.children(#1).sort.map \{ |n| Lydite::Ctor.new(0, [#1.dup, n{utf8}]) } }" [.io],
+    ext "lean_io_read_dir" s!"Lydite.io(#1) \{ ::Dir.children(#1).sort.map \{ |n| Lydite::Ctor2.new(0, #1.dup, n{utf8}) } }" [.io],
     ext "lean_io_current_dir" s!"Lydite.io \{ ::Dir.pwd{utf8} }" [.io],
     ext "lean_io_app_path" s!"Lydite.io \{ ::File.expand_path($PROGRAM_NAME){utf8} }" [.io],
-    ext "lean_io_getenv" s!"::ENV[#1].then \{ |v| v ? Lydite::Ctor.new(1, [v{utf8}]) : 0 }" [.ctor],
+    ext "lean_io_getenv" s!"::ENV[#1].then \{ |v| v ? Lydite::Ctor1.new(1, v{utf8}) : 0 }" [.ctor],
     ext "lean_io_process_get_pid" "::Process.pid",
     ext "lean_io_get_random_bytes" "Lydite.io { ::Random.urandom(#1) }" [.io],
     -- Not a bare `exit` or `sleep`: a public function of the module may have that name.
@@ -441,9 +441,9 @@ structure Intrinsic where
 def intrinsics : List Intrinsic := [
   { decl := `String.Slice.isNat, ruby := "Lydite::NAT.match?(Lydite.slice_text(#1)) ? 1 : 0", helpers := [.sliceText] },
   { decl := `String.Slice.isInt, ruby := "Lydite::INT.match?(Lydite.slice_text(#1)) ? 1 : 0", helpers := [.sliceText] },
-  { decl := `String.Slice.toNat?, ruby := "Lydite.slice_text(#1).then { |t| Lydite::NAT.match?(t) ? Lydite::Ctor.new(1, [t.delete(\"_\").to_i]) : 0 }",
+  { decl := `String.Slice.toNat?, ruby := "Lydite.slice_text(#1).then { |t| Lydite::NAT.match?(t) ? Lydite::Ctor1.new(1, t.delete(\"_\").to_i) : 0 }",
     helpers := [.sliceText, .ctor] },
-  { decl := `String.Slice.toInt?, ruby := "Lydite.slice_text(#1).then { |t| Lydite::INT.match?(t) ? Lydite::Ctor.new(1, [t.delete(\"_\").to_i]) : 0 }",
+  { decl := `String.Slice.toInt?, ruby := "Lydite.slice_text(#1).then { |t| Lydite::INT.match?(t) ? Lydite::Ctor1.new(1, t.delete(\"_\").to_i) : 0 }",
     helpers := [.sliceText, .ctor] },
   { decl := `String.Slice.trimAscii, ruby := "Lydite.trim_slice(#1)", helpers := [.trimSlice] },
   -- Not every call: from the start of a part, Lean's search restarts one character after a failed
@@ -456,7 +456,7 @@ def intrinsics : List Intrinsic := [
   -- Not Lean's loop: it walks positions back from the end one call at a time.
   { decl := `String.toListImpl, ruby := "Lydite.list_of(#1.codepoints)", helpers := [.listOf] },
   -- Not Lean's four lead-byte masks: a valid UTF-8 String has a character start exactly where a byte is no continuation byte.
-  { decl := `String.Pos.Raw.isValidForSlice, ruby := "#2 < #1.objs[2] - #1.objs[1] ? (#1.objs[0].getbyte(#1.objs[1] + #2) & 0xC0 != 0x80 ? 1 : 0) : (#2 == #1.objs[2] - #1.objs[1] ? 1 : 0)" }]
+  { decl := `String.Pos.Raw.isValidForSlice, ruby := "#2 < #1.f2 - #1.f1 ? (#1.f0.getbyte(#1.f1 + #2) & 0xC0 != 0x80 ? 1 : 0) : (#2 == #1.f2 - #1.f1 ? 1 : 0)" }]
 
 structure SpecIntrinsic where
   decl : Lean.Name

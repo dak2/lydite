@@ -854,10 +854,10 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .param _, v => v
   | .subtype b .., v => b.toLean v
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
-  | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
+  | .option e, v => s!"({v}.nil? ? 0 : {newCtor "1" [e.toLean v]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
-  | .map k e f _, v => s!"{methodName f}({v}.map \{ |k, e| Lydite::Ctor.new(0, [{k.toLean "k"}, {e.toLean "e"}]) })"
+  | .map k e f _, v => s!"{methodName f}({v}.map \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })"
   | .set e f _, v => s!"{methodName f}({v}.map \{ |e| {e.toLean "e"} })"
   | .list e, v =>
     let x := e.toLean "e"
@@ -867,7 +867,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
     let rest := match b with
       | .prod .. => b.toLean v (some (k + 1))
       | _ => b.toLean s!"{v}[{k + 1}]"
-    s!"Lydite::Ctor.new(0, [{a.toLean s!"{v}[{k}]"}, {rest}])"
+    newCtor "0" [a.toLean s!"{v}[{k}]", rest]
 
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
     (orNil := false) (tail : Option Nat := none) : String :=
@@ -955,7 +955,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .array e, v | .vector e _, v => let x := e.ofLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   -- Not a silent `to_h`: keys distinct in Lean can be equal in Ruby (`0.0` and `-0.0` under a bitwise order).
   | .map k e _ g, v =>
-    s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.objs[0]"}, {e.ofLean "t.objs[1]"}] }" ++
+    s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.f0"}, {e.ofLean "t.f1"}] }" ++
       ".tap { |h| raise ::RangeError, \"map has keys that are distinct in Lean but equal in Ruby\" if h.size != a.size } }"
   | .set e _ g, v =>
     s!"{methodName g}({v}).then \{ |a| ::Set.new(a) \{ |e| {e.ofLean "e"} }" ++
@@ -965,7 +965,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
     s!"Lydite.array_of({v})" ++ if x == "e" then "" else s!".map \{ |e| {x} }"
   | .prod a b, v =>
     let c := if tail then v else "t"
-    let els := s!"{a.ofLean s!"{c}.objs[0]"}, {b.ofLean s!"{c}.objs[1]" (b matches .prod ..)}"
+    let els := s!"{a.ofLean s!"{c}.f0"}, {b.ofLean s!"{c}.f1" (b matches .prod ..)}"
     if tail then els else s!"{v}.then \{ |t| [{els}] }"
 
 def PubType.helpers : PubType → List Helper
@@ -1034,7 +1034,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"
     out := out ++ "      super\n    end\n  end\n"
   let read (f : PubField) : String := match f.slot with
-    | .obj i => if s.trivial then "c" else s!"c.objs[{i}]"
+    | .obj i => if s.trivial then "c" else fieldOf "c" i
     | .scalar k => s!"c.scalars[{k}]"
   -- Not unfrozen in a parameterized structure: its `new` does not freeze, so the conversion does.
   let decoded (f : PubField) := if s.generic.isSome then f.ty.frozen (f.ty.ofLean (read f)) else f.ty.ofLean (read f)
@@ -1049,7 +1049,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let scalars := s.fields.filterMap fun f => match f.slot with | .scalar k => some (k, field f) | _ => none
   if objs.isEmpty && scalars.isEmpty then
     return out ++ s!"\n  private def encode_{id}(_v) = {s.tag}\n"
-  let ctor := s!"Lydite::Ctor.new({s.tag}, [{", ".intercalate objs.toList}])"
+  let ctor := newCtor (toString s.tag) objs.toList
   if scalars.isEmpty then
     return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
   out := out ++ s!"\n  private def encode_{id}(v)\n    c = {ctor}\n"
@@ -1094,15 +1094,15 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let body := match f.effect, f.error with
     -- Not a bare `IOError`: a structure of the module may have that name.
     | .io, _ =>
-      s!"    {call}.then do |r|\n      raise ::IOError, {(``IO.Error.toString).mangle}(r.objs[0]) if r.tag == 1\n\n      {unit "r.objs[0]"}\n    end\n"
+      s!"    {call}.then do |r|\n      raise ::IOError, {(``IO.Error.toString).mangle}(r.f0) if r.tag == 1\n\n      {unit "r.f0"}\n    end\n"
     | .eio, some e =>
-      s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 1\n\n      {unit "r.objs[0]"}\n    end\n"
+      s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 1\n\n      {unit "r.f0"}\n    end\n"
     -- Not `nil` alone: the call that yields the unit still has to run.
     | _, none => if f.result matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
     | _, some e =>
       -- Not a local variable: it could take the name of a parameter.
-      s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.objs[0]"} if r.tag == 0\n\n" ++
-        s!"      {f.result.ofLean "r.objs[0]"}\n    end\n"
+      s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 0\n\n" ++
+        s!"      {f.result.ofLean "r.f0"}\n    end\n"
   -- Not Ruby's own message: it names neither the Lean function nor the setting that helps.
   let deep := s!"  rescue ::SystemStackError\n    raise Lydite::StackOverflow, \"`{f.decl}` ran out of Ruby's stack (deep recursion or deeply nested data); " ++
     "set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit\"\n"
