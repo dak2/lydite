@@ -378,8 +378,8 @@ def externs : List Extern := [
   -- Not Lean's print-and-continue when out of bounds: `fetch` raises IndexError, so a Ruby caller
   -- never gets a made-up default value.
   ext "lean_array_set" "Lydite.set_checked(#1, #2, #3)" [.own],
-  ext "lean_array_get" "Lydite.owned(#2.fetch(#3), #2)" [.rc],
-  ext "lean_array_get_borrowed" "#2.fetch(#3)",
+  ext "lean_array_get" "Lydite.owned(#3 <= 0x3fffffffffffffff ? #2.fetch(#3) : Lydite.index_error(#2, #3), #2)" [.rc, .indexError],
+  ext "lean_array_get_borrowed" "#3 <= 0x3fffffffffffffff ? #2.fetch(#3) : Lydite.index_error(#2, #3)" [.indexError],
   ext "lean_array_propagate_mark" "#2",
   ext "lean_array_pop" "Lydite.pop(#1)" [.own],
   ext "lean_array_fswap" "Lydite.swap(#1, #2, #3)" [.own],

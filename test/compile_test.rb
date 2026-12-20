@@ -271,6 +271,10 @@ class CompileTest < Minitest::Test
     error = assert_raises(IndexError) { Fixture.l_Fixture_Arrays_getBang([1, 2], 2) }
     assert_match "index 2 outside of array bounds", error.message
     assert_raises(IndexError) { Fixture.l_Fixture_Arrays_setAt([1, 2], 2, 0) }
+    error = assert_raises(IndexError) { Fixture.l_Fixture_Arrays_getBang([1, 2], 2**70) }
+    assert_equal "index #{2**70} outside of array bounds: -2...2", error.message
+    assert_raises(IndexError) { Fixture.l_Fixture_Arrays_setAt([1, 2], 2**64, 0) }
+    assert_equal 99, Fixture.l_Fixture_Arrays_getOr([1], 2**70)
   end
 
   def test_string_argument_is_updated_only_when_not_frozen
