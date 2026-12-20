@@ -796,6 +796,24 @@ def runtimeType (t : Expr) : Option Expr :=
   else if t.isAppOfArity ``Vector 2 then some (mkApp (mkConst ``Array [t.getAppFn.constLevels!.head!]) t.appFn!.appArg!)
   else none
 
+-- Not deeper than one `Option`: `none` skips the check, and one layer covers an optional input.
+def runtimeTypeM (t : Expr) : MetaM (Option Expr) := do
+  let u ← Meta.whnfR t
+  if let some rt := runtimeType u then return some rt
+  unless u.isAppOfArity ``Option 1 do return none
+  return (runtimeType (← Meta.whnfR u.appArg!)).map (mkApp (mkConst ``Option u.getAppFn.constLevels!) ·)
+
+partial def boundProp (t y : Expr) : MetaM Expr := do
+  let u ← Meta.whnfR t
+  if u.isAppOfArity ``Option 1 then
+    let inner ← Meta.whnfR u.appArg!
+    let some rt := runtimeType inner | throwError "not a bound"
+    return ← Meta.withLocalDeclD `x rt fun x => do
+      Meta.withLocalDeclD `h (← Meta.mkAppM ``Membership.mem #[y, x]) fun h => do
+        Meta.mkForallFVars #[x, h] (← boundProp inner x)
+  if u.isAppOfArity ``Fin 1 then Meta.mkAppM ``LT.lt #[y, u.appArg!]
+  else Meta.mkEq (← Meta.mkAppM ``Array.size #[y]) u.appArg!
+
 -- Not `Expr.replace` with `runtimeType`: it stops at the Vector, leaving `Vector (Fin n) n` as `Array (Fin n)`,
 -- and it would not see through `abbrev Row (n : Nat) := Vector Nat n` inside an `Option`.
 partial def eraseBounds (e : Expr) : MetaM Expr :=
@@ -831,17 +849,21 @@ def stripProofs (ty : Expr) :
       else
         -- Not a bound that later types mention: they would need the `Fin` or `Vector` itself.
         -- Not the written type alone: `abbrev Row (n : Nat) := Vector Nat n` names the same thing.
-        let t ← do let u ← Meta.whnfR t; pure (if (runtimeType u).isSome then u else t)
-        if let some rt := runtimeType t then
-          if t.appArg!.hasFVar then
+        if let some rt ← runtimeTypeM t then
+          if (← Meta.whnfR t).appArg!.hasFVar then
             let later ← (xs.extract (i + 1) xs.size).anyM fun y => return (← Meta.inferType y).containsFVar x.fvarId!
             unless later || body.containsFVar x.fvarId! do
               let cond ← Meta.withLocalDeclD (← x.fvarId!.getUserName) rt fun y => do
-                let prop ← if rt.isConstOf ``Nat then Meta.mkAppM ``LT.lt #[y, t.appArg!]
-                  else Meta.mkEq (← Meta.mkAppM ``Array.size #[y]) t.appArg!
+                let prop ← boundProp t y
                 let fn ← try checkFn prop (data.push y) catch _ => pure none
                 return fn.map (·, s!"{← propText prop}", data.size + 1)
               bounds := bounds.push cond
+              -- Not the bare runtime type: a `none` default of the parameter would be lost.
+              let raw ← Meta.inferType x
+              let none? ← if raw.isAppOfArity ``optParam 2 && rt.isAppOfArity ``Option 1 then
+                  pure ((← Meta.whnf raw.appArg!).isAppOf ``Option.none) else pure false
+              let rt := if none? then mkApp2 (mkConst ``optParam [1]) rt
+                  (mkApp (mkConst ``Option.none rt.getAppFn.constLevels!) rt.appArg!) else rt
               swaps := swaps.push (data.size, rt)
         data := data.push x
     -- Not checked: a result's size or bound is Lean's own promise, so Ruby gets the plain value.

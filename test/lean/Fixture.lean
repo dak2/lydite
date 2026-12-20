@@ -1111,6 +1111,9 @@ abbrev Rows (n : Nat) := Option (Vector Nat n)
 def ones (n : Nat) : Rows n := if n == 0 then none else some (Vector.replicate n 1)
 abbrev RowOpt (n : Nat) := Option (Row n)
 def twos (n : Nat) : RowOpt n := some (Vector.replicate n 2)
+def maybeRow (n : Nat) (v : RowOpt n) : Nat := v.map (·.toList.sum) |>.getD 0
+def maybeAt (n : Nat) (i : Option (Fin n) := none) : Nat := i.map (·.val) |>.getD n
+def allRows (n : Nat) (vs : List (Vector Nat n)) : Nat := vs.length
 abbrev Reader (α : Type) := α → Nat
 def reader (n : Nat) : Reader (Fin n) := fun i => i.val
 
