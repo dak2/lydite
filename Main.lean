@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> [<decl>...] [-o DIR] [--strict] [--json] [--check]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>... | --with <Module>...] [-o DIR] [--strict] [--json] [--check]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -15,7 +15,7 @@ def lake (args : Array String) : IO String := do
   return out.stdout.trimAsciiEnd.toString
 
 -- Not findSysroot: it needs `lean` on PATH; lake reports the sysroot and search path it builds with.
-def initProjectSearchPath (mod : Name) : IO System.FilePath := do
+def initProjectSearchPath (mods : Array Name) : IO System.FilePath := do
   unless (← System.FilePath.pathExists "lakefile.toml") || (← System.FilePath.pathExists "lakefile.lean") do
     throw <| .userError "no lakefile.toml or lakefile.lean here: run lydite in the Lake project of <Module>"
   let sysroot ← lake #["env", "printenv", "LEAN_SYSROOT"]
@@ -23,7 +23,7 @@ def initProjectSearchPath (mod : Name) : IO System.FilePath := do
   let out ← IO.Process.output { cmd := lean.toString, args := #["--version"] }
   IO.ofExcept <| (Lydite.checkLeanVersion out.stdout).mapError IO.userError
   -- Not a bare `lake build`: it builds only default targets, leaving `mod` stale or unchecked.
-  discard <| lake #["build", mod.toString]
+  discard <| lake (#["build"] ++ mods.map toString)
   let path ← lake #["env", "printenv", "LEAN_PATH"]
   initSearchPath sysroot (System.SearchPath.parse path)
   return sysroot
@@ -56,15 +56,18 @@ def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.
     (error.map fun e => [("error", Json.str e)]).getD []
 
 -- Not stdout for the report: under `--json` it goes to a file that the parent `lydite` prints.
+-- Not one file per module: a type two modules share (`Common.Money`) must be one Ruby class to pass between
+-- them, so `with` modules join `mod`'s file and namespace (`Shipping.quote` → `Billing.shipping_quote`).
 unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false)
-    (json : Option IO.FS.Stream := none) (check := false) : IO UInt32 := do
+    (json : Option IO.FS.Stream := none) (check := false) (with_ : Array Name := #[]) : IO UInt32 := do
+  let mods := with_.foldl (fun ms m => if ms.contains m then ms else ms.push m) #[mod]
   let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[]) : IO UInt32 := do
     if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
     return 1
-  let sysroot ← try initProjectSearchPath mod catch e => return ← fatal (toString e)
+  let sysroot ← try initProjectSearchPath mods catch e => return ← fatal (toString e)
   enableInitializersExecution
-  let env ← try importModules #[{ module := mod }] {} (loadExts := true)
-    catch e => return ← fatal s!"cannot load `{mod}`: {e}"
+  let env ← try importModules (mods.map ({ module := · })) {} (loadExts := true)
+    catch e => return ← fatal s!"cannot load `{", ".intercalate (mods.map toString).toList}`: {e}"
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
   let ctx : Core.Context := { fileName := "", fileMap := default }
@@ -73,7 +76,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let mut roots := roots
   let mut left : Array Lydite.Skip := #[]
   if whole then
-    let found ← (Lydite.moduleRoots mod).run'.toIO' ctx { env }
+    let found ← mods.foldlM (init := #[]) fun acc m => do
+      return acc ++ (← (Lydite.moduleRoots m).run'.toIO' ctx { env }).filter (!acc.contains ·)
     roots := #[]
     for r in found do
       if (IR.findEnvDecl env r).isSome then roots := roots.push r
@@ -161,7 +165,15 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
   let strict := argv.contains "--strict"
   let json := argv.contains "--json"
   let check := argv.contains "--check"
-  let args := argv.filter (fun a => a != "--strict" && a != "--json" && a != "--check")
+  let rec withs : List String → Option (List String × List String)
+    | "--with" :: m :: rest => if m.startsWith "-" then none else (withs rest).map fun (ws, as) => (m :: ws, as)
+    | ["--with"] => none
+    | a :: rest => (withs rest).map fun (ws, as) => (ws, a :: as)
+    | [] => some ([], [])
+  -- Not after dropping the flags: `--with --strict Shipping` would take `Shipping` as its module.
+  let parsed := withs argv
+  let (with_, args) := parsed.getD ([], [])
+  let args := args.filter (fun a => a != "--strict" && a != "--json" && a != "--check")
   let (outDir, args) := match args.reverse with
     | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
     | _ => ("lydite_out", args)
@@ -170,8 +182,11 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
     return 2
   let mod :: roots := args | bad ""
   -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
-  if (mod :: roots).any (·.startsWith "-") then return ← bad mod
+  if parsed.isNone || (mod :: roots).any (·.startsWith "-") then return ← bad mod
+  -- Not names with `--with`: which module each name's method would come from is left for later.
+  if !with_.isEmpty && !roots.isEmpty then return ← bad mod
   let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json check
+    (with_.toArray.map String.toName)
   unless json do return ← run none
   if let some path := reportTo then
     return ← run (some (IO.FS.Stream.ofHandle (← IO.FS.Handle.mk path .write)))

@@ -839,7 +839,8 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
     if ← Meta.forallTelescopeReducing info.type fun _ b => return b.isSort || (← Meta.isProp b) then continue
     let some range ← findDeclarationRanges? n | continue
     let pos := range.selectionRange.pos
-    if (← findDeclarationRanges? n.getPrefix).any (·.selectionRange.pos == pos) then continue
+    -- Not a prefix from another module: its position in another file says nothing about this one.
+    if env.getModuleIdxFor? n.getPrefix == some idx && (← findDeclarationRanges? n.getPrefix).any (·.selectionRange.pos == pos) then continue
     found := found.push (pos, n)
   return (found.qsort fun a b => a.1.lt b.1).map (·.2)
 
