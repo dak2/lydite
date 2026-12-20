@@ -407,7 +407,6 @@ def code : Helper → String
       i
     end
 "
-  -- Not `to_s`: Lean prints six decimals, and spells infinity `inf`.
   | .nameEq => "    def name_eq(a, b)
       until a.equal?(b)
         return false unless a.is_a?(Ctor) && b.is_a?(Ctor) && a.tag == b.tag && a.f1 == b.f1
@@ -418,7 +417,15 @@ def code : Helper → String
       true
     end
 "
-  | .floatStr => "    def float_str(x) = x.nan? ? \"NaN\" : x.infinite? ? (x > 0 ? \"inf\" : \"-inf\") : format(\"%f\", x)
+  -- Not `to_s`: Lean prints six decimals, and spells infinity `inf`.
+  -- Not `format("%f")`: Ruby rounds the shortest decimal form, so 6146.4354945000005 gives ...494 where C gives ...495.
+  | .floatStr => "    def float_str(x)
+      return \"NaN\" if x.nan?
+      return x > 0 ? \"inf\" : \"-inf\" if x.infinite?
+
+      digits = (x.abs.to_r * 1_000_000).round(half: :even).to_s.rjust(7, \"0\")
+      \"#{x.negative? || (x.zero? && 1.0 / x < 0) ? \"-\" : \"\"}#{digits[0...-6]}.#{digits[-6..]}\"
+    end
 "
   -- Not `**` alone: Ruby answers a negative base with a fractional exponent in Complex, C with NaN,
   -- or with what +infinity gives when the base is -infinity.

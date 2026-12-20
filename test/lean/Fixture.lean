@@ -1734,4 +1734,65 @@ def notEmpty (dir : String) : IO Unit := do
 
 end Coverage
 
+namespace Lib
+
+def nats (a b k : Nat) : List Nat × String :=
+  ([a + b, a - b, a * b, a / b, a % b, a.gcd b, a.lcm b, a.log2, a <<< k, a >>> k, a &&& b, a ||| b, a ^^^ b,
+    a ^ (k % 8), a.sqrt, (decide (a < b)).toNat, (decide (a ≤ b)).toNat, (compare a b).swap.isLE.toNat, a.testBit k |>.toNat,
+    a.min b, a.max b, a.pred, (Nat.toDigits (k % 35 + 2) a).length],
+   toString a ++ " " ++ String.ofList (Nat.toDigits (k % 35 + 2) b))
+def ints (a b : Int) (k : Nat) : List Int × String :=
+  ([a + b, a - b, a * b, a / b, a % b, a.tdiv b, a.tmod b, a.fdiv b, a.fmod b, a.emod b, a.ediv b, a.bmod (k + 1),
+    a.bdiv (k + 1), a.natAbs, a.toNat, -a, a >>> k, a.sign, Int.gcd a b, a ^ (k % 6), a.lcm b, (compare a b).swap.isLE.toNat,
+    (decide (a < b)).toNat, (decide (a ≤ b)).toNat, min a b, max a b],
+   toString a ++ " " ++ toString b)
+def strings (s t : String) (k : Nat) : List String × List Nat × List Bool × Option Nat × Option Int :=
+  ([s.toUpper, s.toLower, s.capitalize, s.decapitalize, s.trimAscii.toString, (s.drop k).toString, (s.take k).toString,
+    (s.dropEnd k).toString, (s.takeEnd k).toString, s.replace t "<>", "|".intercalate (s.splitOn t), s.pushn '語' (k % 3),
+    String.ofList s.toList.reverse, s.map Char.toUpper, (s.dropWhile Char.isAlpha).toString, (s.takeWhile Char.isAlpha).toString,
+    "|".intercalate ((s.split (· == ' ')).toList.map (·.toString)), s ++ t, s.quote],
+   [s.length, s.utf8ByteSize, (hash s).toNat, s.toList.length, (s.toList.filter Char.isDigit).length],
+   [s.startsWith t, s.endsWith t, s.contains 'a', decide (s < t), s == t, s.isNat, s.isInt, s.any Char.isDigit,
+    s.all Char.isAlpha, (s.splitOn t).length > 1, s.isEmpty],
+   s.toNat?, s.toInt?)
+def chars (c : Char) : List Bool × List Nat :=
+  ([c.isAlpha, c.isDigit, c.isUpper, c.isLower, c.isWhitespace, c.isAlphanum],
+   [c.toUpper.toNat, c.toLower.toNat, c.toNat, c.utf8Size])
+def lists (xs ys : List Nat) (k : Nat) : List (List Nat) × List Nat × Option Nat :=
+  ([xs.mergeSort, xs.reverse, xs.eraseDups, xs.filter (· % 2 == 0), (xs.partition (· < k)).1, (xs.partition (· < k)).2,
+    xs.take k, xs.drop k, (xs.zip ys).map (fun (a, b) => a * 100 + b), xs.intersperse 0, (xs.span (· < k)).1,
+    xs ++ ys, xs.erase k, xs.insert k, xs.rotateLeft k, (xs.splitBy (· ≤ ·)).map List.sum, xs.replace k 99,
+    xs.zipWith (· + ·) ys, xs.filterMap (fun x => if x > k then some (x - k) else none), List.range (k % 10)],
+   [xs.sum, xs.length, xs.foldr (fun x acc => acc * 3 + x) 0, (xs.idxOf k), xs.count k],
+   (xs.zip ys).lookup k)
+def arrays (xs : Array Nat) (k : Nat) : List (Array Nat) × Option Nat :=
+  let sorted := xs.qsort (· < ·)
+  let ys := xs.push k
+  let zs := xs.setIfInBounds 0 k
+  ([xs, ys, zs, sorted, xs.insertionSort (· > ·), xs.reverse, xs.extract k (k + 3), xs.eraseIdxIfInBounds k,
+    ys.pop, xs.swapIfInBounds 0 k, xs.zipWith (· + ·) xs.reverse, xs.filterMap (fun x => if x % 3 == 0 then some x else none),
+    xs.map (· * 2), (xs.modify k (· + 7)), Array.range (k % 10), xs.reverse.reverse.push 1],
+   sorted.binSearch k (· < ·))
+def owned (xs : Array String) (k : Nat) : List (Array String) × Array (Array Nat) :=
+  let a := xs.push "x"
+  let b := xs.modify k (· ++ "!")
+  let c := a.setIfInBounds 0 "y"
+  let grid := Array.replicate 3 (xs.map (·.length))
+  ([xs, a, b, c, xs.reverse, b.qsort (· < ·)], (grid.modify 1 (·.push k)).modify 0 (·.setIfInBounds 0 k))
+def maps (pairs : List (Nat × Nat)) (ks : List Nat) : List (Nat × Nat) × List (Option Nat) × Nat × List Nat :=
+  let m := Std.HashMap.ofList pairs
+  let m2 := ks.foldl (fun m k => (m.insert k (k * 2)).erase (k + 1)) m
+  let s := Std.HashSet.ofList (ks ++ pairs.map (·.1))
+  (m2.toList, ks.map m.get?, m2.size, s.toList)
+def strMaps (pairs : List (String × Nat)) (ks : List String) : List (String × Nat) × List Bool :=
+  let m := Std.HashMap.ofList pairs
+  ((ks.foldl (fun m k => m.insert k k.length) m).toList, ks.map m.contains)
+def floats (a b : Float) : List Float × List String × List Nat :=
+  ([a + b, a - b, a * b, a / b, a.sqrt, a.floor, a.ceil, a.round, a.abs, -a, a.exp, a.log, Float.ofNat a.toUInt64.toNat,
+    a.toUInt8.toFloat, Float.ofScientific a.toUInt16.toNat true 3, min a b, max a b],
+   [toString a, toString (a * b), toString (a / 7)],
+   [a.toUInt64.toNat, a.toUInt8.toNat, a.toUSize.toNat, (decide (a < b)).toNat, (a == b).toNat, a.isNaN.toNat])
+
+end Lib
+
 end Fixture
