@@ -321,13 +321,16 @@ def code : Helper → String
       m = 0xc6a4a7935bd1e995
       n = s.bytesize
       h = 11 ^ (n * m & 0xffffffffffffffff)
-      s.unpack(\"Q<*\").each do |k|
-        k = k * m & 0xffffffffffffffff
-        k = (k ^ (k >> 47)) * m & 0xffffffffffffffff
-        h = (h ^ k) * m & 0xffffffffffffffff
+      if n >= 8
+        s.unpack(\"Q<*\").each do |k|
+          k = k * m & 0xffffffffffffffff
+          k = (k ^ (k >> 47)) * m & 0xffffffffffffffff
+          h = (h ^ k) * m & 0xffffffffffffffff
+        end
       end
-      tail = s.byteslice(n - n % 8, n % 8).bytes
-      h = (h ^ tail.each_with_index.sum { |b, i| b << (8 * i) }) * m & 0xffffffffffffffff unless tail.empty?
+      r = n & 7
+      # Not summing the tail bytes one by one: padding them to a word reads them in one unpack.
+      h = (h ^ [s.byteslice(n - r, r)].pack(\"a8\").unpack1(\"Q<\")) * m & 0xffffffffffffffff unless r.zero?
       h = (h ^ (h >> 47)) * m & 0xffffffffffffffff
       h ^ (h >> 47)
     end
