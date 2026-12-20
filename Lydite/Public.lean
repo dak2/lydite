@@ -15,6 +15,8 @@ inductive PubType where
   | option (elem : PubType)
   | list (elem : PubType)
   | array (elem : PubType)
+  -- Not a subtype: the size is a number known at compile time, so Ruby checks it without calling Lean.
+  | vector (elem : PubType) (size : Nat)
   | prod (fst snd : PubType)
   | subtype (base : PubType) (check : Name) (prop : String)
   | bytes
@@ -45,7 +47,7 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .subtype b .. => b.rbs
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
   | .option t => t.rbs ++ "?"
-  | .list t | .array t => s!"Array[{t.rbs}]"
+  | .list t | .array t | .vector t _ => s!"Array[{t.rbs}]"
   | .map k v .. => s!"Hash[{k.rbs}, {v.rbs}]"
   | .prod a b =>
     let els := s!"{a.rbs}, {b.rbs (b matches .prod ..)}"
@@ -275,7 +277,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ => return none
+    | .float | .float32 | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. => return none
   catch _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
@@ -312,7 +314,7 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   match t, v with
   | .string, v | .char, v => s!"-{v}"
   | .bytes, v => s!"{v}.b.freeze"
-  | .list e, v | .array e, v =>
+  | .list e, v | .array e, v | .vector e _, v =>
     let x := e.frozen "e"
     (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
   | .map k e .., v => s!"{v}.to_h \{ |k, e| [{k.frozen "k"}, {e.frozen "e"}] }.freeze"
@@ -358,6 +360,9 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``optParam _) t) _ => pubType t
   | .app (.const ``List _) t => return (← pubType t).map .list
   | .app (.const ``Array _) t => return (← pubType t).map .array
+  | .app (.app (.const ``Vector _) t) n =>
+    let some n ← try (natValue? n).run' catch _ => pure none | return none
+    return (← pubType t).map (.vector · n)
   | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β ``Std.HashMap.ofList ``Std.HashMap.toArray #[]
   | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β ``Std.TreeMap.ofList ``Std.TreeMap.toArray #[cmp]
   | .app (.app (.const ``Subtype _) α) p =>
@@ -765,7 +770,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   | .option e, v => s!"({v}.nil? ? 0 : Lydite::Ctor.new(1, [{e.toLean v}]))"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
-  | .array e, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   | .map k e f _, v => s!"{methodName f}({v}.map \{ |k, e| Lydite::Ctor.new(0, [{k.toLean "k"}, {e.toLean "e"}]) })"
   | .list e, v =>
     let x := e.toLean "e"
@@ -814,6 +819,10 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .option e => e.check mod v ind label depth true
   | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
   | .array e => each "an Array" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .vector e n =>
+    fail s!"{v}.is_a?(::Array) && {v}.size == {n}" s!"an Array of size {n} (Vector)" ++
+      s!"{ind}{v}{if orNil then "&" else ""}.each_with_index do |{x}, {i}|\n" ++
+      e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1) ++ s!"{ind}end\n"
   | .map k e .. =>
     let key := s!"k{depth}"
     fail s!"{v}.is_a?(::Hash)" "a Hash" ++
@@ -850,7 +859,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
     let x := e.ofLean "e"
     s!"Lydite.some({v})" ++ if x == "e" then "" else s!"&.then \{ |e| {x} }"
   -- Not `dup`: it would copy the internal holder count to the caller's Array.
-  | .array e, v => let x := e.ofLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .array e, v | .vector e _, v => let x := e.ofLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   -- Not a silent `to_h`: keys distinct in Lean can be equal in Ruby (`0.0` and `-0.0` under a bitwise order).
   | .map k e _ g, v =>
     s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.objs[0]"}, {e.ofLean "t.objs[1]"}] }" ++
@@ -866,7 +875,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
 def PubType.helpers : PubType → List Helper
   | .option e => [.ctor, .some] ++ e.helpers
   | .list e => [.listOf, .arrayOf] ++ e.helpers
-  | .array e => e.helpers
+  | .array e | .vector e _ => e.helpers
   | .map k e .. => .ctor :: k.helpers ++ e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
@@ -875,7 +884,7 @@ def PubType.helpers : PubType → List Helper
 def PubType.hasCondition : PubType → Bool
   -- Not only subtypes: the field checks of a parameterized structure are a method of the module too.
   | .subtype .. | .generic .. => true
-  | .option e | .list e | .array e => e.hasCondition
+  | .option e | .list e | .array e | .vector e _ => e.hasCondition
   | .prod a b | .map a b .. => a.hasCondition || b.hasCondition
   | _ => false
 
