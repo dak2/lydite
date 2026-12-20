@@ -17,6 +17,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `UInt8` `UInt16` `UInt32` `UInt64` `USize` | `Integer` | `Integer` | in range; `USize` is 64 bits everywhere |
 | `Int8` `Int16` `Int32` `Int64` `ISize` | `Integer` | `Integer` | in range; `ISize` is 64 bits everywhere |
 | `Fin n` | `Integer` | `Integer` | in `0...n`; `n` must be a number known at compile time |
+| `BitVec n` | `Integer` | `Integer` | in `0...2**n`; `n` must be a number known at compile time |
 | `{ x : α // p x }` | the `α` value | as `α` | as `α`, then `p x` by running its `Decidable` instance; without one the function stays internal |
 | `Float` | `Float` | `Float` | a Float; an Integer is rejected |
 | `Float32` | `Float` | `Float` | a Float, rounded to single precision; an Integer is rejected |

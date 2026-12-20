@@ -453,6 +453,18 @@ def signedCases : List Case :=
     ⟨``Signed.arithSize, [v a, v b], v (Signed.arithSize a b)⟩,
     ⟨``Signed.factsSize, [v a, v b, v (Float.ofInt b / 2)], v (Signed.factsSize a b (Float.ofInt b / 2))⟩]
 
+def bitSamples : List (BitVec 8) := [0, 1, 2, 7, 100, 127, 128, 129, 200, 255]
+def wideSamples : List (BitVec 128) := [0, 1, 3, 2 ^ 64, 2 ^ 127, (2 ^ 128 - 1 : Nat)]
+
+def bitVecCases : List Case :=
+  (bitSamples.flatMap fun a => bitSamples.flatMap fun b => [
+    ⟨``BitVecs.arith8, [v a.toNat, v b.toNat], v (BitVecs.arith8 a b)⟩,
+    ⟨``BitVecs.facts8, [v a.toNat, v b.toNat], v (BitVecs.facts8 a b)⟩]) ++
+  (bitSamples.flatMap fun a => wideSamples.map fun b =>
+    ⟨``BitVecs.widths, [v a.toNat, v b.toNat], v (BitVecs.widths a b)⟩) ++
+  ([0, 5, 255, 256, 1000].flatMap fun n => ([-300, -1, 0, 127, 128] : List Int).map fun i =>
+    ⟨``BitVecs.ofNats, [v n, v i], v (BitVecs.ofNats n i)⟩)
+
 def signedFloatCases : List Case :=
   [0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 1e30, -1e30, 127.9, -128.9, -0.5].flatMap fun (f : Float) => [
     ⟨``Signed.facts8, [v (1 : Int), v (2 : Int), v f], v (Signed.facts8 1 2 f)⟩,
@@ -1219,6 +1231,7 @@ def publicRoots : List Name :=
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
    ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
+   ``BitVecs.bump, ``BitVecs.wide, ``BitVecs.empty,
    ``Vectors.sum, ``Vectors.make, ``Vectors.push, ``Vectors.swap, ``Vectors.Seg.width, ``Vectors.first, ``Vectors.rows, ``Vectors.sized,
    ``Bytes.join, ``Bytes.size, ``Bytes.utf8, ``Bytes.Packet.grow, ``Bytes.chunks, ``Effects.hello, ``Effects.count, ``Effects.checked, ``Effects.counter, ``Effects.elapsed, ``Effects.parse, ``Effects.echo, ``Effects.report, ``Effects.viaAlias, ``Effects.bytes, ``Effects.missing,
    ``Files.roundTrip, ``Files.append, ``Files.info, ``Files.read, ``Files.readOr, ``Files.binary, ``Files.create, ``Files.tree, ``Files.env, ``Files.cwd, ``Files.joined, ``Files.nap, ``Files.misuse, ``Files.say, ``Files.quit, ``Fixture.sleep, ``Fixture.exit, ``Fixture.shadowed, ``Fixture.climb, ``Fixture.format,
@@ -1239,6 +1252,6 @@ def publicRoots : List Name :=
    ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ signedFloatCases ++ derivedCases ++ taskCases
+  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases
   let roots := (cases.map (·.fn) ++ publicRoots).eraseDups
   IO.println s!"\{\"roots\":{jsonList (roots.map (jsonStr ·.toString))},\"cases\":[\n{",\n".intercalate (cases.map Case.toJson)}\n]}"
