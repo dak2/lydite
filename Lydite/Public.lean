@@ -23,6 +23,7 @@ inductive PubType where
   | bytes
   -- Not the buckets themselves: Lean code compiled alongside turns pairs into the map and back.
   | map (key val : PubType) (ofPairs toPairs : Name)
+  | set (elem : PubType) (ofElems toElems : Name)
   -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
   -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
   | generic (ruby ident rbs copy : String)
@@ -50,6 +51,8 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .option t => t.rbs ++ "?"
   | .list t | .array t | .vector t _ => s!"Array[{t.rbs}]"
   | .map k v .. => s!"Hash[{k.rbs}, {v.rbs}]"
+  -- Not a bare `Set`: a structure of the module may have that name.
+  | .set e .. => s!"::Set[{e.rbs}]"
   | .prod a b =>
     let els := s!"{a.rbs}, {b.rbs (b matches .prod ..)}"
     if tail then els else s!"[{els}]"
@@ -279,7 +282,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. => return none
+    | .float | .float32 | .bytes | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none
   catch _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
@@ -320,6 +323,7 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : Stri
     let x := e.frozen "e"
     (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
   | .map k e .., v => s!"{v}.to_h \{ |k, e| [{k.frozen "k"}, {e.frozen "e"}] }.freeze"
+  | .set e .., v => s!"::Set.new({v}) \{ |e| {e.frozen "e"} }.freeze"
   | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
   | .subtype b .., v => b.frozen v
   | .generic _ _ _ copy, v => v ++ copy
@@ -368,6 +372,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     return (← pubType t).map (.vector · n)
   | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β ``Std.HashMap.ofList ``Std.HashMap.toArray #[]
   | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β ``Std.TreeMap.ofList ``Std.TreeMap.toArray #[cmp]
+  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α ``Std.HashSet.ofList ``Std.HashSet.toArray
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
     let some (check, prop) ← pubCheck ty α p | return none
@@ -453,6 +458,31 @@ partial def pubMap (ty α β : Expr) (ofList toArray : Name) (extra : Array Expr
   let some a ← addCheck keys[0]! ofPairs | return none
   let some b ← addCheck keys[1]! toPairs | return none
   return some (.map key val a b)
+
+-- Not a Hash of `true`s: Ruby's own `Set` says what the value is, and checks each element once.
+partial def pubSet (ty α : Expr) (ofList toArray : Name) : PubM (Option PubType) := do
+  let some elem ← pubType α | return none
+  let params := (← get).typeParams
+  if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then return some (.set elem .anonymous .anonymous)
+  -- Not real terms: they only tell the two conversions of one set type apart in `checks`.
+  let keys := #[mkApp (mkConst `ofElems) ty, mkApp (mkConst `toElems) ty]
+  let checks := (← get).checks
+  let found := keys.filterMap fun k => (checks.find? (·.1 == k)).map (·.2)
+  if let #[a, b] := found then return some (.set elem a b)
+  let values ← try
+      (do
+        let ofElems ← Meta.withLocalDeclD `xs (← Meta.mkAppM ``Array #[α]) fun xs => do
+          let s ← Meta.mkAppM ofList #[← Meta.mkAppM ``Array.toList #[xs]]
+          -- Not any instances: the set must be the type in the signature, hashed and compared its way.
+          unless ← Meta.isDefEq (← Meta.inferType s) ty do throwError "instances differ"
+          Meta.mkLambdaFVars #[xs] s
+        let toElems ← Meta.withLocalDeclD `s ty fun s => do Meta.mkLambdaFVars #[s] (← Meta.mkAppM toArray #[s])
+        return some (← instantiateMVars ofElems, ← instantiateMVars toElems) : MetaM _).run'
+    catch _ => pure none
+  let some (ofElems, toElems) := values | return none
+  let some a ← addCheck keys[0]! ofElems | return none
+  let some b ← addCheck keys[1]! toElems | return none
+  return some (.set elem a b)
 
 partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
@@ -775,6 +805,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   | .map k e f _, v => s!"{methodName f}({v}.map \{ |k, e| Lydite::Ctor.new(0, [{k.toLean "k"}, {e.toLean "e"}]) })"
+  | .set e f _, v => s!"{methodName f}({v}.map \{ |e| {e.toLean "e"} })"
   | .list e, v =>
     let x := e.toLean "e"
     s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
@@ -828,6 +859,10 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
     fail s!"{v}.is_a?(::Array) && {v}.size == {n}" s!"an Array of size {n} (Vector)" ++
       s!"{ind}{v}{if orNil then "&" else ""}.each_with_index do |{x}, {i}|\n" ++
       e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1) ++ s!"{ind}end\n"
+  | .set e .. =>
+    fail s!"{v}.is_a?(::Set)" "a Set" ++
+      s!"{ind}{v}{if orNil then "&" else ""}.each do |{x}|\n" ++
+      e.check mod x (ind ++ "  ") s!"{label} element" (depth + 1) ++ s!"{ind}end\n"
   | .map k e .. =>
     let key := s!"k{depth}"
     fail s!"{v}.is_a?(::Hash)" "a Hash" ++
@@ -869,6 +904,9 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .map k e _ g, v =>
     s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.objs[0]"}, {e.ofLean "t.objs[1]"}] }" ++
       ".tap { |h| raise ::RangeError, \"map has keys that are distinct in Lean but equal in Ruby\" if h.size != a.size } }"
+  | .set e _ g, v =>
+    s!"{methodName g}({v}).then \{ |a| ::Set.new(a) \{ |e| {e.ofLean "e"} }" ++
+      ".tap { |s| raise ::RangeError, \"set has elements that are distinct in Lean but equal in Ruby\" if s.size != a.size } }"
   | .list e, v =>
     let x := e.ofLean "e"
     s!"Lydite.array_of({v})" ++ if x == "e" then "" else s!".map \{ |e| {x} }"
@@ -882,6 +920,7 @@ def PubType.helpers : PubType → List Helper
   | .list e => [.listOf, .arrayOf] ++ e.helpers
   | .array e | .vector e _ => e.helpers
   | .map k e .. => .ctor :: k.helpers ++ e.helpers
+  | .set e .. => e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
   | _ => []
@@ -889,7 +928,7 @@ def PubType.helpers : PubType → List Helper
 def PubType.hasCondition : PubType → Bool
   -- Not only subtypes: the field checks of a parameterized structure are a method of the module too.
   | .subtype .. | .generic .. => true
-  | .option e | .list e | .array e | .vector e _ => e.hasCondition
+  | .option e | .list e | .array e | .vector e _ | .set e .. => e.hasCondition
   | .prod a b | .map a b .. => a.hasCondition || b.hasCondition
   | _ => false
 
