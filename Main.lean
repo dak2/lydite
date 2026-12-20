@@ -33,17 +33,19 @@ def Lydite.Skip.json (s : Lydite.Skip) : Json :=
       [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD []
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
-def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath) (methods : Nat)
-    (skipped : Array Lydite.Skip) (error : Option String := none) : IO Unit :=
+def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
+    (methods : Array (Name × String)) (skipped : Array Lydite.Skip) (error : Option String := none) : IO Unit :=
   out.putStrLn <| Json.compress <| Json.mkObj <|
     [("ok", toJson ok), ("module", toJson mod), ("files", toJson (files.map (·.toString))),
-     ("methods", toJson methods), ("skipped", Json.arr (skipped.map (·.json)))] ++
+     ("methods", toJson methods.size),
+     ("exports", Json.arr (methods.map fun (d, m) => Json.mkObj [("decl", toJson d.toString), ("method", toJson m)])),
+     ("skipped", Json.arr (skipped.map (·.json)))] ++
     (error.map fun e => [("error", Json.str e)]).getD []
 
 -- Not stdout for the report: under `--json` it goes to a file that the parent `lydite` prints.
 unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false)
     (json : Option IO.FS.Stream := none) : IO UInt32 := do
-  let fatal (msg : String) (written : List System.FilePath := []) (methods := 0) (skipped := #[]) : IO UInt32 := do
+  let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[]) : IO UInt32 := do
     if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
     return 1
   try initProjectSearchPath mod catch e => return ← fatal (toString e)
@@ -72,6 +74,7 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let (api, env) ← try (Lydite.publicApi mod roots whole accept).toIO' ctx { env }
     catch e => return ← fatal (toString e)
   if whole then roots := api.fns.map (·.decl)
+  let methods := api.fns.map fun f => (f.decl, s!"{Lydite.rubyPath mod}.{f.name}")
   let result := do
     let (decls, specs) ← Lydite.collect env (roots ++ api.roots) keys
     let src ← Lydite.emitModule mod roots decls api (Lean.getInitFnNameFor? env) specs
@@ -81,12 +84,12 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let found := left ++ api.skipped
   let missing ← try (found.mapM Lydite.Skip.locate).toIO' ctx { env } catch _ => pure found
   match result with
-  | .error e => fatal e [] api.fns.size missing
+  | .error e => fatal e [] methods missing
   | .ok (src, rbs) =>
     -- Not writing a partial module: under `--strict` a caller relies on every definition being there.
     if strict && !missing.isEmpty then
       if let some out := json then
-        report out mod.toString false [] api.fns.size missing s!"{missing.size} definitions get no public method (--strict)"
+        report out mod.toString false [] methods missing s!"{missing.size} definitions get no public method (--strict)"
       else
         for s in missing do
           IO.eprintln s!"lydite: error: `{s.decl}` gets no public method: {s.why}"
@@ -101,8 +104,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
         h.putStr text
         h.flush
         written := written ++ [path]
-      catch e => return ← fatal s!"cannot write {path}: {e}" written api.fns.size missing
-    if let some out := json then report out mod.toString true [file, sig] api.fns.size missing; return 0
+      catch e => return ← fatal s!"cannot write {path}: {e}" written methods missing
+    if let some out := json then report out mod.toString true [file, sig] methods missing; return 0
     IO.println s!"wrote {file} and {sig}"
     if whole then IO.println s!"{api.fns.size} public methods"
     for s in missing do
@@ -117,7 +120,7 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
     | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
     | _ => ("lydite_out", args)
   let bad (mod : String) : IO UInt32 := do
-    if json then report (← IO.getStdout) mod false [] 0 #[] usage else IO.eprintln usage
+    if json then report (← IO.getStdout) mod false [] #[] #[] usage else IO.eprintln usage
     return 2
   let mod :: roots := args | bad ""
   -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
@@ -139,12 +142,12 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
       let text ← IO.FS.readFile path
       -- Not any text: a child stopped mid-write leaves a truncated object.
       if (Json.parse text).isOk then IO.print text; return code
-      report out mod false [] 0 #[] s!"lydite exited with {code} before reporting"
+      report out mod false [] #[] #[] s!"lydite exited with {code} before reporting"
       return if code == 0 then 1 else code
     finally
       discard (IO.FS.removeFile path).toBaseIO
   try viaChild catch e =>
-    report out mod false [] 0 #[] s!"cannot run the compiler: {e}"
+    report out mod false [] #[] #[] s!"cannot run the compiler: {e}"
     return 1
 
 unsafe def main : List String → IO UInt32
