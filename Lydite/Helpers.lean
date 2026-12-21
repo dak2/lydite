@@ -162,10 +162,31 @@ def code : Helper → String
       work = nil
       while x
         # Not one block for both: a Ctor yields its fields without building an Array.
+        # Not `drop` for a constructor: freeing an Array visits every element, and the call dominated.
         if Ctor === x
-          x.each_field { |c| (work ||= []) << c unless ::Integer === c || !drop(c) }
+          x.each_field do |c|
+            if Ctor === c
+              rc = c.rc
+              next if rc.zero?
+
+              c.rc = rc - 1
+              (work ||= []) << c if rc == 1
+            elsif !(::Integer === c) && drop(c)
+              (work ||= []) << c
+            end
+          end
         else
-          x.each { |c| (work ||= []) << c unless ::Integer === c || !drop(c) }
+          x.each do |c|
+            if Ctor === c
+              rc = c.rc
+              next if rc.zero?
+
+              c.rc = rc - 1
+              (work ||= []) << c if rc == 1
+            elsif !(::Integer === c) && drop(c)
+              (work ||= []) << c
+            end
+          end
         end
         x = work&.pop
       end
@@ -214,7 +235,8 @@ def code : Helper → String
       if arr.frozen?
         out.each(&:freeze)
       else
-        out.each { |e| inc(e) }
+        # Not `inc` for a constructor: a copied Array counts every element, and the call dominated heap-style loops.
+        out.each { |e| Ctor === e ? ((rc = e.rc).zero? || e.rc = rc + 1) : inc(e) }
         dec(arr)
       end
       out
