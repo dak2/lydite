@@ -785,6 +785,14 @@ partial def whyNot (ty : Expr) (seen : List Name := []) : PubM (Option String) :
     if monads.contains n then
       return some "a monadic action; expose a function that runs it (e.g. `(act x).run s`) and returns plain values"
     let env ← getEnv
+    if let some (.inductInfo i) := env.find? n then
+      if i.numParams > 0 && !isStructure env n && (← constPath n).isSome then
+        let types ← (Meta.forallBoundedTelescope i.type i.numParams fun xs _ =>
+          xs.allM fun x => return (← Meta.whnf (← Meta.inferType x)).isSort).run'
+        -- Not suggesting a structure for a value parameter (`(n : Nat)`): a structure is public only with type parameters.
+        return some (if types
+          then s!"`{n}` is an inductive with type parameters, which has no Ruby class yet; define it for the concrete type (a structure with type parameters is public)"
+          else s!"`{n}` is an inductive with a value parameter, which has no Ruby class; define it for the concrete value")
     if ty.getAppArgs.isEmpty && (env.find? n matches some (.inductInfo _)) && (← constPath n).isNone then
       if let some m := libraryModule env (← get).library n then
         return some s!"`{n}` is a type of Lean's library (`{m}`), which has no Ruby class; convert it to plain values, e.g. a `String`"
