@@ -551,6 +551,14 @@ class PublicTest < Minitest::Test
     assert_match "def self.bit_vecs_bump: (Integer x, ?Integer by_) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
   end
 
+  def test_parameter_names_stay_distinct_after_renaming
+    assert_equal [123, 456], [Fixture.params_price(1, 2, 3), Fixture.params_kinds(4, 5, 6)]
+    sig = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_includes sig, "def self.params_price: (Integer arg2, Integer user_id, Integer user_id_1) -> Integer"
+    assert_includes sig, "def self.params_kinds: (Integer class_, Integer class__1, Integer class_1) -> Integer"
+    assert_equal "user_id_1 must be a non-negative Integer (Nat), got -1", assert_raises(ArgumentError) { Fixture.params_price(1, 2, -1) }.message
+  end
+
   def test_imported_types_nest_under_the_compiled_module
     money = Fixture::Shared::Money
     assert_equal money.new(cents: 5), Fixture.imports_add(money.new(cents: 2), money.new(cents: 3))

@@ -1352,7 +1352,7 @@ def publicRoots : List Name :=
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Fins.at_, ``Fins.item, ``Fins.window, ``Fins.positive, ``Fins.same,
    ``BitVecs.bump, ``BitVecs.wide, ``BitVecs.empty,
-   ``Imports.add, ``Imports.name, ``Imports.tags, ``Imports.step,
+   ``Params.price, ``Params.kinds, ``Imports.add, ``Imports.name, ``Imports.tags, ``Imports.step,
    ``Slices.trimmed, ``Slices.size, ``Slices.dropTwo, ``Slices.afterPrefix, ``Slices.parts,
    ``Vectors.sum, ``Vectors.make, ``Vectors.push, ``Vectors.swap, ``Vectors.Seg.width, ``Vectors.first, ``Vectors.rows, ``Vectors.sized,
    ``Vectors.rev, ``Vectors.zip, ``Vectors.grow, ``Vectors.maybe, ``Vectors.indexes, ``Vectors.reader, ``Vectors.flip, ``Vectors.flipSome, ``Vectors.ones, ``Vectors.twos, ``Vectors.maybeRow, ``Vectors.maybeAt, ``Vectors.allRows,
