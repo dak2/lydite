@@ -31,8 +31,8 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Option α` | the value or `nil` | `T?` | `Option (Option α)` is not public |
 | `List α`, `Array α` | `Array` | `Array[T]` | each element |
 | `Vector α n` | `Array` | `Array[T]` | size `n`, then each element; `n` is a number known at compile time, or an expression of earlier parameters (`Vector α n` after `(n : Nat)`), checked by running it |
-| `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out, in Lean's iteration order; `RangeError` if two Lean keys are equal in Ruby (`0.0`, `-0.0`) | `Hash[K, V]` | each key and value |
-| `Std.HashSet α` | `Set`, copied on the way in and out, in Lean's iteration order; `RangeError` if two Lean elements are equal in Ruby | `Set[T]` | each element |
+| `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out, in Lean's iteration order; `ArgumentError` if two Ruby keys are equal in Lean, `RangeError` if two Lean keys are equal in Ruby (`0.0`, `-0.0`) | `Hash[K, V]` | each key and value |
+| `Std.HashSet α` | `Set`, copied on the way in and out, in Lean's iteration order; `ArgumentError` if two Ruby elements are equal in Lean, `RangeError` if two Lean elements are equal in Ruby | `Set[T]` | each element |
 | `α × β × γ` | `[a, b, c]` | `[A, B, C]` | size and each element |
 | `structure` | `Data` class | `class < Data` | each field |
 | `structure` with type parameters (`Box Nat`) | one `Data` class for every instance | `Box[Integer]` | each field, at the function that takes it |
@@ -47,7 +47,31 @@ An `abbrev` is read as the type it stands for (`abbrev UserId := Nat` is `Intege
 
 Structures and inductives nest under the compiled module's Ruby module, wherever they are declared: compiling `Billing`, `Billing.Invoice` is `Billing::Invoice` and `Common.Money` from an imported module is `Billing::Common::Money`, so two compiled modules that share `Common` each get their own class. Types of Lean's library (`Lean.Json`) are not mapped. A structure may take type parameters when every use in a signature names them (`Box Nat`, not `Box α`) and it has no proof field: `Box.new` accepts any value and the function that receives the `Box` checks it. An inductive with type parameters stays internal. A structure that `extends` another takes the parent's fields as its own (`Employee.new(name:, salary:)`), and the parent's `new` checks them. A proof field (`pos : n > 0`) is not a Ruby field: `new` runs its condition on the other fields and raises `ArgumentError` when it fails. A condition without a `Decidable` instance keeps the type internal. A proof parameter of a function (`(h : i < xs.size)`) is not a Ruby parameter either: the method checks it from the parameters before it. A result whose bound or size depends on the parameters (`Fin xs.size`, `Vector α n`) is returned as a plain `Integer` or `Array`. A parameter of such a type stays internal when a later type mentions it (`(h : xs[i] > 0)`) or it sits inside a type other than one `Option` (`List (Vector α n)`); inside an `Option`, `nil` skips the check. Names follow Ruby: `Shop.Account` is `Shop::Account`, `Shop.Account.deposit` is `shop_account_deposit`, a field `maxSize` is `max_size`.
 
-Arrays and Strings are copied in both directions. A `Data` holds frozen copies of its Strings and Arrays.
+## Calling from Ruby
+
+What a caller, human or agent, can rely on. `L` is the compiled module's `Lydite` (`Shop::Lydite`).
+
+**Ownership.** Strings, Arrays, Hashes, Sets and tuples are copied on the way in and on the way out: changing an argument after the call, or a result, does not reach Lean. `Data.new` keeps frozen copies of its String, Array, Hash and Set fields. `Box.new` of a structure with type parameters keeps its fields as given; the method that takes it checks and copies them, and a returned one holds frozen copies.
+
+**`nil`.** `nil` is `Unit` or `none`; `some false` is `false`. A type where `nil` could mean two things (`Option (Option α)`, `Option Unit`, also through a subtype) is not public. Only a trailing argument with a literal default can be left out; an `Option` argument without one must be passed, as `nil` if need be.
+
+**Exceptions.** Every one is a `StandardError`, except that `IO.Process.exit` exits Ruby (`SystemExit`).
+
+| Exception | When | Message |
+|---|---|---|
+| `ArgumentError` | an argument or field has the wrong type or range | `<name> must be <what>, got <value>` (`items[0] must be a Shop::Item, got 1`) |
+| `ArgumentError` | a subtype, proof field or proof parameter condition fails | `<name> must satisfy <condition>, got <value>`, `<Type> must satisfy <condition>`, `arguments must satisfy <condition>` |
+| `ArgumentError` | two keys of a Hash, or elements of a Set, given as an argument are equal in Lean | `Hash has keys that are distinct in Ruby but equal in Lean`, `Set has elements that are distinct in Ruby but equal in Lean` |
+| `IndexError` | `xs[i]!`, `set!`, `ByteArray.get!`, `FloatArray.get!` out of bounds | `index <i> outside of array bounds: <range>`, `index <i> outside of byte array bounds: <size>`, `index <i> outside of float array bounds: <size>` |
+| `L::Panic` | `panic!` | `PANIC at <function> <module>:<line>:<column>: <message>` |
+| `L::Error` | an `Except` or `EIO ε` result is an error | `<error>`: the error if it is a String, else its `inspect`; `value` is the error itself |
+| `IOError` | an `IO` result fails, or an `initialize` declaration fails | `<message>`: Lean's message for the `IO.Error` |
+| `RangeError` | two keys of a returned map, or elements of a returned set, are equal in Ruby | `map has keys that are distinct in Lean but equal in Ruby`, `set has elements that are distinct in Lean but equal in Ruby` |
+| `L::StackOverflow` | Ruby's stack runs out | `` `<function>` ran out of Ruby's stack <...>; set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit ``; `cause` is the `SystemStackError` |
+
+`L.backtrace(e)` gives a backtrace with Lean declaration names. Threads: see the last points of [Differences from native Lean](#differences-from-native-lean).
+
+**`--json`.** Check `ok` first; a failed run may still list `exports`. Each export's `method` is the Ruby call, `params` are positional in order, `optional` means it can be left out, and types are written as in the `.rbs` file. `raises` lists only what the result type raises (`IOError`, `L::Error`); any method may still raise `ArgumentError`, `IndexError`, `L::Panic` or `L::StackOverflow` as above. A `skipped` entry has a `source` when Lean knows where the definition is.
 
 ## Inside functions
 

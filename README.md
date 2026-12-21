@@ -96,7 +96,7 @@ Without names, each definition written in the module becomes a snake_case method
 | `Except ε α` result | the `α`, or raises `<Module>::Lydite::Error` whose `value` is the `ε` |
 | `IO α` result | runs when called; an `IO.Error` raises `IOError` |
 
-A trailing default argument with a literal value (`(fuel : Nat := 1000)`) can be omitted in Ruby, and so can a structure field with one (`qty : Nat := 1`). A `Data` keeps frozen copies of its Strings and Arrays. [docs/supported.md](docs/supported.md) has the full list and the differences from native Lean.
+A trailing default argument with a literal value (`(fuel : Nat := 1000)`) can be omitted in Ruby, and so can a structure field with one (`qty : Nat := 1`). A `Data` keeps frozen copies of its Strings, Arrays, Hashes and Sets. [docs/supported.md](docs/supported.md) has the full list, [what a Ruby caller can rely on](docs/supported.md#calling-from-ruby) (copies, `nil`, every exception it may raise, the `--json` report), and the differences from native Lean.
 
 `<Module>::Lydite.backtrace(e)` gives an exception's backtrace with Lean declaration names (`Shop.total`, `List.foldl, specialized for Shop.total`) in place of generated method names.
 
