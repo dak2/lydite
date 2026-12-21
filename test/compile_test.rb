@@ -390,9 +390,23 @@ class CompileTest < Minitest::Test
       assert_equal 1, status.exitstatus, out
       assert_match "error: `Fixture.idv` gets no public method", out
       assert_empty Dir.children(dir)
-      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "--stict", "-o", dir, chdir: FIXTURE_DIR)
-      assert_equal 2, status.exitstatus, out
-      assert_match "usage:", out
+      [%w[--stict -o out], %w[-o --stict], %w[-o --strict out], %w[-o out -o other], %w[-o]].each do |args|
+        out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", *args, chdir: dir)
+        assert_equal 2, status.exitstatus, "#{args}: #{out}"
+        assert_match "usage:", out
+        out, _, status = Open3.capture3(LYDITE, "compile", "Fixture.Nested", "--json", *args, chdir: dir)
+        assert_equal 2, status.exitstatus, args.inspect
+        assert_match "usage:", JSON.parse(out)["error"]
+        assert_equal "Fixture.Nested", JSON.parse(out)["module"]
+      end
+      out, _ = Open3.capture2(LYDITE, "compile", "--json", "--with", "Shipping", "-o", "out", "Billing", "--stict", chdir: dir)
+      assert_equal "Billing", JSON.parse(out)["module"]
+      out, _ = Open3.capture2(LYDITE, "compile", "--json", "--with", "-o", "out", "Billing", chdir: dir)
+      assert_equal "Billing", JSON.parse(out)["module"]
+      assert_empty Dir.children(dir)
+      out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Nested", "-o", dir, "Fixture.Nested.triple", "--strict", chdir: FIXTURE_DIR)
+      assert status.success?, out
+      assert File.exist?(File.join(dir, "fixture/nested.rb"))
     end
   end
 

@@ -209,24 +209,29 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
   let strict := argv.contains "--strict"
   let json := argv.contains "--json"
   let check := argv.contains "--check"
-  let rec withs : List String → Option (List String × List String)
-    | "--with" :: m :: rest => if m.startsWith "-" then none else (withs rest).map fun (ws, as) => (m :: ws, as)
-    | ["--with"] => none
-    | a :: rest => (withs rest).map fun (ws, as) => (ws, a :: as)
-    | [] => some ([], [])
-  -- Not after dropping the flags: `--with --strict Shipping` would take `Shipping` as its module.
-  let parsed := withs argv
-  let (with_, args) := parsed.getD ([], [])
-  let args := args.filter (fun a => a != "--strict" && a != "--json" && a != "--check")
-  let (outDir, args) := match args.reverse with
-    | dir :: "-o" :: rest => ((dir : System.FilePath), rest.reverse)
-    | _ => ("lydite_out", args)
+  let flags := ["--strict", "--json", "--check"]
+  -- Not dropping the flags first: `--with --strict Shipping` would take `Shipping` as its module,
+  -- and `-o --stict` would write into a directory named after the typo.
+  let rec parse : List String → Option (List String × Option String × List String)
+    | "--with" :: m :: rest => if m.startsWith "-" then none else (parse rest).map fun (ws, o, as) => (m :: ws, o, as)
+    | "-o" :: d :: rest => if d.startsWith "-" then none else (parse rest).bind fun (ws, o, as) =>
+        if o.isSome then none else some (ws, some d, as)
+    | ["--with"] | ["-o"] => none
+    | a :: rest => if flags.contains a then parse rest
+      -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
+      else if a.startsWith "-" then none
+      else (parse rest).map fun (ws, o, as) => (ws, o, a :: as)
+    | [] => some ([], none, [])
   let bad (mod : String) : IO UInt32 := do
     if json then report (← IO.getStdout) mod false [] #[] #[] usage else IO.eprintln usage
     return 2
-  let mod :: roots := args | bad ""
-  -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
-  if parsed.isNone || (mod :: roots).any (·.startsWith "-") then return ← bad mod
+  -- Not the first non-flag word: it may be the value of `-o` or `--with`.
+  let rec positional : List String → String
+    | "--with" :: v :: rest | "-o" :: v :: rest => positional (if v.startsWith "-" then v :: rest else rest)
+    | a :: rest => if a.startsWith "-" then positional rest else a
+    | [] => ""
+  let some (with_, outDir, mod :: roots) := parse argv | bad (positional argv)
+  let outDir : System.FilePath := outDir.getD "lydite_out"
   -- Not names with `--with`: which module each name's method would come from is left for later.
   if !with_.isEmpty && !roots.isEmpty then return ← bad mod
   let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json check
