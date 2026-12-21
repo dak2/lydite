@@ -35,7 +35,10 @@ def workloads : List Workload := [
   ⟨``Programs.Numeric.gcdSum, Programs.Numeric.gcdSum, [0, 40], 100000⟩,
   ⟨``Programs.Numeric.fnv, Programs.Numeric.fnv, [0, 50], 300000⟩,
   ⟨``Programs.Numeric.bits, Programs.Numeric.bits, [0, 40], 100000⟩,
-  ⟨``Programs.Numeric.stats, Programs.Numeric.stats, [1, 20], 100000⟩]
+  ⟨``Programs.Numeric.stats, Programs.Numeric.stats, [1, 20], 100000⟩,
+  ⟨``Programs.Packets.report, Programs.Packets.report, [0, 33, 1000], 20000⟩,
+  ⟨``Programs.Meter.report, Programs.Meter.report, [8, 64, 200], 3000⟩,
+  ⟨``Programs.Captions.index, Programs.Captions.index, [0, 3, 20], 300⟩]
 
 def jsonStr (s : String) : String :=
   "\"" ++ s.foldl (fun acc c =>

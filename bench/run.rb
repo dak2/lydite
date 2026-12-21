@@ -5,10 +5,11 @@ require "rbconfig"
 # Not timed in the parent: a fresh process per pass keeps one pass's heap out of the next.
 if ARGV.first == "--once"
   _, native_file, dir = ARGV
-  workloads = JSON.parse(File.read(native_file)).reject { _1["bench"].zero? }
-  workloads.map { _1["fn"].split(".").first(2) }.uniq.each do |parts|
-    require File.join(dir, *parts.map { _1.sub(/\A./, &:downcase) }) + ".rb"
-  end
+  file = ->(w) { File.join(dir, *w["fn"].split(".").first(2).map { _1.sub(/\A./, &:downcase) }) + ".rb" }
+  # Not every workload: a BASE built before a workload was added lacks its file.
+  workloads = JSON.parse(File.read(native_file)).reject { _1["bench"].zero? }.select { File.exist?(file.(_1)) }
+  abort "no program files in #{dir}" if workloads.empty?
+  workloads.map(&file).uniq.each { require _1 }
   times = workloads.to_h do |w|
     mod = Object.const_get(w["fn"].split(".").first(2).join("::"))
     t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
