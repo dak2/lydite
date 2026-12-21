@@ -417,6 +417,12 @@ def rowBang (g : Array (Array Nat)) (i : Nat) : Array Nat := g[i]!.push 1
 def getOpt (xs : Array Nat) (i : Nat) : Option Nat := xs[i]?
 def dropLast (xs : Array Nat) : Array Nat := xs.pop
 def swapEnds (xs : Array Nat) : Array Nat := xs.swapIfInBounds 0 (xs.size - 1)
+def inserted (xs : Array String) (i : Nat) : Array String × Array String := (xs.insertIdxIfInBounds i "new", xs)
+def insertedInner (xs : Array (Array Nat)) (i : Nat) : Array (Array Nat) × Array (Array Nat) :=
+  let ys := xs.insertIdxIfInBounds i #[9]
+  (ys.modify 1 (·.push 1), xs)
+def insertSort (xs : Array Nat) : Array Nat :=
+  xs.foldl (fun acc x => acc.insertIdx! ((acc.findIdx? (x < ·)).getD acc.size) x) #[]
 def rev (xs : Array Nat) : Array Nat := xs.reverse
 def zeros (n : Nat) : Array Nat := Array.replicate n 0
 def upTo (n : Nat) : Array Nat := Array.range n

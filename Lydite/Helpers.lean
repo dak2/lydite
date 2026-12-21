@@ -246,6 +246,13 @@ def code : Helper → String
       arr
     end
 
+    def move_back(arr, i, j)
+      return arr unless i < j
+
+      arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
+      arr.insert(i, arr.delete_at(j))
+    end
+
     def pop(arr)
       arr = own(arr) if arr.frozen? || (arr.instance_variable_get(:@rc) || 1) > 1
       dec(arr.pop)
