@@ -456,6 +456,9 @@ def intrinsics : List Intrinsic := [
   -- Not Lean's loop: its three-state jump table per cell cost a third of list-heavy profiles.
   { decl := `List.reverseAux._redArg, ruby := "Lydite.reverse_onto(#1, #2)", helpers := [.reverseOnto],
     consumes := true },
+  -- Not Lean's loop: it swaps the pushed element back one step per call.
+  { decl := .mkNum `_private.Init.Data.Array.Basic 0 ++ `Array.insertIdx.loop._redArg, ruby := "Lydite.move_back(#2, #1, #3)",
+    helpers := [.own], consumes := true },
   -- Not Lean's loop: it walks positions back from the end one call at a time.
   { decl := `String.toListImpl, ruby := "Lydite.list_of(#1.codepoints)", helpers := [.listOf] },
   -- Not Lean's four lead-byte masks: a valid UTF-8 String has a character start exactly where a byte is no continuation byte.
