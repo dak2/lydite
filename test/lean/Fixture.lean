@@ -1631,6 +1631,13 @@ def secretly (x : Secret) : Nat := x.n
 structure Forest where
   trees : List Forest
 def forestSize (f : Forest) : Nat := f.trees.length
+inductive Tree (α : Type) where
+  | leaf
+  | node (l : Tree α) (v : α) (r : Tree α)
+def trees (ts : List (Tree Nat)) : Nat := ts.length
+inductive Token (n : Nat) where
+  | mk
+def token (t : Token 3) : Nat := match t with | .mk => 3
 abbrev MaybeNat := Option Nat
 def maybeTwice (x : Option MaybeNat) : Nat := (x.getD none).getD 0
 def actions (xs : List (IO Nat)) : Nat := xs.length

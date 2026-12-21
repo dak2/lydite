@@ -184,7 +184,7 @@ class CompileTest < Minitest::Test
   end
 
   def test_warning_says_why_a_type_is_not_public_and_what_to_do
-    roots = %w[held counter same flag results badPart forestSize maybeTwice actions imported secretly].map { "Fixture.Unsupported.#{_1}" }
+    roots = %w[held counter same flag results badPart forestSize trees token maybeTwice actions imported secretly].map { "Fixture.Unsupported.#{_1}" }
     out, status = compile("Fixture.add", *roots, "Fixture.Containers.nested")
     assert status.success?
     assert_includes out, "would both be Ruby `nil`; use an inductive with named constructors"
@@ -195,6 +195,8 @@ class CompileTest < Minitest::Test
     assert_includes out, "`List (Except String Nat)` is not a public type yet: `Except` is public only as a function's whole result"
     assert_includes out, "`Fixture.Unsupported.badPart` gets no public method"
     assert_includes out, "`Fixture.Unsupported.Forest` is a recursive structure; write it as an `inductive` instead"
+    assert_includes out, "`List (Fixture.Unsupported.Tree Nat)` is not a public type yet: `Fixture.Unsupported.Tree` is an inductive with type parameters"
+    assert_includes out, "`Fixture.Unsupported.Token` is an inductive with a value parameter, which has no Ruby class; define it for the concrete value"
     assert_includes out, "`Option Fixture.Unsupported.MaybeNat` is not a public type yet: `none` and `some none`"
     assert_includes out, "`List (IO Nat)` is not a public type yet: `IO` is public only as a function's whole result"
     assert_includes out, "`Lean.Json` is a type of Lean's library (`Lean.Data.Json.Basic`), which has no Ruby class"
