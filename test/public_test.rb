@@ -1121,6 +1121,19 @@ class PublicTest < Minitest::Test
     assert_equal 8, Fixture.containers_bump(3, 5)
   end
 
+  def test_some_literal_default_can_be_omitted
+    assert_equal [10, 100, 5], [Fixture.defaults_limit, Fixture.defaults_limit(nil), Fixture.defaults_limit(5)]
+    assert_equal ["(some false) (some hi)", "none none", "(some true) (some hi)"],
+                 [Fixture.defaults_hint, Fixture.defaults_hint(nil, nil), Fixture.defaults_hint(true)]
+    assert_raises(ArgumentError) { Fixture.defaults_lengths }
+    q = Fixture::Defaults::Quota.new("ann")
+    assert_equal [3, "basic"], [q.cap, q.label]
+    assert_equal "bob none none", Fixture.defaults_quota_cap(Fixture::Defaults::Quota.new(owner: "bob", cap: nil, label: nil))
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_includes rbs, "def self.defaults_limit: (?Integer? n) -> Integer"
+    assert_includes rbs, "def self.defaults_lengths: (Array[Integer]? xs) -> Integer"
+  end
+
   def test_list_and_array_are_ruby_arrays
     assert_equal 6, Fixture.arrays_sum([1, 2, 3])
     assert_equal [3, 2, 1], Fixture.rev([1, 2, 3])

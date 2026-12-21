@@ -370,6 +370,16 @@ def int (a : Int) (b : Int := -3) (c : Int := 4) : Int := a + b * c
 def bool (a : Nat) (zero : Bool := true) : Nat := if zero then 0 else a
 def wrapped (a : UInt8) (b : UInt8 := 300) : UInt8 := a + b
 def middle (a : Nat := 1) (b : Nat) (c : Nat := 2) : Nat := a + b + c
+def limit (n : Option Nat := some 10) : Nat := n.getD 100
+def hint (b : Option Bool := some false) (s : Option String := some "hi") : String := s!"{b} {s}"
+def lengths (xs : Option (List Nat) := some [1]) : Nat := (xs.getD []).length
+
+structure Quota where
+  owner : String
+  cap : Option Nat := some 3
+  label : Option String := some "basic"
+
+def quotaCap (q : Quota) : String := s!"{q.owner} {q.cap} {q.label}"
 def dependent (a : Nat) (b : Nat := a) : Nat := a + b
 def succ (a : Nat) (b : Nat := Nat.succ 4) : Nat := a + b
 def text (xs : List String) (sep : String := ", ") (last : Char := '.') : String := (sep.intercalate xs).push last

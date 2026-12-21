@@ -369,7 +369,11 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .const c _ ← Meta.whnf e | return none
       let some (.ctorInfo ci) := (← getEnv).find? c | return none
       return syms[ci.cidx]?.map (":" ++ ·)
-    | .option _ => return if (← Meta.whnf e).isAppOf ``Option.none then some "nil" else none
+    | .option t =>
+      match_expr ← Meta.whnf e with
+      | Option.none _ => return some "nil"
+      | Option.some _ a => rubyLiteral t a
+      | _ => return none
     | .unit => return if (← Meta.whnf e).isConstOf ``PUnit.unit then some "nil" else none
     | .string =>
       let .lit (.strVal v) ← Meta.whnf e | return none

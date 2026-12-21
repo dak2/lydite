@@ -41,7 +41,7 @@ A function gets a Ruby method when every parameter and its result has one of the
 | `Except ε α` (result only) | the `α` value, or raises `<Module>::Lydite::Error` whose `value` is the `ε` | `A` | |
 | `IO α`, `EIO ε α`, `BaseIO α` (result only) | runs when the method is called and returns the `α`; an `IO.Error` raises `IOError` with Lean's message, an `ε` raises `<Module>::Lydite::Error` | `A` | |
 
-A trailing default argument, or a structure field with a default (by keyword; by position when trailing), can be omitted in Ruby when its value is a literal `Nat`, `Int`, `UIntN`, `IntN`, `Bool`, `String`, `Char`, `Unit`, `none`, empty `List` or `Array`, or constructor without fields (of a public structure or inductive).
+A trailing default argument, or a structure field with a default (by keyword; by position when trailing), can be omitted in Ruby when its value is a literal `Nat`, `Int`, `UIntN`, `IntN`, `Bool`, `String`, `Char`, `Unit`, `none`, `some` of one of these, empty `List` or `Array`, or constructor without fields (of a public structure or inductive).
 
 An `abbrev` is read as the type it stands for (`abbrev UserId := Nat` is `Integer`); a plain `def` of a type is not.
 

@@ -1381,7 +1381,7 @@ def publicRoots : List Name :=
    ``Containers.orZero, ``Containers.find, ``Containers.flag, ``Containers.bump, ``Containers.shout, ``Containers.letters,
    ``Containers.firsts, ``Containers.maybeAll, ``Containers.pushTwice, ``Containers.shift, ``Containers.nested,
    ``Containers.Basket.add, ``Containers.Basket.total,
-   ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle,
+   ``Defaults.nat, ``Defaults.computed, ``Defaults.int, ``Defaults.bool, ``Defaults.wrapped, ``Defaults.middle, ``Defaults.limit, ``Defaults.hint, ``Defaults.lengths, ``Defaults.quotaCap,
    ``Defaults.dependent, ``Defaults.succ, ``Defaults.text, ``Defaults.tricky, ``Defaults.joined, ``Defaults.Stock.cost, ``Defaults.Cart.pay, ``Defaults.Cart.bump, ``Defaults.extra, ``Account.charge,
    ``Init.useCounter, ``Init.table, ``Init.bump, ``Init.useMode, ``Init.roll, ``Init.seeded,
    ``Init.useSlow, ``Init.useOff, ``Init.runCount, ``Init.forced, ``Init.brittle,
