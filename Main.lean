@@ -40,10 +40,14 @@ def Lydite.PubFn.json (f : Lydite.PubFn) (mod : Name) : Json :=
     | .io, _ => ["IOError"]
     | _, some _ => [s!"{Lydite.rubyPath mod}::Lydite::Error"]
     | _, none => []
-  Json.mkObj [("decl", toJson f.decl.toString), ("method", toJson s!"{Lydite.rubyPath mod}.{f.name}"),
+  Json.mkObj <| [("decl", toJson f.decl.toString), ("method", toJson s!"{Lydite.rubyPath mod}.{f.name}"),
     ("params", Json.arr (f.params.map fun p => Json.mkObj
       [("name", toJson p.name), ("type", toJson p.ty.rbs), ("optional", toJson p.default.isSome)])),
-    ("returns", toJson f.result.rbs), ("raises", toJson raises)]
+    ("returns", toJson f.result.rbs), ("raises", toJson raises)] ++
+    -- Not the RBS union of every method's error: a caller rescuing one method needs that method's `value` type.
+    (match f.effect, f.error with
+      | .io, _ | _, none => []
+      | _, some e => [("error_value", toJson e.rbs)])
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
