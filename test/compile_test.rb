@@ -482,14 +482,19 @@ class CompileTest < Minitest::Test
   end
 
   def test_json_exports_say_how_to_call_each_method
-    out, status = Open3.capture2(LYDITE, "compile", "Fixture", "Fixture.Vectors.maybeAt", "Fixture.Errors.parse", "Fixture.Effects.hello",
+    out, status = Open3.capture2(LYDITE, "compile", "Fixture", "Fixture.Vectors.maybeAt", "Fixture.Errors.parse", "Fixture.Effects.hello", "Fixture.Errors.checked", "Fixture.Effects.parse",
                                  "--check", "--json", chdir: FIXTURE_DIR)
     assert status.success?, out
-    at, parse, hello = JSON.parse(out)["exports"]
+    at, parse, hello, checked, eio = JSON.parse(out)["exports"]
     assert_equal [false, true], at["params"].map { it["optional"] }
     assert_equal "Integer?", at["params"][1]["type"]
     assert_equal [["Fixture::Lydite::Error"], ["IOError"]], [parse["raises"], hello["raises"]]
     assert_equal "nil", hello["returns"]
+    assert_equal "String", parse["error_value"]
+    refute hello.key?("error_value")
+    refute at.key?("error_value")
+    assert_equal "Errors::Problem", checked["error_value"]
+    assert_equal [["Fixture::Lydite::Error"], "String"], [eio["raises"], eio["error_value"]]
   end
 
   def test_check_compiles_without_writing
