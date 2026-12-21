@@ -6,3 +6,6 @@ import Programs.Numeric
 import Programs.Packets
 import Programs.Meter
 import Programs.Captions
+import Programs.Graphs
+import Programs.Codec
+import Programs.Calendar
