@@ -124,6 +124,20 @@ class CompileTest < Minitest::Test
     assert_match "`Fixture.Unsupported.add'` cannot be a Ruby method name", out
   end
 
+  def test_numbered_parameter_names_are_refused_for_methods_and_fields
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"num\"\n\n[[lean_lib]]\nname = \"Num\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Num.lean"), "namespace Num\ndef _1 (n : Nat) : Nat := n\nstructure P where\n  _2 : Nat\ndef get (p : P) : Nat := p._2\nend Num\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Num", "Num._1", chdir: dir)
+      refute status.success?
+      assert_match "`Num._1` cannot be a Ruby method name (`_1`)", out
+      out, status = Open3.capture2e(LYDITE, "compile", "Num", "Num.get", chdir: dir)
+      refute status.success?
+      assert_match "field `_2` cannot be a Ruby name (`_2`)", out
+    end
+  end
+
   def test_method_name_shadowing_a_module_method_fails
     out, status = compile("Fixture.method")
     refute status.success?
