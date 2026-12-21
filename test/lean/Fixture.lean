@@ -1845,6 +1845,7 @@ namespace Params
 
 def price (arg2 userId user_id : Nat) : Nat := arg2 * 100 + userId * 10 + user_id
 def kinds («class» class_ class_1 : Nat) : Nat := «class» * 100 + class_ * 10 + class_1
+def numbered (_1 _1_ _9 _10 : Nat) : Nat := _1 * 1000 + _1_ * 100 + _9 * 10 + _10
 
 end Params
 

@@ -207,13 +207,17 @@ def rubyKeywords : List String :=
    "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry",
    "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield"]
 
+-- Not `_1`..`_9`: Ruby reserves them for numbered block parameters, even as a method or parameter name.
+def isNumbered (s : String) : Bool :=
+  s.length == 2 && s.front == '_' && s.back.isDigit && s.back != '0'
+
 -- Not checking `taken` before escaping or falling back: `class` and `class_`, or `arg2` and an
 -- unnamed second parameter, would both end up as one Ruby name.
 def paramName (n : Name) (i : Nat) (taken : Array String) : String := Id.run do
   let s := snakeCase n.toString
   let ok := !n.hasMacroScopes && !s.isEmpty && (s.front.isLower || s.front == '_') &&
     s.all (fun c => c.isAlphanum || c == '_')
-  let base := if !ok then s!"arg{i}" else if rubyKeywords.contains s then s ++ "_" else s
+  let base := if !ok then s!"arg{i}" else if rubyKeywords.contains s || isNumbered s then s ++ "_" else s
   let mut name := base
   let mut k := 1
   while taken.contains name do
@@ -223,7 +227,7 @@ def paramName (n : Name) (i : Nat) (taken : Array String) : String := Id.run do
 
 def isIdent (s : String) : Bool :=
   !s.isEmpty && (s.front.isLower || s.front == '_') && s.all (fun c => c.isAlphanum || c == '_') &&
-    !rubyKeywords.contains s
+    !rubyKeywords.contains s && !isNumbered s
 
 -- Not allowing these as field names: the Data reader would replace the method callers rely on.
 def dataMethods : List String :=
@@ -981,7 +985,7 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (
   if let some m := (← get).clash then throwError m
   let rel := if mod.isPrefixOf r then r.replacePrefix mod .anonymous else r
   let name := "_".intercalate (rel.components.map (snakeCase ·.toString))
-  unless isMethodName name do return ← reject m!"cannot be a Ruby method name (`{name}`)"
+  unless isMethodName name && !isNumbered name do return ← reject m!"cannot be a Ruby method name (`{name}`)"
   if moduleMethods.contains name then return ← reject m!"would replace the module's `{name}` method in Ruby"
   if let some other := (← get).fns.find? (·.name == name) then
     unless lenient do throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"

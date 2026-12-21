@@ -556,6 +556,8 @@ class PublicTest < Minitest::Test
     sig = File.read(File.join(OUT_DIR, "fixture.rbs"))
     assert_includes sig, "def self.params_price: (Integer arg2, Integer user_id, Integer user_id_1) -> Integer"
     assert_includes sig, "def self.params_kinds: (Integer class_, Integer class__1, Integer class_1) -> Integer"
+    assert_equal 1234, Fixture.params_numbered(1, 2, 3, 4)
+    assert_includes sig, "def self.params_numbered: (Integer _1_, Integer _1__1, Integer _9_, Integer _10) -> Integer"
     assert_equal "user_id_1 must be a non-negative Integer (Nat), got -1", assert_raises(ArgumentError) { Fixture.params_price(1, 2, -1) }.message
   end
 
