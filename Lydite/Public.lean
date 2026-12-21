@@ -207,11 +207,19 @@ def rubyKeywords : List String :=
    "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry",
    "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield"]
 
-def paramName (n : Name) (i : Nat) (taken : Array String) : String :=
+-- Not checking `taken` before escaping or falling back: `class` and `class_`, or `arg2` and an
+-- unnamed second parameter, would both end up as one Ruby name.
+def paramName (n : Name) (i : Nat) (taken : Array String) : String := Id.run do
   let s := snakeCase n.toString
   let ok := !n.hasMacroScopes && !s.isEmpty && (s.front.isLower || s.front == '_') &&
-    s.all (fun c => c.isAlphanum || c == '_') && !taken.contains s
-  if !ok then s!"arg{i}" else if rubyKeywords.contains s then s ++ "_" else s
+    s.all (fun c => c.isAlphanum || c == '_')
+  let base := if !ok then s!"arg{i}" else if rubyKeywords.contains s then s ++ "_" else s
+  let mut name := base
+  let mut k := 1
+  while taken.contains name do
+    name := s!"{base}_{k}"
+    k := k + 1
+  return name
 
 def isIdent (s : String) : Bool :=
   !s.isEmpty && (s.front.isLower || s.front == '_') && s.all (fun c => c.isAlphanum || c == '_') &&

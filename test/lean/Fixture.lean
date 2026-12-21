@@ -1841,6 +1841,13 @@ def floats (a b : Float) : List Float × List String × List Nat :=
 
 end Lib
 
+namespace Params
+
+def price (arg2 userId user_id : Nat) : Nat := arg2 * 100 + userId * 10 + user_id
+def kinds («class» class_ class_1 : Nat) : Nat := «class» * 100 + class_ * 10 + class_1
+
+end Params
+
 namespace Imports
 
 def add (a b : Shared.Money) : Shared.Money := ⟨a.cents + b.cents⟩
