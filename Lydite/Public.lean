@@ -28,7 +28,7 @@ inductive PubType where
   | set (elem : PubType) (ofElems toElems : Name)
   -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
   -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
-  | generic (ruby ident rbs copy : String)
+  | generic (ruby ident rbs copy : String) (tupleEnds : List String := [])
   | param (name : String)
   deriving BEq, Inhabited
 
@@ -53,7 +53,7 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   -- Not a bare `Rational`: a structure of the module may have that name.
   | .rat => "::Rational"
   | .struct r => r
-  | .generic _ _ rbs _ => rbs
+  | .generic _ _ rbs .. => rbs
   | .param n => n
   | .subtype b .. => b.rbs
   | .enum _ syms => s!"({" | ".intercalate (syms.map (":" ++ ·))})"
@@ -107,7 +107,10 @@ structure PubStruct where
 structure PubVariant where
   decl : Name
   ruby : String
-  ctors : Array String
+  -- Not the constructors' class names alone: each instance of a parameterized inductive has its own helpers.
+  ctors : Array (String × String)
+  ident : String
+  generic : Option (List String) := none
   doc : Option String := none
 
 structure PubParam where
@@ -344,6 +347,8 @@ def fieldConditions (ctorType : Expr) : MetaM (Array (Option (Option (Expr × St
         out := out.push none
     return out
 
+def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
+
 def natValue? (e : Expr) : MetaM (Option Nat) := do
   if let .lit (.natVal n) ← Meta.whnf e then return some n
   -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
@@ -441,28 +446,29 @@ def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Opt
 
 -- Not keeping the caller's Array or String in a Data: changing it later would get past the checks
 -- in `initialize`.
-def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) : String :=
+def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decoded := false) : String :=
   match t, v with
+  -- Not a second copy of what `decode` built: at every level of a deep value it would take quadratic time.
+  | .generic _ _ _ copy _, v => if decoded then v else v ++ copy
   | .string, v | .char, v | .slice, v => s!"-{v}"
   | .bytes, v => s!"{v}.b.freeze"
   | .list e, v | .array e, v | .vector e _, v =>
-    let x := e.frozen "e"
+    let x := e.frozen "e" none decoded
     (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
   -- Not a plain `to_h`: an identity Hash would lose the keys it holds twice.
   -- Not `{v}` again inside the block: a field named like the block variable would be compared with itself.
-  | .map k e .., v => s!"{v}.then \{ |m| m.to_h \{ |k, e| [{k.frozen "k"}, {e.frozen "e"}] }.tap \{ |c| " ++
+  | .map k e .., v => s!"{v}.then \{ |m| m.to_h \{ |k, e| [{k.frozen "k" none decoded}, {e.frozen "e" none decoded}] }.tap \{ |c| " ++
     "raise ::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
-  | .set e .., v => s!"{v}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e"} }.tap \{ |c| " ++
+  | .set e .., v => s!"{v}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e" none decoded} }.tap \{ |c| " ++
     "raise ::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
-  | .option e, v => let x := e.frozen v; if x == v then v else s!"({v}.nil? ? nil : {x})"
-  | .subtype b .., v => b.frozen v
-  | .generic _ _ _ copy, v => v ++ copy
+  | .option e, v => let x := e.frozen v none decoded; if x == v then v else s!"({v}.nil? ? nil : {x})"
+  | .subtype b .., v => b.frozen v none decoded
   | .prod a b, v =>
     let k := tail.getD 0
     let rest := match b with
-      | .prod .. => b.frozen v (some (k + 1))
-      | _ => b.frozen s!"{v}[{k + 1}]"
-    let els := s!"{a.frozen s!"{v}[{k}]"}, {rest}"
+      | .prod .. => b.frozen v (some (k + 1)) decoded
+      | _ => b.frozen s!"{v}[{k + 1}]" none decoded
+    let els := s!"{a.frozen s!"{v}[{k}]" none decoded}, {rest}"
     if tail.isSome then els else s!"[{els}].freeze"
   | _, v => v
 
@@ -474,6 +480,31 @@ def distinct (ty xs c : Expr) (size : Name) : MetaM Expr :=
     let same ← Meta.mkAppM ``BEq.beq #[← Meta.mkAppM size #[v], ← Meta.mkAppM ``Array.size #[xs]]
     let body ← Meta.mkAppM ``cond #[same, ← Meta.mkAppM ``Option.some #[v], ← Meta.mkAppOptM ``Option.none #[ty]]
     Meta.mkLetFVars #[v] body
+
+-- Not always `A`, `B`: in RBS a parameter `A` would hide a type of the module that is also named `A`.
+def typeParamNames (n : Nat) : PubM (List String) := do
+  let env ← getEnv
+  let mod := (← get).mod
+  let isType (c : String) := [mod, .anonymous].any fun p => [c, c.toLower].any fun x =>
+    env.isNamespace (.str p x) || env.find? (.str p x) matches some (.inductInfo _)
+  let letters := (List.range 26).map fun k => String.singleton (Char.ofNat (65 + k))
+  let numbered := (List.range (n + 26)).map (s!"T{·}")
+  return (letters ++ numbered).filter (!isType ·) |>.take n
+
+def genericRbs (path : List String) (args : Array PubType) : String :=
+  s!"{"::".intercalate path}[{", ".intercalate (args.map PubType.rbs).toList}]"
+
+def PubType.tupleEnds : PubType → List String
+  | .prod a b => a.tupleEnds ++ match b with | .param n => [n] | _ => b.tupleEnds
+  | .option e | .list e | .array e | .vector e _ | .set e .. | .subtype e .. => e.tupleEnds
+  | .map k e .. => k.tupleEnds ++ e.tupleEnds
+  | .generic _ _ _ _ ends => ends
+  | _ => []
+
+-- Not `α × β` with a tuple for `β`: Ruby sees `[a, b, c]`, and the class's RBS promises `[A, B]`.
+def flattens (names : List String) (args : Array PubType) (decl : PubStruct) : Bool :=
+  let tuples := names.zip args.toList |>.filterMap fun (n, t) => if t matches .prod .. then some n else none
+  decl.fields.any fun f => f.ty.tupleEnds.any tuples.contains
 
 mutual
 partial def pubType (ty : Expr) : PubM (Option PubType) := do
@@ -533,6 +564,13 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     if let some g ← pubGeneric ty then return some g
     pubAlias ty
 
+partial def pubArgs (args : Array Expr) : PubM (Option (Array PubType)) := do
+  let mut out := #[]
+  for a in args do
+    let some t ← pubType a | return none
+    out := out.push t
+  return some out
+
 -- Not a class per instance (`BoxNat`): Ruby callers expect one `Box`, as RBS's `Box[Integer]`.
 partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
   if let some (_, t) := (← get).generics.find? (·.1 == ty) then return some t
@@ -540,18 +578,23 @@ partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
   let args := ty.getAppArgs
   let env ← getEnv
   let some (.inductInfo i) := env.find? n | return none
+  unless !args.isEmpty && i.numParams == args.size && i.numIndices == 0 do return none
+  -- Not an instance inside a class's own declaration: it needs only the RBS name, and two types that
+  -- refer to each other would declare one another without end.
+  let params := (← get).typeParams
+  if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then
+    let some path ← constPath n | return none
+    let some argTypes ← pubArgs args | return none
+    return some (.generic ("::".intercalate path) "" (genericRbs path argTypes) "" (argTypes.toList.flatMap PubType.tupleEnds))
+  unless i.ctors.length == 1 && isStructure env n do return ← pubGenericVariant ty i args
   let [c] := i.ctors | return none
-  unless !args.isEmpty && i.numParams == args.size && i.numIndices == 0 && !i.isRec && isStructure env n do
-    return none
+  if i.isRec then return none
   let some path ← constPath n | return none
-  let mut argRbs := #[]
-  for a in args do
-    let some t ← pubType a | return none
-    argRbs := argRbs.push t.rbs
+  let some argTypes ← pubArgs args | return none
   let ruby := "::".intercalate path
   let trivial := (← Compiler.LCNF.hasTrivialImpureStructure? n).isSome
   -- Not the instance's field types: the class is declared once, over its type parameters.
-  let names := (List.range args.size).map fun k => String.singleton (Char.ofNat (65 + k))
+  let names ← typeParamNames args.size
   let fvars ← args.mapM fun _ => return Expr.fvar (← mkFreshFVarId)
   let saved ← get
   modify fun a => { a with typeParams := fvars.zip names.toArray }
@@ -559,6 +602,7 @@ partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
   -- Not the whole state: a condition compiled meanwhile stays in the environment under its name.
   set { saved with checks := (← get).checks }
   let some decl := decl? | return none
+  if flattens names argTypes decl then return none
   let ident := s!"g{saved.genericCount}_{structIdent ruby}"
   modify fun a => { a with genericCount := a.genericCount + 1 }
   let some s ← pubCtor n c path trivial none args (some (ident, (names, decl.fields.map (·.ty.rbs)))) | return none
@@ -568,8 +612,51 @@ partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
     let c := f.ty.frozen v
     if c == v then none else some s!"{f.name}: {c}"
   let copy := if copies.isEmpty then "" else s!".then \{ |g| g.with({", ".intercalate copies.toList}) }"
-  let t := PubType.generic ruby s.ident s!"{ruby}[{", ".intercalate argRbs.toList}]" copy
+  let t := PubType.generic ruby s.ident (genericRbs path argTypes) copy
   modify fun a => { a with generics := a.generics.push (ty, t) }
+  return some t
+
+-- Not a guard against endless instances: Lean keeps the parameters fixed in every recursive use,
+-- and a type that changes them (`Nest (α × α)`) takes them as indices.
+partial def pubGenericVariant (ty : Expr) (i : InductiveVal) (args : Array Expr) : PubM (Option PubType) := do
+  if i.ctors.isEmpty || i.type.getForallBody == .sort .zero then return none
+  let some path ← constPath i.name | return none
+  let some argTypes ← pubArgs args | return none
+  let ruby := "::".intercalate path
+  if let some other := (← get).variants.find? fun v => v.ruby == ruby && v.decl != i.name then
+    nameClash m!"`{i.name}` and `{other.decl}` both become the Ruby module `{ruby}`"
+  if let some other := (← get).structs.find? (·.ruby == ruby) then
+    nameClash m!"`{i.name}` and `{other.decl}` both become the Ruby constant `{ruby}`"
+  checkHelperName i.name ruby
+  let trivial ← if i.ctors.length == 1 then pure (← Compiler.LCNF.hasTrivialImpureStructure? i.name).isSome else pure false
+  let names ← typeParamNames args.size
+  let levels := ty.getAppFn.constLevels!
+  let ctorPath (c : Name) := path ++ [c.getString!.capitalize]
+  let saved ← get
+  -- Not keeping what a failed instance added: another type may have found it before it failed.
+  let undo : PubM Unit := modify fun a => { saved with checks := a.checks, clash := a.clash }
+  let fvars ← args.mapM fun _ => return Expr.fvar (← mkFreshFVarId)
+  modify fun a => { a with typeParams := fvars.zip names.toArray }
+  let mut types := #[]
+  for c in i.ctors do
+    let some s ← pubCtor i.name c (ctorPath c) trivial (some ruby) fvars (some ("", (names, #[]))) levels | undo; return none
+    if flattens names argTypes s then undo; return none
+    types := types.push (s.fields.map (·.ty.rbs))
+  undo
+  let ident := s!"g{saved.genericCount}_{structIdent ruby}"
+  let t := PubType.generic ruby ident (genericRbs path argTypes)
+    s!".then \{ |g| ::{rubyPath saved.mod}.instance_exec \{ copy_{ident}(g) } }"
+  -- Not after the constructors: a recursive field has to find its own type already there.
+  let doc ← docOf i.name
+  modify fun a => { a with
+    genericCount := a.genericCount + 1, generics := a.generics.push (ty, t)
+    variants := a.variants.push { decl := i.name, ruby, ctors := #[], ident, generic := some names, doc } }
+  let mut ctors := #[]
+  for c in i.ctors, fields in types do
+    let id := s!"{ident}_{c.getString!.capitalize}"
+    let some s ← pubCtor i.name c (ctorPath c) trivial (some ruby) args (some (id, (names, fields))) levels | undo; return none
+    ctors := ctors.push (s.ruby, id)
+  modify fun a => { a with variants := a.variants.map fun v => if v.ident == ident then { v with ctors } else v }
   return some t
 
 partial def pubMap (ty α β : Expr) (ofList toArray size : Name) (extra : Array Expr) : PubM (Option PubType) := do
@@ -686,18 +773,18 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
   checkHelperName n ruby
   -- Not after the constructors: a recursive field has to find its own type already there.
   let doc ← docOf n
-  modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[], doc } }
+  modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[], ident := structIdent ruby, doc } }
   let mut ctors := #[]
   for c in i.ctors do
     let .str _ short := c | return none
     let some s ← pubCtor n c (path ++ [short.capitalize]) trivial (some ruby) | return none
-    ctors := ctors.push s.ruby
+    ctors := ctors.push (s.ruby, s.ident)
   modify fun a =>
     { a with variants := a.variants.map fun v => if v.decl == n then { v with ctors } else v }
   return some ruby
 
 partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant : Option String)
-    (args : Array Expr := #[]) (generic : Option (String × List String × Array String) := none) :
+    (args : Array Expr := #[]) (generic : Option (String × List String × Array String) := none) (levels : List Level := []) :
     PubM (Option PubStruct) := do
   let ruby := "::".intercalate path
   let decl := if variant.isSome then c else n
@@ -705,7 +792,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   let layout ← Compiler.LCNF.getCtorLayout c
   let mut fields := #[]
   let mut leanNames : Array (String × Name) := #[]
-  let mut ty := ci.type
+  let mut ty := if levels.isEmpty then ci.type else ci.instantiateTypeLevelParams levels
   for a in args do
     let .forallE _ _ body _ := ty | return none
     ty := body.instantiate1 a
@@ -807,13 +894,33 @@ partial def whyNot (ty : Expr) (seen : List Name := []) : PubM (Option String) :
       return some "a monadic action; expose a function that runs it (e.g. `(act x).run s`) and returns plain values"
     let env ← getEnv
     if let some (.inductInfo i) := env.find? n then
-      if i.numParams > 0 && !isStructure env n && (← constPath n).isSome then
-        let types ← (Meta.forallBoundedTelescope i.type i.numParams fun xs _ =>
-          xs.allM fun x => return (← Meta.whnf (← Meta.inferType x)).isSort).run'
-        -- Not suggesting a structure for a value parameter (`(n : Nat)`): a structure is public only with type parameters.
-        return some (if types
-          then s!"`{n}` is an inductive with type parameters, which has no Ruby class yet; define it for the concrete type (a structure with type parameters is public)"
-          else s!"`{n}` is an inductive with a value parameter, which has no Ruby class; define it for the concrete value")
+      if i.numParams > 0 && (← constPath n).isSome then
+        let args := ty.getAppArgs
+        for a in args.extract 0 i.numParams do
+          unless ← (do return (← Meta.whnf (← Meta.inferType a)).isSort : MetaM Bool).run' do
+            return some s!"`{n}` is {if isStructure env n then "a structure" else "an inductive"} with a value parameter, which has no Ruby class; define it for the concrete value"
+          if ← probePublic a then continue
+          return ← whyNot a seen
+        if i.numIndices > 0 then return some s!"`{n}` is an inductive family (its type depends on an index), which has no Ruby class"
+        if seen.contains n then return none
+        if isStructure env n && i.isRec then return some s!"`{n}` is a recursive structure; write it as an `inductive` instead"
+        for c in i.ctors do
+          let ct ← (do Meta.instantiateForall (← Meta.inferType (.const c ty.getAppFn.constLevels!)) args : MetaM Expr).run'
+          let fields ← (Meta.forallTelescopeReducing ct fun xs _ =>
+            xs.mapM fun (x : Expr) => return ((← x.fvarId!.getUserName), ← Meta.inferType x, ← Meta.isProp (← Meta.inferType x))).run'
+          for (f, t, proof) in fields do
+            if proof then return some s!"`{c}` has a proof field, which a type with parameters cannot check; define `{n}` for the concrete type"
+            if t.hasFVar || (← probePublic t) then continue
+            let some reason ← whyNot t (n :: seen) | continue
+            let f := if f.hasMacroScopes then "a field" else s!"field `{f}`"
+            return some s!"in `{c}`, {f} has type `{← (Meta.ppExpr t).run'}`: {reason}"
+        let flat ← (i.ctors.anyM fun c => do
+          Meta.forallTelescopeReducing (← Meta.inferType (.const c ty.getAppFn.constLevels!)) fun xs _ => do
+            let tuples ← (xs.zip args).filterMapM fun (x, a) => return if (← Meta.whnfR a).isAppOf ``Prod then some x else none
+            (xs.extract args.size xs.size).anyM fun x =>
+              return ((← Meta.inferType x).find? fun e => e.isAppOfArity ``Prod 2 && tuples.contains e.appArg!).isSome : MetaM Bool).run'
+        if flat then
+          return some s!"Ruby would see the tuple given to `{n}` as part of a longer one; use a structure instead of the tuple"
     if ty.getAppArgs.isEmpty && (env.find? n matches some (.inductInfo _)) && (← constPath n).isNone then
       if let some m := libraryModule env (← get).library n then
         return some s!"`{n}` is a type of Lean's library (`{m}`), which has no Ruby class; convert it to plain values, e.g. a `String`"
@@ -1061,8 +1168,6 @@ def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := 
 def Api.roots (a : Api) : Array Name :=
   a.checks.map (·.2) ++ if a.fns.any (·.effect == .io) then #[``IO.Error.toString] else #[]
 
-def rubyPath (mod : Name) : String := "::".intercalate (mod.components.map (·.toString))
-
 -- Not accepting other encodings with non-ASCII text: converting them is the caller's call, not a guess.
 def utf8 (v : String) : String :=
   s!"({v}.encoding == ::Encoding::UTF_8 || {v}.ascii_only?) && {v}.valid_encoding?"
@@ -1256,12 +1361,15 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     -- Not checking in `new`: the class does not know which instance it holds, so each function
     -- that takes one checks its fields.
     if s.emitClass then
-      out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList})"
-      out := out ++ if s.fields.any (·.default.isSome) then
-        s!" do\n    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList}) = super\n  end\n\n"
-      else "\n\n"
+      let body := incl ++ if s.fields.any (·.default.isSome) then
+        s!"    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList}) = super\n" else ""
+      out := s!"  {r} = ::Data.define{if names.isEmpty then "" else s!"({", ".intercalate (names.map (":" ++ ·)).toList})"}" ++
+        (if body.isEmpty then "\n\n" else s!" do\n{body}  end\n\n")
     let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.name}" "    " s!"#\{label}.{f.name}").toList
     out := out ++ s!"  private def check_{id}(v, label)\n{checks}  end\n"
+    if s.variant.isSome then
+      let copies := s.fields.map fun f => s!"{f.name}: {f.ty.frozen s!"v.{f.name}"}"
+      out := out ++ s!"\n  private def copy_{id}(v) = {if copies.isEmpty then "v" else s!"{r}.new({", ".intercalate copies.toList})"}\n"
   else if names.isEmpty then
     out := if incl.isEmpty then s!"  {r} = ::Data.define\n" else s!"  {r} = ::Data.define do\n{incl}  end\n"
   else
@@ -1298,9 +1406,9 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     let v := f.ty.ofLean (read f)
     -- Not `v` in place: these convert `v` once per use.
     if f.ty.reprBase matches .option _ | .prod .. then
-      let z := f.ty.frozen "z"
+      let z := f.ty.frozen "z" none true
       if z == "z" then v else s!"{v}.then \{ |z| {z} }"
-    else f.ty.frozen v
+    else f.ty.frozen v none true
   let decodeArgs := ", ".intercalate (s.fields.map fun f =>
     if f.inherited.isEmpty then s!"{f.name}: {decoded f}" else s!"**{decoded f}.to_h").toList
   out := out ++ s!"\n  private def decode_{id}(c) = {if names.isEmpty then s!"{r}.new"
@@ -1321,17 +1429,22 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     out := out ++ s!"    c.scalars![{k}] = {e}\n"
   return out ++ "    c\n  end\n"
 
-def PubVariant.ruby' (v : PubVariant) : String :=
-  let id := structIdent v.ruby
-  let decode := String.join (v.ctors.mapIdx fun i c => s!"    when {i} then decode_{structIdent c}(c)\n").toList
-  let encode := String.join (v.ctors.map fun c => s!"    when {c} then encode_{structIdent c}(v)\n").toList
+def PubVariant.ruby' (v : PubVariant) (mod : Name) : String :=
+  let id := v.ident
+  let each (helper arg : String) := String.join (v.ctors.map fun (c, cid) => s!"    when {c} then {helper}_{cid}({arg})\n").toList
+  let decode := String.join (v.ctors.mapIdx fun i (_, cid) => s!"    when {i} then decode_{cid}(c)\n").toList
   -- Not reading the tag of a lone constructor: Lean may hold it as its only field, with no tag.
   let decode := match v.ctors with
-    | #[c] => s!"  private def decode_{id}(c) = decode_{structIdent c}(c)\n\n"
+    | #[(_, cid)] => s!"  private def decode_{id}(c) = decode_{cid}(c)\n\n"
     | _ => s!"  private def decode_{id}(c)\n    case Lydite.tag(c)\n{decode}    end\n  end\n\n"
-  decode ++
+  let generic := if v.generic.isNone then "" else
+    -- Not the whole path to a deep value: the labels of a long chain would take quadratic space.
+    s!"  private def check_{id}(v, label)\n    label = \"#\{label[0, 60]}...\" if label.size > 80\n    case v\n{each "check" "v, label"}" ++
+    s!"    else raise ::ArgumentError, \"#\{label} must be a {rubyPath mod}::{v.ruby}, got #\{v.inspect}\"\n    end\n  end\n\n" ++
+    s!"  private def copy_{id}(v)\n    case v\n{each "copy" "v"}    end\n  end\n\n"
+  generic ++ decode ++
     -- Not trusting `is_a?`: a caller's own class can include the module without being a constructor.
-    s!"  private def encode_{id}(v)\n    case v\n{encode}" ++
+    s!"  private def encode_{id}(v)\n    case v\n{each "encode" "v"}" ++
     s!"    else raise ::ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"
 
 def Api.helpers (a : Api) : List Helper :=
@@ -1394,12 +1507,17 @@ def Api.containers (a : Api) : List String :=
 
 def Api.containerDoc (a : Api) (c : String) : Option String := a.variants.find? (·.ruby == c) |>.bind (·.doc)
 
+def Api.containerParams (a : Api) (c : String) : String :=
+  match a.variants.find? (·.ruby == c) |>.bind (·.generic) with
+  | some ps => s!"[{", ".intercalate ps}]"
+  | none => ""
+
 -- Not all containers first: `module Account::Billing` needs the `Account` class above it, so both go by depth.
 def Api.ruby (a : Api) : String :=
   let items := (a.containers.map fun c => ((c.splitOn "::").length, "\n" ++ comment (a.containerDoc c) "  " ++ s!"  module {c}; end\n")).toArray ++
     a.sortedStructs.map fun s => (s.path.length, "\n" ++ comment (if s.emitClass then s.doc else none) "  " ++ s.ruby' a.mod)
   String.join (items.insertionSort (·.1 < ·.1) |>.map (·.2)).toList ++
-    String.join (a.variants.map (fun v => "\n" ++ v.ruby')).toList ++
+    String.join (a.variants.map (fun v => "\n" ++ v.ruby' a.mod)).toList ++
     String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod)).toList
 
 -- Not every default by position: Ruby fills positional arguments from the first field on.
@@ -1413,9 +1531,11 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
     let fields := s.fields.zip types
     let pos := ", ".intercalate (fields.mapIdx fun i (f, t) => s!"{s.optionalAt i}{t} {f.name}").toList
     let kw := ", ".intercalate (fields.map fun (f, t) => s!"{if f.default.isSome then "?" else ""}{f.name}: {t}").toList
-    return comment s.doc ind ++ s!"{ind}class {s.ruby}{ps} < ::Data\n" ++
+    let incl := match s.variant with | some v => s!"{ind}  include {v}{ps}\n" | none => ""
+    let kwNew := if fields.isEmpty then "" else s!"{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n"
+    return comment s.doc ind ++ s!"{ind}class {s.ruby}{ps} < ::Data\n" ++ incl ++
       String.join (fields.map fun (f, t) => comment f.doc (ind ++ "  ") ++ s!"{ind}  attr_reader {f.name}: {t}\n").toList ++
-      s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n{ind}end\n"
+      s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{kwNew}{ind}end\n"
   let mut out := comment s.doc ind ++ s!"{ind}class {s.ruby} < ::Data\n"
   if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
   for f in s.flat do
@@ -1440,7 +1560,7 @@ def emitRbs (api : Api) : String := Id.run do
     out := out ++ s!"{ind}module {p}\n"
     ind := ind ++ "  "
   for c in api.containers do
-    out := out ++ comment (api.containerDoc c) ind ++ s!"{ind}module {c}\n{ind}end\n"
+    out := out ++ comment (api.containerDoc c) ind ++ s!"{ind}module {c}{api.containerParams c}\n{ind}end\n"
   for s in api.sortedStructs do
     out := out ++ s.rbs ind
   -- Not `untyped`: the value is one of the error types of the functions that raise.

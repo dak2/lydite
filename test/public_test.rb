@@ -845,6 +845,72 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_parameterized_inductive_is_one_module_checked_at_the_entry
+    tree, leaf, node = Fixture::Generics::Tree, Fixture::Generics::Tree::Leaf.new, Fixture::Generics::Tree::Node
+    built = Fixture.generics_tree_build([3, 1, 2])
+    assert_kind_of tree, built
+    assert_equal node.new(l: node.new(leaf, 1, node.new(leaf, 2, leaf)), v: 3, r: leaf), built
+    assert_equal [1, 2, 3, 9], Fixture.generics_tree_items(Fixture.generics_tree_insert(built, 9))
+    shouted = Fixture.generics_tree_shout(node.new(leaf, "a", leaf))
+    assert_equal node.new(leaf, "a!", leaf), shouted
+    assert_predicate shouted.v, :frozen?
+    assert_equal 6, Fixture.generics_tree_nested(node.new(leaf, built, leaf))
+    assert_equal [[255], [1.5], [true]], Fixture.generics_tree_bytes(node.new(leaf, 255, leaf), node.new(leaf, 1.5, leaf), node.new(leaf, true, leaf))
+    rose = Fixture::Generics::Rose::Node
+    assert_equal 10, Fixture.generics_rose_sum(rose.new(1, [rose.new(2, []), rose.new(3, [rose.new(4, [])])]))
+    assert_equal rose.new("A", [rose.new("B", [])]), Fixture.generics_rose_upper(rose.new("a", [rose.new("b", [])]))
+    outcome = Fixture::Generics::Outcome
+    assert_equal [outcome::Good.new(2), outcome::Bad.new("5 is odd")], [Fixture.generics_half(4), Fixture.generics_half(5)]
+    assert_equal [3, 7, 0], [outcome::Bad.new(built), outcome::Good.new(Fixture::Generics::Box.new(7)), outcome::Good.new(nil)].map { Fixture.generics_outcome_count(_1) }
+    mixed = Fixture::Generics::Mixed
+    assert_equal [mixed::Only.new(3), mixed::Full.new(3.0, 8, 1)], [mixed::Only.new(2), mixed::Full.new(1.5, 7, true)].map { Fixture.generics_mixed_next(_1) }
+    assert_equal Fixture::Generics::Phantom::B.new, Fixture.generics_phantom_flip(Fixture::Generics::Phantom::A.new)
+    assert_equal Fixture::Generics::Wrapped::Mk.new("3"), Fixture.generics_wrapped_show(Fixture::Generics::Wrapped::Mk.new(3))
+    fake = Class.new { include tree }.new
+    { -> { Fixture.generics_tree_items(3) } => "t must be a Fixture::Generics::Tree, got 3",
+      -> { Fixture.generics_tree_items(fake) } => "t must be a Fixture::Generics::Tree, got #<",
+      -> { Fixture.generics_tree_items(node.new(leaf, 1, nil)) } => "t.r must be a Fixture::Generics::Tree, got nil",
+      -> { Fixture.generics_tree_items(node.new(leaf, 1, node.new(leaf, -1, leaf))) } => "t.r.v must be a non-negative Integer (Nat), got -1",
+      -> { Fixture.generics_tree_insert(node.new(leaf, "a", leaf), 1) } => 't.v must be a non-negative Integer (Nat), got "a"',
+      -> { Fixture.generics_tree_nested(node.new(leaf, node.new(leaf, "a", leaf), leaf)) } => 't.v.v must be a non-negative Integer (Nat), got "a"',
+      -> { Fixture.generics_rose_sum(rose.new(1, [rose.new(2, []), rose.new("x", [])])) } => 'arg0.kids[1].v must be a non-negative Integer (Nat), got "x"' }.each do |call, message|
+      assert_includes assert_raises(ArgumentError, &call).message, message
+    end
+  end
+
+  def test_mutual_parameterized_inductives
+    expr, arg = Fixture::Generics::Expr, Fixture::Generics::Arg
+    call = expr::Call.new([arg::Named.new("ab", expr::Scale.new([3, expr::Lit.new(4)])), arg::Pos.new(expr::Opt.new(expr::Lit.new(1)))])
+    assert_equal 15, Fixture.generics_expr_eval(call)
+    assert_equal 17, Fixture.generics_arg_eval(arg::Named.new("xy", call))
+    assert_equal arg::Named.new("s", expr::Call.new([arg::Pos.new(expr::Scale.new(["s", expr::Lit.new("x")])), arg::Pos.new(expr::Opt.new(nil))])),
+                 Fixture.generics_arg_sample("s")
+    error = assert_raises(ArgumentError) { Fixture.generics_expr_eval(expr::Call.new([arg::Named.new("a", expr::Scale.new([3, expr::Lit.new(-4)]))])) }
+    assert_includes error.message, "arg0.args[0].e.p[1].a must be a non-negative Integer (Nat), got -4"
+  end
+
+  def test_checked_structure_keeps_frozen_copies_of_a_parameterized_inductive
+    leaf, node = Fixture::Generics::Tree::Leaf.new, Fixture::Generics::Tree::Node
+    name, bed = +"oak", [1]
+    garden = Fixture::Generics::Garden.new(name: "g", tree: node.new(leaf, name, leaf), beds: node.new(leaf, bed, leaf))
+    name << 0xff
+    bed << -1
+    assert_equal ["oak", [1]], [garden.tree.v, garden.beds.v]
+    assert_predicate garden.tree.v, :frozen?
+    assert_predicate garden.beds.v, :frozen?
+    assert_equal node.new(garden.tree, "g", leaf), Fixture.generics_garden_grow(garden).tree
+    error = assert_raises(ArgumentError) { Fixture::Generics::Garden.new(name: "g", tree: leaf, beds: node.new(leaf, [-1], leaf)) }
+    assert_includes error.message, "beds.v[0] must be a non-negative Integer (Nat), got -1"
+  end
+
+  def test_deep_parameterized_inductive_keeps_its_error_label_short
+    leaf, node = Fixture::Generics::Tree::Leaf.new, Fixture::Generics::Tree::Node
+    chain = 500.times.inject(node.new(leaf, -1, leaf)) { |r, i| node.new(leaf, i, r) }
+    message = assert_raises(ArgumentError) { Fixture.generics_tree_items(chain) }.message
+    assert_match(/\At(\.r)+\.\.\..*\.v must be a non-negative Integer/, message)
+    assert_operator message.size, :<, 200
+  end
+
   def test_byte_array_is_a_binary_string
     bin = "\xFF\x00".b
     joined = Fixture.bytes_join(bin, "é")
@@ -1325,6 +1391,12 @@ class PublicTest < Minitest::Test
     assert_equal ["[A] (A item, ?Integer count, ?Array[A] spares, ?A? label) -> Generics::Crate[A]",
                   "[A] (item: A, ?count: Integer, ?spares: Array[A], ?label: A?) -> Generics::Crate[A]"],
                  crate.members.grep(RBS::AST::Members::MethodDefinition).first.overloads.map { _1.method_type.to_s }
+    tree = decls.first.members.grep(RBS::AST::Declarations::Module).find { _1.name.to_s == "Generics::Tree" }
+    assert_equal %i[A], tree.type_params.map(&:name)
+    node = decls.first.members.grep(RBS::AST::Declarations::Class).find { _1.name.to_s == "Generics::Tree::Node" }
+    assert_equal "Generics::Tree[A]", node.members.grep(RBS::AST::Members::Include).first.then { "#{_1.name}[#{_1.args.join(", ")}]" }
+    assert_equal({ l: "Generics::Tree[A]", v: "A", r: "Generics::Tree[A]" }, node.members.grep(RBS::AST::Members::AttrReader).to_h { [_1.name, _1.type.to_s] })
+    assert_equal "(Generics::Tree[Generics::Tree[Integer]] t) -> Integer", methods[:generics_tree_nested]
     assert_equal({ fst: "A", snd: "B", tags: "Array[A]" }, pair.members.grep(RBS::AST::Members::AttrReader).to_h { [_1.name, _1.type.to_s] })
     assert_equal "(Array[Integer] ns, Integer? extra) -> Integer", methods[:proofs_total]
     assert_equal "(Point p, Point q) -> Point", methods[:point_add]

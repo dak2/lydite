@@ -191,7 +191,7 @@ class CompileTest < Minitest::Test
   end
 
   def test_warning_says_why_a_type_is_not_public_and_what_to_do
-    roots = %w[held counter same flag results badPart forestSize trees token maybeTwice actions imported secretly].map { "Fixture.Unsupported.#{_1}" }
+    roots = %w[held counter same flag results badPart forestSize trees proof vec node both boxed bounded token maybeTwice actions imported secretly].map { "Fixture.Unsupported.#{_1}" }
     out, status = compile("Fixture.add", *roots, "Fixture.Containers.nested")
     assert status.success?
     assert_includes out, "would both be Ruby `nil`; use an inductive with named constructors"
@@ -202,7 +202,13 @@ class CompileTest < Minitest::Test
     assert_includes out, "`List (Except String Nat)` is not a public type yet: `Except` is public only as a function's whole result"
     assert_includes out, "`Fixture.Unsupported.badPart` gets no public method"
     assert_includes out, "`Fixture.Unsupported.Forest` is a recursive structure; write it as an `inductive` instead"
-    assert_includes out, "`List (Fixture.Unsupported.Tree Nat)` is not a public type yet: `Fixture.Unsupported.Tree` is an inductive with type parameters"
+    assert_includes out, "`List (Fixture.Unsupported.Tree Nat)` is not a public type yet: in `Fixture.Unsupported.Tree.node`, field `v` has type `Nat → Nat`: a function cannot cross to Ruby"
+    assert_includes out, "`Fixture.Unsupported.Proof.mk` has a proof field, which a type with parameters cannot check"
+    assert_includes out, "`Fixture.Unsupported.Vec` is an inductive family (its type depends on an index)"
+    assert_includes out, "`Fixture.Unsupported.Node` is a recursive structure; write it as an `inductive` instead"
+    assert_includes out, "Ruby would see the tuple given to `Fixture.Unsupported.Both` as part of a longer one"
+    assert_includes out, "Ruby would see the tuple given to `Fixture.Unsupported.Boxed` as part of a longer one"
+    assert_match(/`Fixture\.Unsupported\.Bounded \(Nat × Nat\)` is not a public type yet$/, out)
     assert_includes out, "`Fixture.Unsupported.Token` is an inductive with a value parameter, which has no Ruby class; define it for the concrete value"
     assert_includes out, "`Option Fixture.Unsupported.MaybeNat` is not a public type yet: `none` and `some none`"
     assert_includes out, "`List (IO Nat)` is not a public type yet: `IO` is public only as a function's whole result"
@@ -348,6 +354,26 @@ class CompileTest < Minitest::Test
     assert_includes out, "warning: `Fixture.idv` gets no public method: parameter `α` is implicit"
     assert_includes out, "warning: `Fixture.Fins.positive` gets no public method: its type depends on parameter `xs`"
     refute_includes out, "`Fixture.add`"
+  end
+
+  def test_type_parameter_names_and_module_names_avoid_other_types
+    Dir.mktmpdir do |dir|
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "lakefile.toml"), "name = \"t\"\n[[lean_lib]]\nname = \"Par\"\n")
+      source = "namespace Par\nstructure A where\n  n : Nat\ninductive Wrap (α : Type) where\n  | mk (fixed : A) (value : α)\n  | none\n" \
+               "def get : Wrap Nat → Nat\n  | .mk a v => a.n + v\n  | .none => 0\n"
+      File.write(File.join(dir, "Par.lean"), "#{source}end Par\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Par", "-o", dir, chdir: dir)
+      assert status.success?, out
+      rbs = File.read(File.join(dir, "par.rbs"))
+      assert_includes rbs, "module Wrap[B]"
+      assert_includes rbs, "def self.new: [B] (A fixed, B value) -> Wrap::Mk[B]"
+      File.write(File.join(dir, "Par.lean"), source + "structure foo where\n  n : Nat\ninductive Foo (α : Type) where\n  | mk (fixed : foo) (value : α)\n  | none\n" \
+                 "def bad : Foo Nat → Nat\n  | .mk a v => a.n + v\n  | .none => 0\nend Par\n")
+      out, status = Open3.capture2e(LYDITE, "compile", "Par", "-o", dir, chdir: dir)
+      assert status.success?, out
+      assert_includes out.force_encoding(Encoding::UTF_8), "`Par.foo` and `Par.Foo` both become the Ruby constant `Foo`"
+    end
   end
 
   def test_structure_helper_name_clash_fails
