@@ -7,7 +7,7 @@ if ARGV.first == "--once"
   _, native_file, dir = ARGV
   file = ->(w) { File.join(dir, *w["fn"].split(".").first(2).map { _1.sub(/\A./, &:downcase) }) + ".rb" }
   # Not every workload: a BASE built before a workload was added lacks its file.
-  workloads = JSON.parse(File.read(native_file)).reject { _1["bench"].zero? }.select { File.exist?(file.(_1)) }
+  workloads = JSON.parse(File.read(native_file, encoding: "UTF-8")).reject { _1["bench"].zero? }.select { File.exist?(file.(_1)) }
   abort "no program files in #{dir}" if workloads.empty?
   workloads.map(&file).uniq.each { require _1 }
   times = workloads.to_h do |w|
@@ -23,7 +23,7 @@ end
 native_file, out_dir, base_dir = ARGV.map { File.expand_path(_1) }
 runs = Integer(ENV.fetch("RUNS", "3"))
 abort "RUNS must be at least 1" unless runs.positive?
-workloads = JSON.parse(File.read(native_file)).reject { _1["bench"].zero? }
+workloads = JSON.parse(File.read(native_file, encoding: "UTF-8")).reject { _1["bench"].zero? }
 
 def pass(native_file, dir)
   out = IO.popen([RbConfig.ruby, __FILE__, "--once", native_file, dir], &:read)
