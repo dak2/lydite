@@ -1266,11 +1266,18 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let read (f : PubField) : String := match f.slot with
     | .obj i => if s.trivial then "c" else fieldOf "c" i
     | .scalar k => s!"c.scalars[{k}]"
-  -- Not unfrozen in a parameterized structure: its `new` does not freeze, so the conversion does.
-  let decoded (f : PubField) := if s.generic.isSome then f.ty.frozen (f.ty.ofLean (read f)) else f.ty.ofLean (read f)
+  -- Not left to `new`: a result is built without it, and a parameterized structure's `new` does not freeze.
+  let decoded (f : PubField) :=
+    let v := f.ty.ofLean (read f)
+    -- Not `v` in place: these convert `v` once per use.
+    if f.ty.reprBase matches .option _ | .prod .. then
+      let z := f.ty.frozen "z"
+      if z == "z" then v else s!"{v}.then \{ |z| {z} }"
+    else f.ty.frozen v
   let decodeArgs := ", ".intercalate (s.fields.map fun f =>
     if f.inherited.isEmpty then s!"{f.name}: {decoded f}" else s!"**{decoded f}.to_h").toList
-  out := out ++ s!"\n  private def decode_{id}(c) = {r}.new({decodeArgs})\n"
+  out := out ++ s!"\n  private def decode_{id}(c) = {if names.isEmpty then s!"{r}.new"
+    else if s.generic.isSome then s!"{r}.new({decodeArgs})" else s!"Lydite.build({r}, {decodeArgs})"}\n"
   let field (f : PubField) := f.ty.toLean (if f.inherited.isEmpty then s!"v.{f.name}" else f.parentNew "v.")
   if s.trivial then
     return out ++ s!"\n  private def encode_{id}(v) = {field s.fields[0]!}\n"
@@ -1307,6 +1314,7 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.variants.isEmpty then [] else [.tag]) ++
     (if a.fns.any (·.error.isSome) then [.error] else []) ++
     (if a.fns.isEmpty then [] else [.trace]) ++
+    (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) : String :=
