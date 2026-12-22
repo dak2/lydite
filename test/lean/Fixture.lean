@@ -1300,6 +1300,90 @@ def Pair.all (ps : List (Pair Nat Bool)) (extra : Option (Box Nat)) : Nat :=
 def Crate.total (c : Crate Nat) : Nat := c.item * c.count + c.spares.length + c.label.getD 0
 def Shelf.grow (s : Shelf) : Shelf := { s with box := ⟨s.box.val + 1⟩, tags := ⟨s.tags.val.push s.name⟩ }
 
+inductive Tree.{u} (α : Type u) where
+  | leaf
+  | node (l : Tree α) (v : α) (r : Tree α)
+
+def Tree.toList {α : Type _} : Tree α → List α
+  | leaf => []
+  | node l v r => l.toList ++ v :: r.toList
+def Tree.insert (t : Tree Nat) (x : Nat) : Tree Nat := match t with
+  | leaf => .node .leaf x .leaf
+  | node l v r => if x < v then .node (l.insert x) v r else .node l v (r.insert x)
+def Tree.items (t : Tree Nat) : List Nat := t.toList
+def Tree.build (xs : List Nat) : Tree Nat := xs.foldl (·.insert ·) .leaf
+def Tree.shout : Tree String → Tree String
+  | leaf => leaf
+  | node l v r => .node l.shout (v ++ "!") r.shout
+def Tree.nested (t : Tree (Tree Nat)) : Nat := (t.toList.flatMap (·.toList)).sum
+def Tree.bytes (t : Tree UInt8) (f : Tree Float) (b : Tree Bool) : List UInt8 × List Float × List Bool :=
+  (t.toList, f.toList, b.toList)
+
+inductive Rose (α : Type) where
+  | node (v : α) (kids : List (Rose α))
+
+partial def Rose.sum : Rose Nat → Nat
+  | .node v kids => v + (kids.map Rose.sum).sum
+partial def Rose.upper : Rose String → Rose String
+  | .node v kids => .node v.toUpper (kids.map upper)
+
+mutual
+inductive Expr (α : Type) where
+  | lit (a : α)
+  | call (args : Array (Arg α))
+  | opt (e : Option (Expr α))
+  | scale (p : α × Expr α)
+inductive Arg (α : Type) where
+  | pos (e : Expr α)
+  | named (name : String) (e : Expr α)
+end
+
+mutual
+partial def Expr.eval : Expr Nat → Nat
+  | .lit a => a
+  | .call xs => (xs.map Arg.eval).foldl (· + ·) 0
+  | .opt none => 0
+  | .opt (some e) => e.eval
+  | .scale (k, e) => k * e.eval
+partial def Arg.eval : Arg Nat → Nat
+  | .pos e => e.eval
+  | .named n e => n.length + e.eval
+end
+def Arg.sample (s : String) : Arg String := .named s (.call #[.pos (.scale (s, .lit "x")), .pos (.opt none)])
+
+inductive Outcome (ε α : Type) where
+  | bad (error : ε)
+  | good (value : α)
+def half (n : Nat) : Outcome String Nat := if n % 2 == 0 then .good (n / 2) else .bad s!"{n} is odd"
+def Outcome.count (o : Outcome (Tree Nat) (Option (Box Nat))) : Nat := match o with
+  | .bad t => t.toList.length
+  | .good b => (b.map (·.val)).getD 0
+
+inductive Mixed (α : Type) where
+  | only (n : Nat)
+  | full (x : Float) (n : UInt32) (a : α)
+def Mixed.next : Mixed Bool → Mixed Nat
+  | .only n => .only (n + 1)
+  | .full x n a => .full (x * 2) (n + 1) a.toNat
+
+inductive Phantom (α : Type) where
+  | a
+  | b
+def Phantom.flip : Phantom Nat → Phantom String
+  | .a => .b
+  | .b => .a
+
+inductive Wrapped (α : Type) where
+  | mk (a : α)
+def Wrapped.show : Wrapped Nat → Wrapped String
+  | .mk a => .mk (toString a)
+
+structure Garden where
+  name : String
+  tree : Tree String
+  beds : Tree (Array Nat)
+def Garden.grow (g : Garden) : Garden := { g with tree := .node g.tree g.name .leaf }
+
 end Generics
 
 namespace Bytes
@@ -1728,9 +1812,31 @@ structure Forest where
   trees : List Forest
 def forestSize (f : Forest) : Nat := f.trees.length
 inductive Tree (α : Type) where
-  | leaf
-  | node (l : Tree α) (v : α) (r : Tree α)
+  | leaf (n : { n : Nat // 0 < n })
+  | node (l : Tree α) (v : Nat → α)
 def trees (ts : List (Tree Nat)) : Nat := ts.length
+inductive Proof (α : Type) where
+  | mk (n : Nat) (a : α) (h : 0 < n)
+def proof (p : Proof Nat) : Nat := match p with | .mk n _ _ => n
+inductive Vec (α : Type) : Nat → Type where
+  | nil : Vec α 0
+  | cons {n : Nat} (a : α) (rest : Vec α n) : Vec α (n + 1)
+def vec (_ : Vec Nat 2) : Nat := 2
+structure Node (α : Type) where
+  v : α
+  kids : List (Node α)
+def node (n : Node Nat) : Nat := n.v
+structure Both (α β : Type) where
+  pair : α × β
+def both (b : Both Nat (Nat × Nat)) : Nat := b.pair.1
+structure Boxed (α : Type) where
+  box : Generics.Box (Nat × α)
+def boxed (b : Boxed (Nat × Nat)) : Nat := b.box.val.1
+structure Bounded (α : Type) where
+  value : α
+  n : Nat
+  i : Fin n
+def bounded (b : Bounded (Nat × Nat)) : Nat := b.n
 inductive Token (n : Nat) where
   | mk
 def token (t : Token 3) : Nat := match t with | .mk => 3
