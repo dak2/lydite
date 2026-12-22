@@ -10,7 +10,7 @@ Design document: [design](docs/design.md).
 
 ## Getting started
 
-Nothing is released yet, so build `lydite` from this repository. It needs [elan](https://github.com/leanprover/elan) (Lean 4.37.0) to compile and Ruby 4.0+ to run the output.
+Nothing is released yet, so build `lydite` from this repository. It needs [elan](https://github.com/leanprover/elan) (Lean 4.37.1) to compile and Ruby 4.0+ to run the output.
 
 ```sh
 git clone https://github.com/dak2/lydite && cd lydite
