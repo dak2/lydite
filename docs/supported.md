@@ -53,6 +53,8 @@ What a caller, human or agent, can rely on. `L` is the compiled module's `Lydite
 
 **Ownership.** Strings, Arrays, Hashes, Sets and tuples are copied on the way in and on the way out: changing an argument after the call, or a result, does not reach Lean. `Data.new` keeps frozen copies of its String, Array, Hash and Set fields. `Box.new` of a structure with type parameters keeps its fields as given; the method that takes it checks and copies them, and a returned one holds frozen copies.
 
+**Conditions.** Lydite checks a condition on what Ruby passes in, not on what Lean returns: Lean proved it for every result.
+
 **`nil`.** `nil` is `Unit` or `none`; `some false` is `false`. A type where `nil` could mean two things (`Option (Option α)`, `Option Unit`, also through a subtype) is not public. Only a trailing argument with a literal default can be left out; an `Option` argument without one must be passed, as `nil` if need be.
 
 **Exceptions.** Every one is a `StandardError`, except that `IO.Process.exit` exits Ruby (`SystemExit`).

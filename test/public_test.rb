@@ -1027,6 +1027,15 @@ class PublicTest < Minitest::Test
     assert_kind_of SystemStackError, error.cause
   end
 
+  def test_a_result_is_not_checked_against_its_proved_condition
+    lineup = Fixture::Staff::Lineup.new(ids: [1, 2])
+    checks = []
+    result = TracePoint.new(:call) { checks << _1.method_id if _1.method_id.to_s.include?("lyditeCheck") }.enable { Fixture.staff_lineup_push(lineup, 3) }
+    assert_empty checks
+    assert_equal Fixture::Staff::Lineup.new(ids: [3, 1, 2]), result
+    assert result.frozen? && result.ids.frozen?
+  end
+
   def test_structures_named_like_ruby_classes_do_not_hide_them
     f = Fixture
     args = [f::Encoding.new(bits: 8), f::Process.new(pid: 1, name: "a"), f::Data.new(bytes: "xy".b), f::Math::Add.new(a: 2, b: 3),

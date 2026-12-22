@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,7 +28,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -48,7 +48,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build => []
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
   let fs := (List.range n).map (s!"f{·}")
@@ -336,6 +336,15 @@ def code : Helper → String
         name = l.path == __FILE__ && LEAN_NAMES[l.base_label.to_s.delete_prefix(\"init_\").delete_suffix(\"_lean!\")]
         name ? \"#{l.path}:#{l.lineno}:in '#{name}'\" : l.to_s
       end
+    end
+"
+  -- Not `new`: Lean already proved a result, and running its conditions again can cost more than the call.
+  | .build => "    INITIALIZE = ::Data.instance_method(:initialize)
+
+    def build(type, **fields)
+      v = type.allocate
+      INITIALIZE.bind_call(v, **fields)
+      v
     end
 "
   | .charStart => "    def char_start?(s, i) = i < s.bytesize && s.getbyte(i) & 0xC0 != 0x80
