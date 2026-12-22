@@ -499,6 +499,15 @@ class CompileTest < Minitest::Test
     assert_equal [["Fixture::Lydite::Error"], "String"], [eio["raises"], eio["error_value"]]
   end
 
+  def test_json_exports_carry_doc_comments
+    out, status = Open3.capture2(LYDITE, "compile", "Fixture", "Fixture.Docs.distance", "Fixture.Docs.goal",
+                                 "--check", "--json", chdir: FIXTURE_DIR)
+    assert status.success?, out
+    distance, goal = JSON.parse(out)["exports"]
+    assert_equal "The distance along streets.\n\n# not Ruby's `end`: \#{raise}", distance["doc"]
+    refute goal.key?("doc")
+  end
+
   def test_check_compiles_without_writing
     Dir.mktmpdir do |dir|
       out, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "-o", dir, chdir: FIXTURE_DIR)

@@ -1911,6 +1911,45 @@ structure Wallet.Billing.Invoice where
   due : Nat
 def settle (w : Wallet) (i : Wallet.Billing.Invoice) : Nat := w.coins - i.due
 
+namespace Docs
+
+/-- A point on the map. -/
+structure Point where
+  /-- Metres to the east. -/
+  east : Int
+  north : Int
+
+/-- A point with a name. -/
+structure Place extends Point where
+  /-- Shown to
+  the visitor. -/
+  name : String
+
+/-- How to get there.
+shareable_constant_value: literal -/
+inductive Route where
+  /-- Along a straight line. -/
+  | direct (to : Point)
+  | none
+
+/-- A value and its unit. -/
+structure Measure (α : Type) where
+  /-- The number itself. -/
+  value : α
+  unit : String
+
+/-- The distance along streets.
+
+    # not Ruby's `end`: #{raise} -/
+def distance (a b : Point) : Nat := (a.east - b.east).natAbs + (a.north - b.north).natAbs
+
+/---/
+def goal (r : Route) (start : Place) : Point := match r with | .direct p => p | .none => start.toPoint
+def metres (n : Nat) : Measure Nat := ⟨n, "m"⟩
+def label (m : Measure String) : String := m.value ++ m.unit
+
+end Docs
+
 def pay (r : Receipt) (s : Ledger.Status) : Receipt × Ledger.Status :=
   match s with
   | .draft => ({ r with note := r.note ++ " paid" }, .paid)

@@ -1316,6 +1316,23 @@ class PublicTest < Minitest::Test
       new.overloads.map { _1.method_type.to_s }
   end
 
+  def test_doc_comments_reach_ruby_and_rbs
+    distance = "  # The distance along streets.\n  #\n  # # not Ruby's `end`: \#{raise}\n"
+    rb, rbs = %w[rb rbs].map { File.read(File.join(OUT_DIR, "fixture.#{_1}")) }
+    assert_includes rb, "#{distance}  def docs_distance(a, b)\n"
+    assert_includes rb, "  # How to get there.\n  # shareable_constant_value\\: literal\n  module Docs::Route; end\n"
+    assert_includes rb, "  # Along a straight line.\n  Docs::Route::Direct = "
+    assert_equal 1, rb.scan("# A value and its unit.").size
+    assert_includes rb, "\n\n  def docs_goal(r, start)\n"
+
+    assert_includes rbs, "#{distance}  def self.docs_distance: "
+    assert_includes rbs, "  # How to get there.\n  # shareable_constant_value\\: literal\n  module Docs::Route\n"
+    assert_includes rbs, "  # Along a straight line.\n  class Docs::Route::Direct < "
+    assert_includes rbs, "  # A value and its unit.\n  class Docs::Measure[A] < ::Data\n    # The number itself.\n    attr_reader value: A\n"
+    assert_includes rbs, "    # Metres to the east.\n    attr_reader east: Integer\n    attr_reader north: Integer\n    # Shown to\n    # the visitor.\n    attr_reader name: "
+    assert_equal 7, Fixture.docs_distance(Fixture::Docs::Point.new(0, 0), Fixture::Docs::Point.new(3, -4))
+  end
+
   def test_rbs_validates
     out, status = Open3.capture2e("rbs", "-I", OUT_DIR, "validate")
     assert status.success?, out
