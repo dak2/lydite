@@ -1148,6 +1148,53 @@ class PublicTest < Minitest::Test
     end.resume
   end
 
+  def test_results_agree_around_the_switch_from_plain_calls_to_loops
+    f = Fixture
+    [63, 64, 65, 66, 128, 200].each do |n|
+      xs = (0...n).to_a
+      assert_equal xs.map { _1 * 2 }, f.linear_twice(xs)
+      assert_equal xs.select(&:even?), f.linear_keep(xs)
+      assert_equal (xs + xs).sort, f.linear_merge(xs, xs)
+      assert_equal xs, f.linear_halve(xs.map { _1 * 2 })
+      assert_equal (0...n).sum { _1.even? ? _1 : 1 }, f.linear_tally(n)
+      error = assert_raises(f::Lydite::Error) { f.linear_halve([2] * n + [7]) }
+      assert_equal "odd 7", error.value
+    end
+    xs = [2] * 63 + [1] * 100_000 + [4] * 63
+    assert_equal xs.select(&:even?), f.linear_keep(xs)
+  end
+
+  def test_nested_recursion_over_long_lists_runs_in_a_fiber
+    book = [[[1] * 100] * 100] * 100
+    assert_equal 1_000_000, Fiber.new { Fixture.linear_book(book) }.resume
+  end
+
+  def test_a_wide_and_deep_rose_tree_fits_in_a_fiber
+    assert_equal 1 + 100 * 65, Fiber.new { Fixture.linear_rose_sum(64, 100) }.resume
+  end
+
+  def test_a_function_with_many_variables_fits_in_a_fiber
+    xs = (0...2_000).map { _1 % 9 }
+    assert_equal wide(3, xs), Fiber.new { Fixture.linear_wide(3, xs) }.resume
+  end
+
+  def wide(k, xs)
+    xs.sum(k) { |x| (0...40).reduce([x, 0]) { |(a, sum), i| (a = (a * (i + 3) + x) % (k + i + 7)).then { [_1, sum + _1] } }.last }
+  end
+
+  def test_backtrace_names_a_function_inside_its_loops
+    error = assert_raises(NoMethodError) { Fixture.l_Fixture_Linear_twice_Loop!(Object.new) }
+    assert_includes error.backtrace.join, "l_Fixture_Linear_twice_Loop!'"
+    assert_includes Fixture::Lydite.backtrace(error).map { it[/in '(.*)'/, 1] }, "Fixture.Linear.twice"
+  end
+
+  def test_plain_calls_nest_no_deeper_than_the_switch
+    frames = 0
+    count = TracePoint.new(:call) { frames = caller.count { it.include?("l_Fixture_Linear_twice") } if _1.method_id == :l_Fixture_Linear_twice_Loop! }
+    count.enable { Fixture.linear_twice([1] * 500) }
+    assert_equal 66, frames
+  end
+
   def test_a_result_is_not_checked_against_its_proved_condition
     lineup = Fixture::Staff::Lineup.new(ids: [1, 2])
     checks = []

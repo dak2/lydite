@@ -123,6 +123,7 @@ structure Ctx where
   self : Name
   params : Array Param
   loop : Bool
+  countsDepth : Bool := false
   inlined : Std.HashMap Nat (Array Param × FnBody)
   states : Std.HashMap Nat (Nat × Array Param)
   -- Not counted: a number never has a holder count in Ruby.
@@ -146,7 +147,9 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
     let some e := Prelude.find? n | throw s!"`{c}` was not collected"
     for h in e.helpers do need h
     return expandExternPattern e.ruby (ys.map argStr).toList
-  | some (.fdecl ..) => return s!"{methodName c}({argsStr ys})"
+  | some (.fdecl ..) =>
+    let ctx ← read
+    return s!"{methodName c}({argsStr ys}{if ctx.countsDepth && c == ctx.self then ", depth + 1" else ""})"
   | none => throw s!"`{c}` was not collected"
 
 def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
@@ -345,18 +348,49 @@ def emitLinear (ctx : Ctx) (body : FnBody) (calls : Array (VarId × FnBody)) : F
     return out ++ s!"{pad ind}end\n"
   return "    stack = []\n" ++ down ++ "    i = stack.size\n" ++ up ++ "    r\n"
 
+-- Not near the 900 levels a Fiber holds: such functions call each other, and each adds up to this many.
+def maxPlainDepth := 64
+
+-- Not more: each variable takes stack in every level, and a Fiber's stack has 16,384 slots.
+def maxPlainVars := 48
+
+def callsBack (decls : Std.HashMap Name Decl) (f : Name) (body : FnBody) : Bool := Id.run do
+  let mut todo := (calls body #[]).filter (· != f)
+  let mut seen : Std.HashSet Name := {}
+  while !todo.isEmpty do
+    let c := todo.back!
+    todo := todo.pop
+    if c == f then return true
+    unless seen.contains c do
+      seen := seen.insert c
+      if let some (.fdecl (body := b) ..) := decls.get? c then todo := calls b todo
+  return false
+
 def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
     FnM String := do
-  let header := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
+  let header (name : String) := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
   let ctx : Ctx := { decls, self := f, params := xs, loop := false, inlined := {}, states := {}, numbers := numbers decls body, ret := ([·]) }
   let (cut, calls) := (cutCalls f [] body).run #[]
   -- Not for a tree, whether one call visits all of it or picks a side: it is seldom deep, and plain calls are faster.
   if !calls.isEmpty && !calls.any (callsSelf f ·.2) && !followsTree f xs body then
-    return header ++ (← emitLinear ctx cut calls) ++ "  end\n"
+    let linear := (← emitLinear ctx cut calls) ++ "  end\n"
+    -- Not for the Lean body behind a native method: its self calls go through that method.
+    if xs.isEmpty || name != methodName f then return header name ++ linear
+    -- Not when other functions call it back: each level of a rose tree would add up to 64 frames, not one.
+    if (reads {} body).2.size > maxPlainVars || callsBack decls f body then return header name ++ linear
+    -- Not the loops alone: with YJIT a plain call is up to 2.5x faster on a short list.
+    let plain ← emitPlain { ctx with countsDepth := true }
+    -- Not lower case: a public method may be named `l_f_loop!`.
+    let deep := s!"{name}_Loop!"
+    -- Not a direct call: YJIT would compile the loops before their constants are cached, and they would stay 3x slower.
+    let switch := s!"    return public_send(:{deep}, {paramList xs}) if depth == {maxPlainDepth}\n\n"
+    return s!"  def {name}({paramList xs}, depth = 0)\n{switch}{plain}  end\n\n{header deep}{linear}"
+  return header name ++ (← emitPlain ctx) ++ "  end\n"
+where emitPlain (ctx : Ctx) : FnM String := do
   let (jps, shared) ← layout f #[body]
   let loop := shared || (!xs.isEmpty && hasSelfTailCall f body)
   let ctx := if loop then { ctx with loop, ret := fun v => [s!"return {v}"] } else ctx
-  return header ++ (← emitLoop ctx 4 (if loop then "true" else "") jps shared (emitBody · body)) ++ "  end\n"
+  emitLoop ctx 4 (if loop then "true" else "") jps shared (emitBody · body)
 
 -- Not left to the caller: the Lean code it replaces consumes its owned arguments.
 def native (m : String) (xs : Array Param) (call : String) (consumes : Bool) (guard := "") : FnM String := do
