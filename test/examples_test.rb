@@ -11,6 +11,56 @@ class ExamplesTest < Minitest::Test
 
   def test_booking_example_prints_its_expected_output = check_example("Booking")
 
+  def test_booking_schedule_agrees_with_comparing_every_pair
+    schedule, reservation, slot = load_booking.then { [_1::Schedule, _1::Reservation, _1::Slot] }
+    accepts = lambda do |items|
+      schedule.new(items:, next_id: 100).items == items
+    rescue ArgumentError
+      false
+    end
+    book = ->(id, room, start, stop) { reservation.new(id:, room:, guest: "g", slot: slot.new(start:, stop:)) }
+    random = Random.new(7)
+    seen = Hash.new(0)
+    2000.times do
+      ids = random.rand(3).zero? ? Array.new(5) { random.rand(12) } : (0..11).to_a.sample(5, random:)
+      items = ids.take(random.rand(6)).map do |id|
+        start = random.rand(-15..15)
+        book.(id, ["", "O", "Oak", "Oé"].sample(random:), start, start + random.rand(1..6))
+      end
+      apart = items.combination(2).all? do |a, b|
+        a.id != b.id && (a.room != b.room || a.slot.stop <= b.slot.start || b.slot.stop <= a.slot.start)
+      end
+      seen[apart] += 1
+      assert_equal apart, accepts.(items), items.inspect
+    end
+    assert_operator seen.values.min, :>, 300
+  end
+
+  def test_booking_loads_many_reservations_without_comparing_every_pair
+    booking = load_booking
+    # Not a time limit: CI machines vary. The name shows that the pairwise default was not picked.
+    refute_includes booking::LEAN_NAMES.values, "List.instDecidablePairwise"
+    items = Array.new(10_000) do |i|
+      booking::Reservation.new(id: i, room: "R#{i % 20}", guest: "g", slot: booking::Slot.new(start: i, stop: i + 20))
+    end.shuffle(random: Random.new(1))
+    build = ->(rows) { Fiber.new { booking::Schedule.new(items: rows, next_id: 10_000) }.resume }
+    assert_equal items, build.(items).items
+    late = items.index { _1.id == 9_999 }
+    [{ id: 0 }, { slot: booking::Slot.new(start: 9_978, stop: 9_980) }].each do |change|
+      rows = items.dup
+      rows[late] = rows[late].with(**change)
+      assert_raises(ArgumentError) { build.(rows) }
+    end
+  end
+
+  def load_booking
+    dir = File.expand_path("../examples/booking", __dir__)
+    out, status = Open3.capture2e(LYDITE, "compile", "Booking", "-o", "out", "--strict", chdir: dir)
+    assert status.success?, out
+    require File.join(dir, "out/booking")
+    Booking
+  end
+
   def check_example(mod)
     dir = File.expand_path("../examples/#{mod.downcase}", __dir__)
     out, status = Open3.capture2e(LYDITE, "compile", mod, "-o", "out", "--strict", chdir: dir)
