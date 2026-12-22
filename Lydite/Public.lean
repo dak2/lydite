@@ -1326,7 +1326,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
         s!"      {f.result.ofLean "r.f0"}\n    end\n"
   -- Not Ruby's own message: it names neither the Lean function nor the setting that helps.
   let deep := s!"  rescue ::SystemStackError\n    raise Lydite::StackOverflow, \"`{f.decl}` ran out of Ruby's stack (deep recursion or deeply nested data); " ++
-    "set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit\"\n"
+    "set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit\"\n"
   s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}{deep}  end\n"
 
 def PubStruct.path (s : PubStruct) : List String := s.ruby.splitOn "::"

@@ -1032,8 +1032,12 @@ class PublicTest < Minitest::Test
     error = assert_raises(Fixture::Lydite::StackOverflow) { Fixture.climb(1_000_000) }
     assert_kind_of StandardError, error
     assert_kind_of SystemStackError, error.cause
-    assert_equal "`Fixture.climb` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit", error.message
+    assert_equal "`Fixture.climb` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit", error.message
     out, status = Open3.capture2e({ "RUBY_THREAD_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fixture.climb(100_000)")
+    assert status.success?, out
+    assert_equal "100000\n", out
+    assert_raises(Fixture::Lydite::StackOverflow) { Fiber.new { Fixture.climb(7_000) }.resume }
+    out, status = Open3.capture2e({ "RUBY_FIBER_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fiber.new { Fixture.climb(100_000) }.resume")
     assert status.success?, out
     assert_equal "100000\n", out
     nested = Fixture::Variants::Expr::Num.new(arg0: 1)
