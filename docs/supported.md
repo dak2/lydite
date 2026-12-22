@@ -67,7 +67,7 @@ What a caller, human or agent, can rely on. `L` is the compiled module's `Lydite
 | `L::Error` | an `Except` or `EIO ε` result is an error | `<error>`: the error if it is a String, else its `inspect`; `value` is the error itself |
 | `IOError` | an `IO` result fails, or an `initialize` declaration fails | `<message>`: Lean's message for the `IO.Error` |
 | `RangeError` | two keys of a returned map, or elements of a returned set, are equal in Ruby | `map has keys that are distinct in Lean but equal in Ruby`, `set has elements that are distinct in Lean but equal in Ruby` |
-| `L::StackOverflow` | Ruby's stack runs out | `` `<function>` ran out of Ruby's stack <...>; set RUBY_THREAD_VM_STACK_SIZE (bytes) to raise the limit ``; `cause` is the `SystemStackError` |
+| `L::StackOverflow` | Ruby's stack runs out | `` `<function>` ran out of Ruby's stack <...>; set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit ``; `cause` is the `SystemStackError` |
 
 `L.backtrace(e)` gives a backtrace with Lean declaration names. Threads: see the last points of [Differences from native Lean](#differences-from-native-lean).
 
@@ -91,7 +91,7 @@ A runtime function that Lean itself defines with `@[export]` (such as the `Subst
 - Methods may be called from several Ruby threads: arguments are copied at the entry, and an `initialize` declaration or a shared `Thunk` runs once (a thunk whose function raised, say on `Timeout` or a stack overflow, raises on every later use instead of running again; one stopped by `Thread#kill` runs again). An `IO.Ref` kept in an `initialize` declaration is shared by all threads; using it from two threads at once can raise or lose updates. Ractors are not supported.
 - An Array or structure with one holder is updated in place, as in native Lean, so update loops stay linear. Every step also counts holders, which plain Ruby pays for: run with `ruby --yjit` for speed (2-4x faster on text and record code).
 - `String.toList`, `String.splitOn`, `trimAscii`, `isNat`, `isInt`, `toNat?` and `toInt?` (on a `String.Slice`), and `replace` and `contains` with a `String` or `String.Slice` pattern, run as Ruby string methods instead of Lean's character loops, and `List.reverse` as one Ruby loop, with the same results.
-- Recursion other than a self tail call uses Ruby's stack and overflows near 10,000 levels, raising `<Module>::Lydite::StackOverflow`; starting Ruby with `RUBY_THREAD_VM_STACK_SIZE=268435456` (bytes) raises that past 100,000. A chain of thunks, each forcing the previous one, overflows near 1,800.
+- Recursion other than a self tail call uses Ruby's stack and overflows near 7,000 levels, or near 900 inside a `Fiber` (as in fiber-based servers), raising `<Module>::Lydite::StackOverflow`; starting Ruby with `RUBY_THREAD_VM_STACK_SIZE=268435456` (bytes), or `RUBY_FIBER_VM_STACK_SIZE` for fibers, raises that past 100,000. A chain of thunks, each forcing the previous one, overflows near 1,800.
 
 ## Not supported yet
 
