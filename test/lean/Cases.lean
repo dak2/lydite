@@ -571,6 +571,46 @@ def singleCases : List Case :=
   ([0, 1, 0x7f800000, 0xff800000, 0x7fc00001, 0x00000001, 0x80000000].map fun (u : UInt32) =>
     ⟨``Singles.ofBits, [v u], v (Singles.ofBits u)⟩)
 
+def linearCases : List Case := [
+  ⟨``Linear.pick, [v 0, v ([(1, 2), (5, 3), (4, 4)] : List (Nat × Nat))], v (Linear.pick 0 [(1, 2), (5, 3), (4, 4)])⟩,
+  ⟨``Linear.pairUp, [v ([1, 1, 2, 3, 3, 3] : List Nat)], v (Linear.pairUp [1, 1, 2, 3, 3, 3])⟩,
+  ⟨``Linear.bushSort, [v ([3, 9, 1, 7, 5, 2] : List Nat)], v (Linear.bushSort [3, 9, 1, 7, 5, 2])⟩,
+  ⟨``Linear.twice, [v ([] : List Nat)], v (Linear.twice [])⟩,
+  ⟨``Linear.keep, [v ([] : List Nat)], v (Linear.keep [])⟩,
+  ⟨``Linear.scan, [v 0, v ([] : List Nat)], v (Linear.scan 0 [])⟩,
+  ⟨``Linear.scan, [v 3, v ([] : List Nat)], v (Linear.scan 3 [])⟩,
+  ⟨``Linear.scan, [v 10, v ([] : List Nat)], v (Linear.scan 10 [])⟩,
+  ⟨``Linear.twice, [v ([7] : List Nat)], v (Linear.twice [7])⟩,
+  ⟨``Linear.keep, [v ([7] : List Nat)], v (Linear.keep [7])⟩,
+  ⟨``Linear.scan, [v 0, v ([7] : List Nat)], v (Linear.scan 0 [7])⟩,
+  ⟨``Linear.scan, [v 3, v ([7] : List Nat)], v (Linear.scan 3 [7])⟩,
+  ⟨``Linear.scan, [v 10, v ([7] : List Nat)], v (Linear.scan 10 [7])⟩,
+  ⟨``Linear.twice, [v ([1, 2] : List Nat)], v (Linear.twice [1, 2])⟩,
+  ⟨``Linear.keep, [v ([1, 2] : List Nat)], v (Linear.keep [1, 2])⟩,
+  ⟨``Linear.scan, [v 0, v ([1, 2] : List Nat)], v (Linear.scan 0 [1, 2])⟩,
+  ⟨``Linear.scan, [v 3, v ([1, 2] : List Nat)], v (Linear.scan 3 [1, 2])⟩,
+  ⟨``Linear.scan, [v 10, v ([1, 2] : List Nat)], v (Linear.scan 10 [1, 2])⟩,
+  ⟨``Linear.twice, [v ([4, 2, 9, 7, 3, 8] : List Nat)], v (Linear.twice [4, 2, 9, 7, 3, 8])⟩,
+  ⟨``Linear.keep, [v ([4, 2, 9, 7, 3, 8] : List Nat)], v (Linear.keep [4, 2, 9, 7, 3, 8])⟩,
+  ⟨``Linear.scan, [v 0, v ([4, 2, 9, 7, 3, 8] : List Nat)], v (Linear.scan 0 [4, 2, 9, 7, 3, 8])⟩,
+  ⟨``Linear.scan, [v 3, v ([4, 2, 9, 7, 3, 8] : List Nat)], v (Linear.scan 3 [4, 2, 9, 7, 3, 8])⟩,
+  ⟨``Linear.scan, [v 10, v ([4, 2, 9, 7, 3, 8] : List Nat)], v (Linear.scan 10 [4, 2, 9, 7, 3, 8])⟩,
+  ⟨``Linear.twice, [v ([2, 4, 6, huge] : List Nat)], v (Linear.twice [2, 4, 6, huge])⟩,
+  ⟨``Linear.keep, [v ([2, 4, 6, huge] : List Nat)], v (Linear.keep [2, 4, 6, huge])⟩,
+  ⟨``Linear.scan, [v 0, v ([2, 4, 6, huge] : List Nat)], v (Linear.scan 0 [2, 4, 6, huge])⟩,
+  ⟨``Linear.scan, [v 3, v ([2, 4, 6, huge] : List Nat)], v (Linear.scan 3 [2, 4, 6, huge])⟩,
+  ⟨``Linear.scan, [v 10, v ([2, 4, 6, huge] : List Nat)], v (Linear.scan 10 [2, 4, 6, huge])⟩,
+  ⟨``Linear.merge, [v ([] : List Nat), v ([1] : List Nat)], v (Linear.merge [] [1])⟩,
+  ⟨``Linear.merge, [v ([1, 3, 5] : List Nat), v ([2, 4, 6, 8] : List Nat)], v (Linear.merge [1, 3, 5] [2, 4, 6, 8])⟩,
+  ⟨``Linear.merge, [v ([1, 1, 2] : List Nat), v ([1, 2, 2] : List Nat)], v (Linear.merge [1, 1, 2] [1, 2, 2])⟩,
+  ⟨``Linear.merge, [v ([5] : List Nat), v ([] : List Nat)], v (Linear.merge [5] [])⟩,
+  ⟨``Linear.tally, [v 0], v (Linear.tally 0)⟩,
+  ⟨``Linear.tally, [v 1], v (Linear.tally 1)⟩,
+  ⟨``Linear.tally, [v 2], v (Linear.tally 2)⟩,
+  ⟨``Linear.tally, [v 9], v (Linear.tally 9)⟩,
+  ⟨``Linear.tally, [v 200], v (Linear.tally 200)⟩
+]
+
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
   ⟨``Maps.squares, [v ([] : List Nat)], v (Maps.squares ([] : List Nat))⟩,
@@ -1374,7 +1414,7 @@ def publicRoots : List Name :=
    ``Variants.firstQuit, ``Variants.Log.area, ``Variants.Rose.labels, ``Variants.Rose.leaf, ``Variants.Wrap.bump,
    ``Errors.parse, ``Errors.checked, ``Errors.half, ``Errors.sumAll, ``Errors.flag, ``Errors.nested, ``Errors.badError,
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
-   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Staff.Lineup.push, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost,
+   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Staff.Lineup.push, ``Staff.Rung.up, ``ackermann, ``Linear.halve, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Fins.at_, ``Fins.item, ``Fins.window, ``Fins.positive, ``Fins.same,
    ``BitVecs.bump, ``BitVecs.wide, ``BitVecs.empty,
@@ -1403,7 +1443,7 @@ def publicRoots : List Name :=
    ``Fixture.pay, ``Fixture.settle, ``Docs.distance, ``Docs.goal, ``Docs.metres, ``Docs.label, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
+  let cases := cases ++ textCases ++ ownedCases ++ linearCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
   let seed := (← IO.getEnv "LYDITE_SEED").bind String.toNat? |>.getD 1
   let count := (← IO.getEnv "LYDITE_RANDOM").bind String.toNat? |>.getD 400
   let cases := cases ++ randomCases seed count

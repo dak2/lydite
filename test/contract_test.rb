@@ -19,7 +19,7 @@ class ContractTest < Minitest::Test
     ["L::Error", [-> { Fixture.errors_parse("4x") }]],
     ["IOError", [-> { Fixture.effects_checked(0) }]],
     ["RangeError", [-> { Fixture.hashes_zeros(1) }]],
-    ["L::StackOverflow", [-> { Fixture.climb(1_000_000) }]]
+    ["L::StackOverflow", [-> { Fixture.ackermann(1, 1_000_000) }]]
   ].freeze
 
   def table
