@@ -1,0 +1,8 @@
+name = "booking"
+defaultTargets = ["Booking"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "Booking"

@@ -73,7 +73,7 @@ lake build   # the compiler is .lake/build/bin/lydite; put it on your PATH
    Shop::Item.new(name: "tea", price: -1, qty: 1) # ArgumentError: price must be a non-negative Integer (Nat), got -1
    ```
 
-A fuller example module, with its Ruby caller, is in [examples/shop](examples/shop).
+A fuller example module, with its Ruby caller, is in [examples/shop](examples/shop). [examples/booking](examples/booking) is a small app whose Lean side proves that no two reservations clash.
 
 ## What becomes a method
 
