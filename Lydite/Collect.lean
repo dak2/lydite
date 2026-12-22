@@ -7,16 +7,6 @@ open Lean IR
 
 namespace Lydite
 
-partial def calleesOf : FnBody → Array Name → Array Name
-  | .vdecl _ _ e b, acc =>
-    let acc := match e with
-      | .fap c .. | .pap c .. => acc.push c
-      | _ => acc
-    calleesOf b acc
-  | .jdecl _ _ v b, acc => calleesOf b (calleesOf v acc)
-  | .case _ _ _ alts, acc => alts.foldl (fun acc alt => calleesOf alt.body acc) acc
-  | b, acc => if b.isTerminal then acc else calleesOf b.body acc
-
 def externName (f : Name) (ext : ExternAttrData) : String :=
   match getExternEntryFor ext `c with
   | some (.standard _ n) => n
@@ -40,12 +30,10 @@ def viaExport (env : Environment) (exports : Std.HashMap String Name) : Decl →
     -- Not a call across differing borrow flags: the caller would skip an `inc` the callee's `dec` relies on.
     guard (xs.size == ys.size && (xs.zip ys).all fun (p, q) => p.borrow == q.borrow)
     let r : VarId := ⟨xs.foldl (fun m p => max m (p.x.idx + 1)) 0⟩
-    let ys := xs.map (Arg.var ·.x)
-    -- Not `.fap g ys` alone: Lean 4.38 adds the module that declares `g`, which nothing here reads.
-    return .fdecl f xs ty (.vdecl r ty (by first | exact .fap g ys | exact .fap g ys .anonymous) (.ret (.var r))) { maxJp := 0, maxVar := r.idx }
+    return .fdecl f xs ty (.vdecl r ty (mkFap g (xs.map (.var ·.x))) (.ret (.var r))) { maxJp := 0, maxVar := r.idx }
   | _ => none
 
-def collect (env : Environment) (roots : Array Name) (keys : NameMap Lean.Expr := {}) :
+def collect (env : Environment) (roots : Array Name) (refs : SpecRefs) :
     Except String (Array Decl × NameMap SpecCall) := do
   let mut seen : NameSet := {}
   let mut out : Array Decl := #[]
@@ -63,14 +51,14 @@ def collect (env : Environment) (roots : Array Name) (keys : NameMap Lean.Expr :
         | throw s!"no IR for `{n}`: is it a computable def in a built module?"
       let d := (viaExport env exports d).getD d
       out := out.push d
-      if let some c := specCall env keys n then
+      if let some c := specCall env refs n then
         specs := specs.insert n c
         continue
       -- Not following the IR body: Lean sets the value from the init function and leaves the body unreachable.
       if let some i := getInitFnNameFor? env n then
         todo := i :: ``IO.Error.toString :: todo
       else if let .fdecl (body := b) .. := d then
-        todo := (calleesOf b #[]).toList ++ todo
+        todo := (calls b #[]).toList ++ todo
   return (out, specs)
 
 end Lydite
