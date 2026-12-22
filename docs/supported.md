@@ -71,7 +71,7 @@ What a caller, human or agent, can rely on. `L` is the compiled module's `Lydite
 
 `L.backtrace(e)` gives a backtrace with Lean declaration names. Threads: see the last points of [Differences from native Lean](#differences-from-native-lean).
 
-**`--json`.** Check `ok` first; a failed run may still list `exports`. Each export's `method` is the Ruby call, `params` are positional in order, `optional` means it can be left out, and types are written as in the `.rbs` file. `raises` lists only what the result type raises (`IOError`, `L::Error`), and `error_value` is the type of `L::Error#value` for that method; any method may still raise `ArgumentError`, `IndexError`, `L::Panic` or `L::StackOverflow` as above. A `skipped` entry has a `source` when Lean knows where the definition is.
+**`--json`.** Check `ok` first; a failed run may still list `exports`. Each export's `method` is the Ruby call, `params` are positional in order, `optional` means it can be left out, and types are written as in the `.rbs` file. `raises` lists only what the result type raises (`IOError`, `L::Error`), and `error_value` is the type of `L::Error#value` for that method; any method may still raise `ArgumentError`, `IndexError`, `L::Panic` or `L::StackOverflow` as above. When `--verify` finds files missing or out of date, `stale` lists them. A `skipped` entry has a `source` when Lean knows where the definition is.
 
 ## Inside functions
 

@@ -514,6 +514,30 @@ class CompileTest < Minitest::Test
     end
   end
 
+  def test_verify_fails_when_the_generated_files_are_out_of_date
+    Dir.mktmpdir do |dir|
+      run = ->(*flags) { Open3.capture3(LYDITE, "compile", "Fixture.Whole", *flags, "-o", dir, chdir: FIXTURE_DIR) }
+      rb, rbs = %w[rb rbs].map { File.join(dir, "fixture/whole.#{_1}") }
+      _, err, status = run.("--verify")
+      assert_equal 1, status.exitstatus
+      assert_match "lydite: out of date: #{rb}, #{rbs}; compile again without --verify\n", err
+      assert_empty Dir.children(dir)
+      run.()
+      out, err, status = run.("--verify")
+      assert_equal [0, "#{rb} and #{rbs} are up to date\n"], [status.exitstatus, out]
+      assert_match "warning: `Fixture.Whole.twice` gets no public method", err
+      assert_nil JSON.parse(run.("--verify", "--json")[0])["stale"]
+      File.write(rbs, "\xFF")
+      out, _, status = run.("--verify", "--json")
+      assert_equal [1, false, [rbs]], [status.exitstatus, *JSON.parse(out).values_at("ok", "stale")]
+      assert_equal "\xFF", File.read(rbs)
+      File.delete(rbs)
+      Dir.mkdir(rbs)
+      assert_match "cannot read #{rbs}: ", run.("--verify")[1]
+      assert_equal 2, run.("--verify", "--check")[2].exitstatus
+    end
+  end
+
   def test_json_report_is_alone_on_stdout_when_an_initializer_writes_there
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "lakefile.toml"), "name = \"loud\"\n\n[[lean_lib]]\nname = \"Loud\"\n\n[[lean_lib]]\nname = \"Quits\"\n")

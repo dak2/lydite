@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> [<decl>... | --with <Module>...] [-o DIR] [--strict] [--json] [--check]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>... | --with <Module>...] [-o DIR] [--strict] [--json] [--check | --verify]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -51,12 +51,13 @@ def Lydite.PubFn.json (f : Lydite.PubFn) (mod : Name) : Json :=
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
-    (methods : Array (Name × Json)) (skipped : Array Lydite.Skip) (error : Option String := none) : IO Unit :=
+    (methods : Array (Name × Json)) (skipped : Array Lydite.Skip) (error : Option String := none) (stale : List System.FilePath := []) : IO Unit :=
   out.putStrLn <| Json.compress <| Json.mkObj <|
     [("ok", toJson ok), ("module", toJson mod), ("files", toJson (files.map (·.toString))),
      ("methods", toJson methods.size),
      ("exports", Json.arr (methods.map (·.2))),
      ("skipped", Json.arr (skipped.map (·.json)))] ++
+    (if stale.isEmpty then [] else [("stale", toJson (stale.map (·.toString)))]) ++
     (error.map fun e => [("error", Json.str e)]).getD []
 
 -- Not a fixed name: a file or symlink already there would be written through; `.writeNew` refuses it.
@@ -111,11 +112,21 @@ def publish (files : List (System.FilePath × String)) : IO (Option String) := d
   remove ((← saved.get).map (·.2))
   return none
 
+-- Not the `ir:` hash in the header: it misses hand edits, a changed signature or another Lydite version.
+def outdated (files : List (System.FilePath × String)) : IO (List System.FilePath) := do
+  let changed ← files.filterM fun (path, text) => do
+    try return (← IO.FS.readBinFile path) != text.toUTF8 catch
+      | .noFileOrDirectory .. => return true
+      -- Not `e` alone: reading a directory gives an error without its path.
+      | e => throw <| .userError s!"cannot read {path}: {e}"
+  return changed.map (·.1)
+
 -- Not stdout for the report: under `--json` it goes to a file that the parent `lydite` prints.
 -- Not one file per module: a type two modules share (`Common.Money`) must be one Ruby class to pass between
 -- them, so `with` modules join `mod`'s file and namespace (`Shipping.quote` → `Billing.shipping_quote`).
 unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false)
-    (json : Option IO.FS.Stream := none) (check := false) (with_ : Array Name := #[]) : IO UInt32 := do
+    (json : Option IO.FS.Stream := none) (check := false) (verify := false)
+    (with_ : Array Name := #[]) : IO UInt32 := do
   let mods := with_.foldl (fun ms m => if ms.contains m then ms else ms.push m) #[mod]
   let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[]) : IO UInt32 := do
     if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
@@ -201,6 +212,15 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
       warn
       return 0
     let sig := file.withExtension "rbs"
+    if verify then
+      let stale ← try outdated [(file, src), (sig, rbs)] catch e => return ← fatal (toString e) [] methods missing
+      let error := if stale.isEmpty then none
+        else some s!"out of date: {", ".intercalate (stale.map toString)}; compile again without --verify"
+      if let some out := json then report out mod.toString stale.isEmpty [] methods missing error stale
+      else if let some e := error then IO.eprintln s!"lydite: {e}"
+      else IO.println s!"{file} and {sig} are up to date"
+      if json.isNone then warn
+      return if stale.isEmpty then 0 else 1
     -- Not writing in place: a failure on the second file would leave new Ruby beside stale signatures.
     if let some e ← publish [(file, src), (sig, rbs)] then return ← fatal e [] methods missing
     if let some out := json then report out mod.toString true [file, sig] methods missing; return 0
@@ -213,7 +233,8 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
   let strict := argv.contains "--strict"
   let json := argv.contains "--json"
   let check := argv.contains "--check"
-  let flags := ["--strict", "--json", "--check"]
+  let verify := argv.contains "--verify"
+  let flags := ["--strict", "--json", "--check", "--verify"]
   -- Not dropping the flags first: `--with --strict Shipping` would take `Shipping` as its module,
   -- and `-o --stict` would write into a directory named after the typo.
   let rec parse : List String → Option (List String × Option String × List String)
@@ -238,7 +259,9 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
   let outDir : System.FilePath := outDir.getD "lydite_out"
   -- Not names with `--with`: which module each name's method would come from is left for later.
   if !with_.isEmpty && !roots.isEmpty then return ← bad mod
-  let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json check
+  -- Not letting one win: `--check` ignores the files that `--verify` is about.
+  if check && verify then return ← bad mod
+  let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json check verify
     (with_.toArray.map String.toName)
   unless json do return ← run none
   if let some path := reportTo then
