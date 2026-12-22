@@ -27,6 +27,78 @@ structure Reservation where
 
 def Reservation.clashes (a b : Reservation) : Bool := a.room == b.room && a.slot.overlaps b.slot
 
+private def Reservation.startsBefore (a b : Reservation) : Bool :=
+  a.room < b.room || (a.room == b.room && a.slot.start ≤ b.slot.start)
+
+private def Reservation.endsBefore (a b : Reservation) : Bool :=
+  a.room < b.room || (a.room == b.room && a.slot.stop ≤ b.slot.start)
+
+private def neighbors {α : Type} (r : α → α → Bool) : List α → Bool
+  | a :: b :: rest => r a b && neighbors r (b :: rest)
+  | _ => true
+
+private def allApart (items : List Reservation) : Bool :=
+  neighbors (·.id < ·.id) (items.mergeSort (·.id ≤ ·.id)) &&
+  neighbors Reservation.endsBefore (items.mergeSort Reservation.startsBefore)
+
+theorem neighbors_iff {α : Type} {r : α → α → Bool} (trans : ∀ a b c, r a b → r b c → r a c) :
+    ∀ xs : List α, neighbors r xs ↔ xs.Pairwise (r · ·)
+  | [] | [_] => by simp [neighbors]
+  | a :: b :: rest => by
+    rw [neighbors, Bool.and_eq_true, neighbors_iff trans (b :: rest), List.pairwise_cons (a := a)]
+    refine ⟨fun ⟨ab, bs⟩ => ⟨fun c hc => ?_, bs⟩, fun ⟨as, bs⟩ => ⟨as b (.head _), bs⟩⟩
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact ab
+    · exact trans a b c ab ((List.pairwise_cons.mp bs).1 c hc)
+
+theorem sorted_neighbors_iff {α : Type} {order adjacent : α → α → Bool} {everyPair : α → α → Prop}
+    (total : ∀ a b, order a b || order b a) (order_trans : ∀ a b c, order a b → order b c → order a c)
+    (adjacent_trans : ∀ a b c, adjacent a b → adjacent b c → adjacent a c)
+    (symm : ∀ {a b}, everyPair a b → everyPair b a)
+    (adjacent_iff : ∀ {a b}, order a b → (adjacent a b ↔ everyPair a b)) (xs : List α) :
+    neighbors adjacent (xs.mergeSort order) ↔ xs.Pairwise everyPair := by
+  have sorted := List.pairwise_mergeSort order_trans total xs
+  rw [neighbors_iff adjacent_trans, ← (List.mergeSort_perm xs order).pairwise_iff symm]
+  exact ⟨fun h => (sorted.and h).imp fun ⟨ab, h⟩ => (adjacent_iff ab).mp h,
+    fun h => (sorted.and h).imp fun ⟨ab, h⟩ => (adjacent_iff ab).mpr h⟩
+
+theorem allApart_iff (items : List Reservation) :
+    allApart items ↔ items.Pairwise (fun a b => a.id ≠ b.id ∧ a.clashes b = false) := by
+  rw [allApart, Bool.and_eq_true, List.pairwise_and_iff]
+  refine and_congr (sorted_neighbors_iff ?_ ?_ ?_ Ne.symm ?_ items) (sorted_neighbors_iff ?_ ?_ ?_ ?_ ?_ items)
+  case refine_1 | refine_2 | refine_3 | refine_4 => simp; omega
+  all_goals simp only [Reservation.startsBefore, Reservation.endsBefore, Reservation.clashes, Slot.overlaps, Bool.or_eq_true,
+    Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.and_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]
+  · intro a b
+    rcases Std.lt_trichotomy a.room b.room with h | h | h
+    · exact .inl (.inl h)
+    · exact (Int.le_total a.slot.start b.slot.start).imp (.inr ⟨h, ·⟩) (.inr ⟨h.symm, ·⟩)
+    · exact .inr (.inl h)
+  · rintro a b c (ab | ⟨ab, h⟩) (bc | ⟨bc, k⟩)
+    · exact .inl (Std.lt_trans ab bc)
+    · exact .inl (bc ▸ ab)
+    · exact .inl (ab ▸ bc)
+    · exact .inr ⟨ab.trans bc, by omega⟩
+  · rintro a b c (ab | ⟨ab, h⟩) (bc | ⟨bc, k⟩)
+    · exact .inl (Std.lt_trans ab bc)
+    · exact .inl (bc ▸ ab)
+    · exact .inl (ab ▸ bc)
+    · have := b.slot.valid
+      exact .inr ⟨ab.trans bc, by omega⟩
+  · rintro a b (h | h)
+    · exact .inl (Ne.symm h)
+    · exact .inr h.symm
+  · rintro a b (h | ⟨h, k⟩)
+    · simp [h, Std.ne_of_lt h]
+    · have := a.slot.valid; have := b.slot.valid
+      simp [h, Std.lt_irrefl]
+      omega
+
+-- Not the default instance, which compares every pair: `Schedule.new` runs this in Ruby.
+instance (priority := high) decidableApart (items : List Reservation) :
+    Decidable (items.Pairwise (fun a b => a.id ≠ b.id ∧ a.clashes b = false)) :=
+  decidable_of_iff _ (allApart_iff items)
+
 -- Not a plain list with a theorem about `reserve`: the proof fields also cover a schedule Ruby builds.
 structure Schedule where
   items : List Reservation
