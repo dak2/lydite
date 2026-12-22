@@ -67,7 +67,7 @@ What a caller, human or agent, can rely on. `L` is the compiled module's `Lydite
 | `L::Error` | an `Except` or `EIO ε` result is an error | `<error>`: the error if it is a String, else its `inspect`; `value` is the error itself |
 | `IOError` | an `IO` result fails, or an `initialize` declaration fails | `<message>`: Lean's message for the `IO.Error` |
 | `RangeError` | two keys of a returned map, or elements of a returned set, are equal in Ruby | `map has keys that are distinct in Lean but equal in Ruby`, `set has elements that are distinct in Lean but equal in Ruby` |
-| `L::StackOverflow` | Ruby's stack runs out | `` `<function>` ran out of Ruby's stack <...>; set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit ``; `cause` is the `SystemStackError` |
+| `L::StackOverflow` | Ruby's stack runs out, in a method or in the `new` of a type with a condition (named as `` `<Type>.new` ``) | `` `<function>` ran out of Ruby's stack <...>; set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit ``; `cause` is the `SystemStackError` |
 
 `L.backtrace(e)` gives a backtrace with Lean declaration names. Threads: see the last points of [Differences from native Lean](#differences-from-native-lean).
 

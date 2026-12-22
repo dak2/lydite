@@ -1214,6 +1214,11 @@ def PubField.parentNew (f : PubField) (v : String) : String :=
   let r := match f.ty with | .struct r => r | _ => ""
   s!"{r}.new({", ".intercalate (f.inherited.map fun g => s!"{g.name}: {v}{g.name}").toList})"
 
+-- Not Ruby's own message: it names neither what ran nor the setting that helps.
+def stackRescue (error what ind : String) : String :=
+  s!"{ind}rescue ::SystemStackError\n{ind}  raise {error}, \"{what} ran out of Ruby's stack (deep recursion or deeply nested data); " ++
+    "set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit\"\n"
+
 def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let r := s.ruby
   let id := s.ident
@@ -1253,7 +1258,11 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     for f in s.fields.filter (·.inherited.isEmpty) do
       let copy := f.ty.frozen f.name
       if copy != f.name then out := out ++ s!"      {f.name} = {copy}\n"
-    out := out ++ "      super\n    end\n  end\n"
+    out := out ++ "      super\n"
+    -- Not only in the module's methods: a condition is compiled Lean and may recurse as deep as the data.
+    if !s.conditions.isEmpty || s.fields.any (·.ty.hasCondition) then
+      out := out ++ stackRescue s!"::{rubyPath mod}::Lydite::StackOverflow" s!"`{r}.new`" "    "
+    out := out ++ "    end\n  end\n"
   let read (f : PubField) : String := match f.slot with
     | .obj i => if s.trivial then "c" else fieldOf "c" i
     | .scalar k => s!"c.scalars[{k}]"
@@ -1324,9 +1333,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
       -- Not a local variable: it could take the name of a parameter.
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 0\n\n" ++
         s!"      {f.result.ofLean "r.f0"}\n    end\n"
-  -- Not Ruby's own message: it names neither the Lean function nor the setting that helps.
-  let deep := s!"  rescue ::SystemStackError\n    raise Lydite::StackOverflow, \"`{f.decl}` ran out of Ruby's stack (deep recursion or deeply nested data); " ++
-    "set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit\"\n"
+  let deep := stackRescue "Lydite::StackOverflow" s!"`{f.decl}`" "  "
   s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}{deep}  end\n"
 
 def PubStruct.path (s : PubStruct) : List String := s.ruby.splitOn "::"
