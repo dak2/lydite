@@ -1031,6 +1031,13 @@ structure Bounded extends Positive where
   cap : Nat
   within : n ≤ cap
 
+structure Lineup where
+  ids : List Nat
+  distinct : ids.Pairwise (· ≠ ·)
+
+def Lineup.push (l : Lineup) (x : Nat) : Lineup :=
+  if h : ∀ y ∈ l.ids, x ≠ y then ⟨x :: l.ids, .cons h l.distinct⟩ else l
+
 def Employee.raise (e : Employee) (pct : Nat) : Employee := { e with salary := e.salary * (100 + pct) / 100 }
 def Employee.promote (e : Employee) : Manager := { e with reports := [e.name], level := 2 }
 def Manager.demote (m : Manager) : Employee := m.toEmployee

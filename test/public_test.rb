@@ -1018,6 +1018,15 @@ class PublicTest < Minitest::Test
     $stdout = stdout if stdout
   end
 
+  def test_a_condition_too_deep_for_the_stack_raises_stack_overflow
+    lineup = Fixture::Staff::Lineup
+    assert_equal lineup.new(ids: [3, 1, 2]), Fixture.staff_lineup_push(lineup.new(ids: [1, 2]), 3)
+    assert_raises(ArgumentError) { lineup.new(ids: [1, 1]) }
+    error = Fiber.new { assert_raises(Fixture::Lydite::StackOverflow) { lineup.new(ids: Array.new(2_000) { _1 }) } }.resume
+    assert_match "`Staff::Lineup.new` ran out of Ruby's stack", error.message
+    assert_kind_of SystemStackError, error.cause
+  end
+
   def test_structures_named_like_ruby_classes_do_not_hide_them
     f = Fixture
     args = [f::Encoding.new(bits: 8), f::Process.new(pid: 1, name: "a"), f::Data.new(bytes: "xy".b), f::Math::Add.new(a: 2, b: 3),
