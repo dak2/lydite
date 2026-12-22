@@ -173,8 +173,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     let located ← try (unusable.mapM Lydite.Skip.locate).toIO' ctx { env } catch _ => pure unusable
     report out mod.toString false [] #[] located s!"{unusable.size} of the named definitions cannot be compiled"
     return 1
-  let keys ← Lydite.specKeys env
-  let accept env names := discard <| Lydite.collect env names keys >>= (Lydite.checkExterns ·.1)
+  let refs ← (Lydite.specRefs roots).toIO' ctx { env }
+  let accept env names := discard <| Lydite.collect env names refs >>= (Lydite.checkExterns ·.1)
   -- Not `normalize`: it keeps symlinks, and a string prefix also matches a sibling like `lib/lean-extra`.
   let canonical (p : System.FilePath) : IO (List String) := do
     return (← try IO.FS.realPath p catch _ => pure p.normalize).components
@@ -187,7 +187,7 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   if whole then roots := api.fns.map (·.decl)
   let methods := api.fns.map fun f => (f.decl, f.json mod)
   let result := do
-    let (decls, specs) ← Lydite.collect env (roots ++ api.roots) keys
+    let (decls, specs) ← Lydite.collect env (roots ++ api.roots) refs
     let src ← Lydite.emitModule mod roots decls api (Lean.getInitFnNameFor? env) specs
       -- Not `env.contains` alone: an `implemented_by` target such as `Lean.Name.str._override` is generated too.
       fun n => env.contains n && Compiler.getImplementedBy? env n.getPrefix != some n
