@@ -83,6 +83,7 @@ Without names, each definition written in the module becomes a snake_case method
 | --- | --- |
 | `Nat`, `Int`, `UInt8`..`UInt64`, `Int8`..`Int64`, `Fin n`, `BitVec n` | `Integer`, range-checked |
 | `Float`, `Float32`, `Bool`, `String`, `Char`, `Unit` | `Float`, `true`/`false`, `String`, one-character `String`, `nil` |
+| `Rat` | `Rational` (`1/10r`) |
 | `ByteArray` | binary `String` |
 | `List α`, `Array α`, `Vector α n` | `Array`, copied on the way in and out (a `Vector` size-checked) |
 | `Std.HashMap α β`, `Std.TreeMap α β` | `Hash`, copied on the way in and out |

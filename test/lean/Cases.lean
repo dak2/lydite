@@ -27,6 +27,8 @@ def jsonText (s : String) : String :=
 instance : Observe String := ⟨jsonStr "string", jsonText⟩
 instance : Observe Char := ⟨jsonStr "nat", fun c => toString c.toNat⟩
 instance : Observe Float := ⟨jsonStr "float", fun a => toString a.toBits⟩
+instance : Observe Rat := ⟨"{\"name\":\"\",\"ind\":[[\"mk\",[\"int\",\"nat\"]]]}",
+  fun q => s!"\{\"ctor\":\"mk\",\"fields\":[{q.num},{q.den}]}"⟩
 instance : Observe Bool := ⟨jsonStr "bool", fun b => if b then "true" else "false"⟩
 
 -- Not covering scalar constructor fields (Bool, UInt*): the Ruby decoder reads object fields only.
@@ -610,6 +612,15 @@ def linearCases : List Case := [
   ⟨``Linear.tally, [v 9], v (Linear.tally 9)⟩,
   ⟨``Linear.tally, [v 200], v (Linear.tally 200)⟩
 ]
+
+def ratSamples : List Rat := [0, 1 / 3, -5 / 6, -7 / 2, 4, -3, 12345678901234567890123 / 98765432109876543210]
+
+def ratCases : List Case :=
+  [((6 : Int), 4), (-6, 4), (5, 0), (0, 7)].map (fun (n, d) => ⟨``Ratios.reduced, [v n, v d], v (Ratios.reduced n d)⟩) ++
+  ratSamples.flatMap fun a =>
+    [⟨``Ratios.parts, [v a], v (Ratios.parts a)⟩, ⟨``Ratios.text, [v a], v (Ratios.text a)⟩] ++
+    ratSamples.flatMap fun b =>
+      [⟨``Ratios.arith, [v a, v b], v (Ratios.arith a b)⟩, ⟨``Ratios.compare, [v a, v b], v (Ratios.compare a b)⟩]
 
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
@@ -1414,7 +1425,7 @@ def publicRoots : List Name :=
    ``Variants.firstQuit, ``Variants.Log.area, ``Variants.Rose.labels, ``Variants.Rose.leaf, ``Variants.Wrap.bump,
    ``Errors.parse, ``Errors.checked, ``Errors.half, ``Errors.sumAll, ``Errors.flag, ``Errors.nested, ``Errors.badError,
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
-   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Staff.Lineup.push, ``Staff.Rung.up, ``ackermann, ``Linear.halve, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost,
+   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Staff.Lineup.push, ``Staff.Rung.up, ``ackermann, ``Linear.halve, ``rationalAdd, ``Ratios.tax, ``Ratios.shift, ``Ratios.huge, ``Ratios.slow, ``Ratios.positive, ``Ratios.twice, ``Ratios.total, ``Ratios.tally, ``Ratios.Item.total, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Fins.at_, ``Fins.item, ``Fins.window, ``Fins.positive, ``Fins.same,
    ``BitVecs.bump, ``BitVecs.wide, ``BitVecs.empty,
@@ -1443,7 +1454,7 @@ def publicRoots : List Name :=
    ``Fixture.pay, ``Fixture.settle, ``Docs.distance, ``Docs.goal, ``Docs.metres, ``Docs.label, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ linearCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
+  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ linearCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
   let seed := (← IO.getEnv "LYDITE_SEED").bind String.toNat? |>.getD 1
   let count := (← IO.getEnv "LYDITE_RANDOM").bind String.toNat? |>.getD 400
   let cases := cases ++ randomCases seed count

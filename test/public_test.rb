@@ -157,6 +157,38 @@ class PublicTest < Minitest::Test
     assert_equal ["ab", "c"], rows
   end
 
+  def test_rat_is_a_ruby_rational
+    f = Fixture
+    assert_equal [1999 * 11 / 10, 1999 * 108 / 100], [f.ratios_tax(1999), f.ratios_tax(1999, 8/100r)]
+    assert_equal [5/2r, 4r], [f.ratios_shift, f.ratios_shift(9/2r)]
+    assert_equal [3/2r, -3/2r, 0r], [f.ratios_reduced(6, 4), f.ratios_reduced(-6, 4), f.ratios_reduced(1, 0)]
+    assert_instance_of Rational, f.ratios_shift(1r, 1r)
+    assert_equal [1/2r, nil], [f.ratios_twice(1/4r), f.ratios_twice(nil)]
+    assert_equal 5/6r, f.ratios_total([1/2r, 1/3r])
+    assert_equal({ 1/2r => 2, 1r => 1 }, f.ratios_tally([1/2r, 1r, 2/4r]))
+    assert_equal 110r, f.ratios_item_total(f::Ratios::Item.new(price: 100))
+    assert_equal [f::Rational.new(whole: 3), 5/2r], f.rational_add(f::Rational.new(whole: 2), 1/2r)
+    assert_equal "a must satisfy 0 < r, got (-1/1)", assert_raises(ArgumentError) { f.ratios_positive(-1r) }.message
+    [1, 0.5, "1/2", nil].each { |x| assert_equal "a must be a Rational (Rat), got #{x.inspect}", assert_raises(ArgumentError) { f.ratios_parts(x) }.message }
+    assert_raises(ArgumentError) { f::Ratios::Item.new(price: 100, rate: 1) }
+    # Not optional: these defaults are too large or too slow to work out.
+    assert_equal [2, 1], [f.instance_method(:ratios_huge).arity, f.instance_method(:ratios_slow).arity]
+    rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
+    assert_match "def self.ratios_tax: (Integer yen, ?::Rational rate) -> Integer", rbs
+  end
+
+  def test_rat_arithmetic_matches_ruby
+    r = Random.new(1)
+    pick = -> { Rational(r.rand(-40..40), r.rand(1..12)) }
+    500.times do
+      a, b = pick.(), pick.()
+      inv = ->(x) { x.zero? ? 0r : 1 / x }
+      assert_equal [a + b, a - b, a * b, a * inv.(b), -a, inv.(a), a**3, inv.(a)**2, a.abs, [a, b].min, [a, b].max], Fixture.ratios_arith(a, b)
+      assert_equal [a < b, a <= b, a == b], Fixture.ratios_compare(a, b)
+      assert_equal [a.numerator, a.denominator, a.floor, a.ceil], Fixture.ratios_parts(a)
+    end
+  end
+
   def test_float_array_is_an_array_of_floats
     assert_equal [0.0, 1.0, 2.0], Fixture.floats_packed_of(3)
     assert_equal 4.5, Fixture.floats_packed_sum([1.5, 3.0])
