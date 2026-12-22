@@ -1,0 +1,31 @@
+name: Next Lean
+
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Lean, release candidates included
+        run: |
+          tag=$(git -c versionsort.suffix=-rc ls-remote --refs --tags --sort=-v:refname https://github.com/leanprover/lean4 'v[0-9]*' | head -n 1 | sed 's|.*/||')
+          test -n "$tag"
+          git ls-files '*lean-toolchain' | while read -r file; do echo "leanprover/lean4:$tag" > "$file"; done
+          echo "Lean $tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - run: lake build
+      - run: bundle exec rake
