@@ -1,0 +1,5 @@
+refused: Ben has Oak
+refused: Slot must satisfy start < stop
+openings: 09:00-10:00, 12:30-18:00
+Oak 11:00-12:30 Ben
+corrupt file: Schedule must satisfy List.Pairwise (fun a b => a.id ≠ b.id ∧ a.clashes b = false) items

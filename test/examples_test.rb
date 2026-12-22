@@ -7,9 +7,13 @@ require "tmpdir"
 require "fileutils"
 
 class ExamplesTest < Minitest::Test
-  def test_shop_example_prints_its_expected_output
-    dir = File.expand_path("../examples/shop", __dir__)
-    out, status = Open3.capture2e(LYDITE, "compile", "Shop", "-o", "out", "--strict", chdir: dir)
+  def test_shop_example_prints_its_expected_output = check_example("Shop")
+
+  def test_booking_example_prints_its_expected_output = check_example("Booking")
+
+  def check_example(mod)
+    dir = File.expand_path("../examples/#{mod.downcase}", __dir__)
+    out, status = Open3.capture2e(LYDITE, "compile", mod, "-o", "out", "--strict", chdir: dir)
     assert status.success?, out
     out, err, status = Open3.capture3(RbConfig.ruby, "app.rb", chdir: dir)
     assert status.success?, err
