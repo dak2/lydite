@@ -321,7 +321,12 @@ def fileExterns : List Extern :=
     platform "linux" "linux",
     ext "lean_system_platform_emscripten" "0" ]
 
+def parseNat : String :=
+  "Lydite.slice_text(#1).then { |t| Lydite::NAT.match?(t) ? Lydite::Ctor1.new(1, t.delete(\"_\").to_i) : 0 }"
+
 def externs : List Extern := [
+  -- Not only the intrinsic `String.Slice.toNat?`: Lean 4.38 makes that function an extern.
+  ext "lean_string_slice_to_nat" parseNat [.sliceText, .ctor],
   ext "lean_nat_add" "#1 + #2",
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
   ext "lean_nat_mul" "#1 * #2",
@@ -330,6 +335,10 @@ def externs : List Extern := [
   ext "lean_nat_pow" "#1**#2",
   ext "lean_nat_gcd" "#1.gcd(#2)",
   ext "lean_nat_log2" "#1.zero? ? 0 : #1.bit_length - 1",
+  ext "lean_decode_decimal_lit" "#1.match?(/\\A[0-9_]*\\z/) ? Lydite::Ctor1.new(1, #1.delete(\"_\").to_i) : 0" [.ctor],
+  ext "lean_nat_powmod" "#3.zero? ? #1**#2 : #1.pow(#2, #3)",
+  ext "lean_nat_trailing_zeros" "#1.zero? ? 0 : (#1 & -#1).bit_length - 1",
+  ext "lean_int_trailing_zeros" "#1.zero? ? 0 : (#1 & -#1).bit_length - 1",
   ext "lean_nat_pred" "#1.zero? ? 0 : #1 - 1",
   ext "lean_nat_land" "#1 & #2",
   ext "lean_nat_lor" "#1 | #2",
@@ -392,6 +401,7 @@ def externs : List Extern := [
   ext "lean_string_mk" "Lydite.array_of(#1).pack(\"U*\")" [.arrayOf],
   ext "lean_string_length" "#1.length",
   ext "lean_string_of_usize" "#1.to_s",
+  ext "lean_nat_big_to_decimal" "#1.to_s",
   -- Not Lean's print-and-continue: a Ruby caller should not get the type's default value in place
   -- of a result.
   ext "lean_panic_fn_borrowed" "raise(Lydite::Panic, #2)" [.panic],
@@ -444,8 +454,7 @@ structure Intrinsic where
 def intrinsics : List Intrinsic := [
   { decl := `String.Slice.isNat, ruby := "Lydite::NAT.match?(Lydite.slice_text(#1)) ? 1 : 0", helpers := [.sliceText] },
   { decl := `String.Slice.isInt, ruby := "Lydite::INT.match?(Lydite.slice_text(#1)) ? 1 : 0", helpers := [.sliceText] },
-  { decl := `String.Slice.toNat?, ruby := "Lydite.slice_text(#1).then { |t| Lydite::NAT.match?(t) ? Lydite::Ctor1.new(1, t.delete(\"_\").to_i) : 0 }",
-    helpers := [.sliceText, .ctor] },
+  { decl := `String.Slice.toNat?, ruby := parseNat, helpers := [.sliceText, .ctor] },
   { decl := `String.Slice.toInt?, ruby := "Lydite.slice_text(#1).then { |t| Lydite::INT.match?(t) ? Lydite::Ctor1.new(1, t.delete(\"_\").to_i) : 0 }",
     helpers := [.sliceText, .ctor] },
   { decl := `String.Slice.trimAscii, ruby := "Lydite.trim_slice(#1)", helpers := [.trimSlice] },

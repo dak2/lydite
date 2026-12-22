@@ -31,7 +31,7 @@ partial def joinPoints :
   | b, acc => if b.isTerminal then acc else joinPoints b.body acc
 
 partial def hasSelfTailCall (self : Name) : FnBody → Bool
-  | .vdecl x _ (.fap c _) (.ret (.var r)) => c == self && r == x
+  | .vdecl x _ (.fap c ..) (.ret (.var r)) => c == self && r == x
   | .jdecl _ _ v b => hasSelfTailCall self v || hasSelfTailCall self b
   | .case _ _ _ alts => alts.any (hasSelfTailCall self ·.body)
   | b => !b.isTerminal && hasSelfTailCall self b.body
@@ -69,11 +69,22 @@ def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
   need .ctor
   return newCtor (toString i.cidx) (ys.map argStr).toList
 
+-- Not a plain match: Lean 4.37 has no `LitVal.byteArray`.
+def bytesLit? : LitVal → Option ByteArray := by
+  first
+  | exact fun | .byteArray v => some v | _ => none
+  | exact fun _ => none
+
+def litStr (l : LitVal) : EmitM String := do
+  if let some v := bytesLit? l then return s!"[{", ".intercalate (v.toList.map toString)}].pack(\"C*\")"
+  else if let .num n := l then return toString n
+  else if let .str v := l then return rubyStr v
+  else throw "unsupported literal"
+
 def exprStr : IR.Expr → EmitM String
-  | .fap c ys => callStr c ys
+  | .fap c ys .. => callStr c ys
   | .box _ x | .unbox x => return varName x
-  | .lit (.num n) => return toString n
-  | .lit (.str v) => return rubyStr v
+  | .lit l => litStr l
   | .ctor i ys =>
     if i.isScalar && ys.isEmpty then return toString i.cidx
     else ctorStr i ys
@@ -83,7 +94,7 @@ def exprStr : IR.Expr → EmitM String
   | .proj i x => return fieldOf (varName x) i
   | .uproj i x => return s!"{varName x}.scalars[{scalarKey i 0}]"
   | .sproj n o x => return s!"{varName x}.scalars[{scalarKey n o}]"
-  | .pap c ys => do
+  | .pap c ys .. => do
     let some d := (← read).decls.get? c | throw s!"`{c}` was not collected"
     -- Not handling extern targets: IR always partially applies an extern's `_boxed` wrapper.
     if d matches .extern .. then throw s!"partial application of extern `{c}`"
@@ -117,7 +128,7 @@ partial def dropsNext (p : VarId) : FnBody → Bool
   | _ => false
 
 partial def emitBody (ind : Nat) : FnBody → EmitM String
-  | .vdecl x _ (.fap c ys) (.ret (.var r)) => do
+  | .vdecl x _ (.fap c ys ..) (.ret (.var r)) => do
     let ctx ← read
     if ctx.loop && c == ctx.self && r == x then
       let restart := if ctx.states.isEmpty then "" else s!"{pad ind}state = 0\n"
@@ -168,15 +179,17 @@ def paramList (xs : Array Param) : String := ", ".intercalate (xs.map (varName �
 
 -- Not a type check per value: these externs always give a Ruby Integer.
 def numberExtern (n : String) : Bool :=
+  -- Not by name alone: these give an `Option Nat` and a String.
+  !["lean_string_slice_to_nat", "lean_nat_big_to_decimal"].contains n && (
   n.startsWith "lean_nat_" || n.startsWith "lean_int_" || n.endsWith "_to_nat" || n.endsWith "_to_int" ||
-    [`lean_string_length, `lean_string_utf8_byte_size, `lean_array_get_size, `lean_array_size].contains (.mkSimple n)
+    [`lean_string_length, `lean_string_utf8_byte_size, `lean_array_get_size, `lean_array_size].contains (.mkSimple n))
 
 partial def numbers (decls : Std.HashMap Name Decl) (b : FnBody) (s : Std.HashSet Nat := {}) : Std.HashSet Nat :=
   match b with
   | .vdecl x _ e b =>
     let num := match e with
       | .lit (.num _) => true
-      | .fap c _ => match decls.get? c with
+      | .fap c .. => match decls.get? c with
         | some (.extern f _ _ ext) => numberExtern (externName f ext)
         | _ => false
       | _ => false
