@@ -1806,6 +1806,38 @@ structure Struct where
 def shadowed (e : Encoding) (p : Process) (d : Data) (m : Math) (a : ArgumentError) (i : IndexError) (s : Struct) : String × Nat :=
   (p.name ++ "!", e.bits + p.pid + d.bytes.size + a.code + i.pos + (if s.ok then 1 else 0) + match m with | .add a b => a + b | .neg _ => 0)
 
+structure Rational where
+  whole : Nat
+
+def rationalAdd (r : Rational) (q : Rat) : Rational × Rat := (⟨r.whole + 1⟩, q + r.whole)
+
+namespace Ratios
+
+def arith (a b : Rat) : List Rat := [a + b, a - b, a * b, a / b, -a, a⁻¹, a ^ 3, a ^ (-2 : Int), a.abs, min a b, max a b]
+def compare (a b : Rat) : Bool × Bool × Bool := (a < b, a ≤ b, a == b)
+def parts (a : Rat) : Int × Nat × Int × Int := (a.num, a.den, a.floor, a.ceil)
+def text (a : Rat) : String := s!"{a} {repr a}"
+def reduced (n : Int) (d : Nat) : Rat := mkRat n d
+def tax (yen : Nat) (rate : Rat := 0.1) : Nat := ((yen : Rat) * (1 + rate)).floor.toNat
+def shift (a : Rat := 3) (b : Rat := -1 / 2) : Rat := a + b
+def huge (a : Nat) (b : Rat := 1e1000000000) : Bool := (a : Rat) < b
+def slowRate : Nat → Nat → Nat
+  | 0, k => k % 5
+  | n + 1, k => (slowRate n (2 * k) + slowRate n (2 * k + 1)) % 1000003
+def slow (a : Rat := slowRate 22 1) : Rat := a
+def positive (a : { r : Rat // 0 < r }) : Rat := a.1
+def twice (a : Option Rat) : Option Rat := a.map (2 * ·)
+def total (xs : List Rat) : Rat := xs.foldl (· + ·) 0
+def tally (xs : List Rat) : Std.HashMap Rat Nat := xs.foldl (fun m x => m.alter x fun c => some (c.getD 0 + 1)) {}
+
+structure Item where
+  price : Nat
+  rate : Rat := 1 / 10
+
+def Item.total (i : Item) : Rat := i.price * (1 + i.rate)
+
+end Ratios
+
 namespace Coverage
 
 def u8 (a b : Nat) (f : Float) : List Nat × Float × Float :=

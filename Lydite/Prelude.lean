@@ -331,6 +331,7 @@ def externs : List Extern := [
   ext "lean_nat_sub" "#1 > #2 ? #1 - #2 : 0",
   ext "lean_nat_mul" "#1 * #2",
   ext "lean_nat_div" "#2.zero? ? 0 : #1 / #2",
+  ext "lean_nat_div_exact" "#2.zero? ? 0 : #1 / #2",
   ext "lean_nat_mod" "#2.zero? ? #1 : #1 % #2",
   ext "lean_nat_pow" "#1**#2",
   ext "lean_nat_gcd" "#1.gcd(#2)",

@@ -6,7 +6,7 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | int | bool | string | char | unit | float | float32
+  | nat | int | bool | string | char | unit | float | float32 | rat
   -- Not the String with its offsets: Ruby has no view type, so a Slice crosses as the text it covers.
   | slice
   | uint (lean : String) (bits : Nat)
@@ -50,6 +50,8 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .bool => "bool"
   | .unit => "nil"
   | .float | .float32 => "Float"
+  -- Not a bare `Rational`: a structure of the module may have that name.
+  | .rat => "::Rational"
   | .struct r => r
   | .generic _ _ rbs _ => rbs
   | .param n => n
@@ -347,13 +349,21 @@ def natValue? (e : Expr) : MetaM (Option Nat) := do
   -- Not whnf alone: it stops at `Nat.succ 4` without folding it.
   Meta.evalNat e
 
+def intValue? (e : Expr) : MetaM (Option Int) := do
+  match_expr ← Meta.whnf e with
+  | Int.ofNat a => return (← natValue? a).map Int.ofNat
+  | Int.negSucc a => return (← natValue? a).map Int.negSucc
+  | _ => return none
+
 -- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
 def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
 
 -- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
 def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
   -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
-  try
+  -- Not `try`: it lets the recursion and time limits through.
+  -- Not the whole budget: a default is a small literal or stays required, and the rest of the run needs time.
+  tryCatchRuntimeEx (withTheReader Core.Context ({ · with maxHeartbeats := 10000 * 1000 }) <| withCurrHeartbeats do
     match pt with
     | .nat => return (← natValue? e).map toString
     | .uint l _ => return (← natValue? (mkApp (mkConst (.str (.mkSimple l) "toNat")) e)).map toString
@@ -365,11 +375,13 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let bits := mkApp (mkConst (.str (.mkSimple l) s!"to{u}")) e
       let some n ← natValue? (mkApp (mkConst (.str (.mkSimple u) "toNat")) bits) | return none
       return some (toString (if n < 2 ^ (b - 1) then (n : Int) else (n : Int) - 2 ^ b))
-    | .int =>
-      match_expr ← Meta.whnf e with
-      | Int.ofNat a => return (← natValue? a).map toString
-      | Int.negSucc a => return (← natValue? a).map fun n => s!"-{n + 1}"
-      | _ => return none
+    | .int => return (← intValue? e).map toString
+    | .rat =>
+      -- Not the default transparency: the decimal `0.1` is an irreducible definition.
+      Meta.withTransparency .all do
+        let some n ← intValue? (mkApp (mkConst ``Rat.num) e) | return none
+        let some d ← natValue? (mkApp (mkConst ``Rat.den) e) | return none
+        return some (if d == 1 then s!"{n}r" else s!"{n}/{d}r")
     | .bool =>
       let e ← Meta.whnf e
       return if e.isConstOf ``true then some "true" else if e.isConstOf ``false then some "false" else none
@@ -397,8 +409,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .bytes | .slice | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none
-  catch _ => return none
+    | .float | .float32 | .bytes | .slice | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none) fun _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
 def fieldDefault (pt : PubType) (d : Name) : MetaM (Option String) := do
@@ -487,6 +498,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``ISize [] => return some (.sint "ISize" 64)
   | .const ``Bool [] => return some .bool
   | .const ``Float [] => return some .float
+  | .const ``Rat [] => return some .rat
   | .const ``Float32 [] => return some .float32
   -- Not a bound that depends on an argument: the entry check needs a number known at compile time.
   | .app (.const ``Fin _) n => return (← try (natValue? n).run' catch _ => pure none).map .fin
@@ -1028,8 +1040,8 @@ def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := 
       let env ← getEnv
       let why? ← if lenient then
           -- Not another kind: what throws while building the signature is a Ruby name clash.
-          try addFn mod r info lenient catch e => pure (some (.badName, ← e.toMessageData.toString))
-        else addFn mod r info lenient
+          try withCurrHeartbeats (addFn mod r info lenient) catch e => pure (some (.badName, ← e.toMessageData.toString))
+        else withCurrHeartbeats (addFn mod r info lenient)
       let why? ← match why? with
         | some why => pure (some why)
         | none =>
@@ -1070,6 +1082,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
   | .string, v => utf8Copy v
   | .bytes, v => s!"{v}.b"
+  | .rat, v => newCtor "0" [s!"{v}.numerator", s!"{v}.denominator"]
   | .slice, v => s!"{utf8Copy v}.then \{ |s| {newCtor "0" ["s", "0", "s.bytesize"]} }"
   -- Not the Integer itself: generated code holds a signed value as its two's complement bits.
   | .sint _ b, v => s!"({v} & (2**{b} - 1))"
@@ -1122,6 +1135,8 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
   | .float => fail s!"{v}.is_a?(::Float)" "a Float"
   | .float32 => fail s!"{v}.is_a?(::Float)" "a Float (Float32)"
+  -- Not an Integer too: `1` and `1r` are different Hash keys, and a field would keep what it was given.
+  | .rat => fail s!"{v}.is_a?(::Rational)" "a Rational (Rat)"
   -- Not only binary Strings: a ByteArray is the bytes of whatever String is given.
   | .bytes => fail s!"{v}.is_a?(::String)" "a String (ByteArray)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
@@ -1169,6 +1184,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   -- change what it gets.
   | .string, v | .bytes, v => s!"{v}.dup"
   | .slice, v => s!"Lydite.slice_text({v})"
+  | .rat, v => s!"{v}.then \{ |q| ::Kernel.Rational(q.f0, q.f1) }"
   | .sint _ b, v => s!"(({v} ^ 2**{b - 1}) - 2**{b - 1})"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
@@ -1207,6 +1223,7 @@ def PubType.helpers : PubType → List Helper
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
   | .slice => [.ctor, .sliceText]
+  | .rat => [.ctor]
   | _ => []
 
 def PubType.hasCondition : PubType → Bool
