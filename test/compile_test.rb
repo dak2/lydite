@@ -86,7 +86,7 @@ class CompileTest < Minitest::Test
     src = File.read(File.join(OUT_DIR, "fixture.rb"))
     body = ->(name) { src[/^  def #{name}\(.*?^  end\n/m] }
     %w[l_Fixture_Tree_insert l_Fixture_Tree_sum l_Fixture_Linear_Bush_insert].each { refute_match "stack = []", body.(_1), _1 }
-    %w[l_Fixture_Linear_pick l_Fixture_Linear_pairUp l_Fixture_Linear_Log_sum].each { assert_match "stack = []", body.(_1), _1 }
+    %w[l_Fixture_Linear_pick l_Fixture_Linear_pairUp l_Fixture_Linear_Log_sum].each { assert_match "stack = []", body.("#{_1}_Loop!"), _1 }
   end
 
   def test_helpers_are_emitted_only_when_used

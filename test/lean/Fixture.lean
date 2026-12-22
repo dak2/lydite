@@ -1569,6 +1569,75 @@ def pairUp : List Nat → List Nat
   | x :: y :: xs => if x == y then (x + y) :: pairUp xs else x :: pairUp (y :: xs)
   | xs => xs
 
+mutual
+inductive Rose where
+  | node (v : Nat) (children : Roses)
+
+inductive Roses where
+  | nil
+  | cons (r : Rose) (rs : Roses)
+end
+
+mutual
+def Rose.sum : Rose → Nat
+  | .node v rs => v + rs.sum
+
+def Roses.sum : Roses → Nat
+  | .nil => 0
+  | .cons r rs => r.sum + rs.sum
+end
+
+def roseOf (leaves : Nat) : Nat → Rose
+  | 0 => .node 1 .nil
+  | n + 1 => .node 1 (leaves.fold (fun _ _ rs => .cons (.node 1 .nil) rs) (.cons (roseOf leaves n) .nil))
+
+def roseSum (leaves depth : Nat) : Nat := (roseOf leaves depth).sum
+
+def wide (k : Nat) : List Nat → Nat
+  | [] => k
+  | x :: xs =>
+    let a0 := (x * 3 + x) % (k + 7)
+    let a1 := (a0 * 4 + x) % (k + 8)
+    let a2 := (a1 * 5 + x) % (k + 9)
+    let a3 := (a2 * 6 + x) % (k + 10)
+    let a4 := (a3 * 7 + x) % (k + 11)
+    let a5 := (a4 * 8 + x) % (k + 12)
+    let a6 := (a5 * 9 + x) % (k + 13)
+    let a7 := (a6 * 10 + x) % (k + 14)
+    let a8 := (a7 * 11 + x) % (k + 15)
+    let a9 := (a8 * 12 + x) % (k + 16)
+    let a10 := (a9 * 13 + x) % (k + 17)
+    let a11 := (a10 * 14 + x) % (k + 18)
+    let a12 := (a11 * 15 + x) % (k + 19)
+    let a13 := (a12 * 16 + x) % (k + 20)
+    let a14 := (a13 * 17 + x) % (k + 21)
+    let a15 := (a14 * 18 + x) % (k + 22)
+    let a16 := (a15 * 19 + x) % (k + 23)
+    let a17 := (a16 * 20 + x) % (k + 24)
+    let a18 := (a17 * 21 + x) % (k + 25)
+    let a19 := (a18 * 22 + x) % (k + 26)
+    let a20 := (a19 * 23 + x) % (k + 27)
+    let a21 := (a20 * 24 + x) % (k + 28)
+    let a22 := (a21 * 25 + x) % (k + 29)
+    let a23 := (a22 * 26 + x) % (k + 30)
+    let a24 := (a23 * 27 + x) % (k + 31)
+    let a25 := (a24 * 28 + x) % (k + 32)
+    let a26 := (a25 * 29 + x) % (k + 33)
+    let a27 := (a26 * 30 + x) % (k + 34)
+    let a28 := (a27 * 31 + x) % (k + 35)
+    let a29 := (a28 * 32 + x) % (k + 36)
+    let a30 := (a29 * 33 + x) % (k + 37)
+    let a31 := (a30 * 34 + x) % (k + 38)
+    let a32 := (a31 * 35 + x) % (k + 39)
+    let a33 := (a32 * 36 + x) % (k + 40)
+    let a34 := (a33 * 37 + x) % (k + 41)
+    let a35 := (a34 * 38 + x) % (k + 42)
+    let a36 := (a35 * 39 + x) % (k + 43)
+    let a37 := (a36 * 40 + x) % (k + 44)
+    let a38 := (a37 * 41 + x) % (k + 45)
+    let a39 := (a38 * 42 + x) % (k + 46)
+    wide k xs + a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29 + a30 + a31 + a32 + a33 + a34 + a35 + a36 + a37 + a38 + a39
+
 inductive Bush where
   | mk (l : Option Bush) (v : Nat) (r : Option Bush)
 
@@ -1609,6 +1678,16 @@ def Log.ofNat : Nat → Log
   | n + 1 => if n % 2 == 0 then .note n (ofNat n) else .skip (ofNat n)
 
 def tally (n : Nat) : Nat := (Log.ofNat n).sum
+
+def row : List Nat → Nat
+  | [] => 0
+  | x :: xs => x + row xs
+def sheet : List (List Nat) → Nat
+  | [] => 0
+  | r :: rs => let n := sheet rs; n + row r
+def book : List (List (List Nat)) → Nat
+  | [] => 0
+  | s :: ss => let n := book ss; n + sheet s
 
 end Linear
 

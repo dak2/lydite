@@ -333,7 +333,7 @@ def code : Helper → String
 
       locs.map do |l|
         # Not by name alone: a method of the same name in another file is not this module's.
-        name = l.path == __FILE__ && LEAN_NAMES[l.base_label.to_s.delete_prefix(\"init_\").delete_suffix(\"_lean!\")]
+        name = l.path == __FILE__ && LEAN_NAMES[l.base_label.to_s.delete_prefix(\"init_\").sub(/_(lean|Loop)!\\z/, \"\")]
         name ? \"#{l.path}:#{l.lineno}:in '#{name}'\" : l.to_s
       end
     end

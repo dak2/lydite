@@ -577,6 +577,8 @@ def linearCases : List Case := [
   ⟨``Linear.pick, [v 0, v ([(1, 2), (5, 3), (4, 4)] : List (Nat × Nat))], v (Linear.pick 0 [(1, 2), (5, 3), (4, 4)])⟩,
   ⟨``Linear.pairUp, [v ([1, 1, 2, 3, 3, 3] : List Nat)], v (Linear.pairUp [1, 1, 2, 3, 3, 3])⟩,
   ⟨``Linear.bushSort, [v ([3, 9, 1, 7, 5, 2] : List Nat)], v (Linear.bushSort [3, 9, 1, 7, 5, 2])⟩,
+  ⟨``Linear.roseSum, [v 70, v 5], v (Linear.roseSum 70 5)⟩,
+  ⟨``Linear.wide, [v 3, v (List.replicate 100 7)], v (Linear.wide 3 (List.replicate 100 7))⟩,
   ⟨``Linear.twice, [v ([] : List Nat)], v (Linear.twice [])⟩,
   ⟨``Linear.keep, [v ([] : List Nat)], v (Linear.keep [])⟩,
   ⟨``Linear.scan, [v 0, v ([] : List Nat)], v (Linear.scan 0 [])⟩,
@@ -610,7 +612,8 @@ def linearCases : List Case := [
   ⟨``Linear.tally, [v 1], v (Linear.tally 1)⟩,
   ⟨``Linear.tally, [v 2], v (Linear.tally 2)⟩,
   ⟨``Linear.tally, [v 9], v (Linear.tally 9)⟩,
-  ⟨``Linear.tally, [v 200], v (Linear.tally 200)⟩
+  ⟨``Linear.tally, [v 200], v (Linear.tally 200)⟩,
+  ⟨``Linear.book, [v ([[[1, 2], [3]], [], [[4], []]] : List (List (List Nat)))], v (Linear.book [[[1, 2], [3]], [], [[4], []]])⟩
 ]
 
 def ratSamples : List Rat := [0, 1 / 3, -5 / 6, -7 / 2, 4, -3, 12345678901234567890123 / 98765432109876543210]

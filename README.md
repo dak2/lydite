@@ -104,7 +104,7 @@ A trailing default argument with a literal value (`(fuel : Nat := 1000)`) can be
 ## Limits
 
 - An out-of-bounds `xs[i]!` or `xs.set!` raises `IndexError`, like Ruby's `fetch`, and `panic!` raises `<Module>::Lydite::Panic` with Lean's message; native Lean prints a message and continues with a default value.
-- A function that calls itself at most once per call, like most recursion over a list, becomes a loop, and memory is its only limit: such a call that never returns fills memory instead of raising. Other recursion (two self calls in one call, a walk down a tree, functions calling each other) uses Ruby's stack, which overflows at roughly 7,000 levels (900 inside a `Fiber`) and raises `<Module>::Lydite::StackOverflow` (a `StandardError` naming the function, or the `new` whose condition ran); Lean itself goes much deeper. For more, give Ruby a bigger stack when it starts: `RUBY_THREAD_VM_STACK_SIZE=268435456 ruby app.rb` reaches 100,000 levels and more (`RUBY_FIBER_VM_STACK_SIZE` for fibers).
+- A function that calls itself at most once per call, like most recursion over a list, continues as a loop after at most 64 levels, and memory is its only limit: such a call that never returns fills memory instead of raising. Other recursion (two self calls in one call, a walk down a tree, functions calling each other) uses Ruby's stack, which overflows at roughly 7,000 levels (900 inside a `Fiber`) and raises `<Module>::Lydite::StackOverflow` (a `StandardError` naming the function, or the `new` whose condition ran); Lean itself goes much deeper. For more, give Ruby a bigger stack when it starts: `RUBY_THREAD_VM_STACK_SIZE=268435456 ruby app.rb` reaches 100,000 levels and more (`RUBY_FIBER_VM_STACK_SIZE` for fibers).
 
 ## Development
 
