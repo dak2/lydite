@@ -54,7 +54,7 @@ class CompileTest < Minitest::Test
   def test_version_names_lydite_and_lean
     out, status = Open3.capture2e(LYDITE, "--version")
     assert status.success?
-    assert_match(/\Alydite \d+\.\d+\.\d+ \(Lean 4\.\d+\.\d+\)\n\z/, out)
+    assert_match(/\Alydite \d+\.\d+\.\d+ \(Lean 4\.\d+\.\d+(-rc\d+)?\)\n\z/, out)
   end
 
   def test_help_prints_usage

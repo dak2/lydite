@@ -27,6 +27,8 @@ def subSat (a b : Nat) : Nat := a - b
 def divZero (a : Nat) : Nat := a / 0 + a % 0
 def pow (a b : Nat) : Nat := a ^ b
 def bits (a b : Nat) : Nat := (a &&& b) + (a ||| b) + (a ^^^ b) + (a <<< 3) + (a >>> 2)
+def powMod (b e m : Nat) : Nat := Nat.powMod b e m
+def trailingZeros (n : Nat) (i : Int) : Nat × Nat := (n.trailingZeros, i.trailingZeros)
 def gcdLog (a b : Nat) : Nat := Nat.gcd a b + Nat.log2 a + Nat.pred a
 def lt (a b : Nat) : Bool := a < b
 def eq (a b : Nat) : Bool := a == b
@@ -679,6 +681,13 @@ def capitalize (s : String) : String := s.capitalize
 def shout (s : String) : String := s.map fun c => if c == 'é' then 'E' else c.toUpper
 def words (s : String) : List String := s.splitOn " "
 def fields (s : String) : List String := (s.split ',').toList.map (·.toString)
+@[noinline] def bumped : Option Nat → Option Nat
+  | some n => some (n + 1)
+  | none => none
+def parsedTwice (s : String) : List (Option Nat) :=
+  let n := s.toNat?
+  [bumped n, n, bumped n]
+def natLit (s : String) : Option Nat × String := (Lean.Syntax.decodeNatLitVal? s, s.toName.toString)
 def parseNat (s : String) : Option Nat := s.toNat?
 def parseInt (s : String) : Option Int := s.toInt?
 def chars (s : String) : List Char := s.toList

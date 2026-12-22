@@ -773,7 +773,7 @@ def code : Helper → String
 
 -- Not `partial`: `all.length` rounds always reach the fixpoint.
 def close (hs : List Helper) : List Helper :=
-  Nat.repeat (fun acc => (acc ++ acc.flatMap deps).eraseDups) all.length hs
+  all.foldl (fun acc _ => (acc ++ acc.flatMap deps).eraseDups) hs
 
 def emit (hs : List Helper) : String :=
   let used := close hs

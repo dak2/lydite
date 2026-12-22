@@ -10,7 +10,7 @@ namespace Lydite
 partial def calleesOf : FnBody → Array Name → Array Name
   | .vdecl _ _ e b, acc =>
     let acc := match e with
-      | .fap c _ | .pap c _ => acc.push c
+      | .fap c .. | .pap c .. => acc.push c
       | _ => acc
     calleesOf b acc
   | .jdecl _ _ v b, acc => calleesOf b (calleesOf v acc)
@@ -40,7 +40,9 @@ def viaExport (env : Environment) (exports : Std.HashMap String Name) : Decl →
     -- Not a call across differing borrow flags: the caller would skip an `inc` the callee's `dec` relies on.
     guard (xs.size == ys.size && (xs.zip ys).all fun (p, q) => p.borrow == q.borrow)
     let r : VarId := ⟨xs.foldl (fun m p => max m (p.x.idx + 1)) 0⟩
-    return .fdecl f xs ty (.vdecl r ty (.fap g (xs.map (.var ·.x))) (.ret (.var r))) { maxJp := 0, maxVar := r.idx }
+    let ys := xs.map (Arg.var ·.x)
+    -- Not `.fap g ys` alone: Lean 4.38 adds the module that declares `g`, which nothing here reads.
+    return .fdecl f xs ty (.vdecl r ty (by first | exact .fap g ys | exact .fap g ys .anonymous) (.ret (.var r))) { maxJp := 0, maxVar := r.idx }
   | _ => none
 
 def collect (env : Environment) (roots : Array Name) (keys : NameMap Lean.Expr := {}) :

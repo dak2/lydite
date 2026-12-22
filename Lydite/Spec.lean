@@ -11,13 +11,18 @@ structure SpecCall where
   ruby : String
   helpers : List Helper
 
+-- Not `Specialize.CacheEntry`: Lean 4.38 removes it.
+structure SpecKey where
+  key : Lean.Expr
+  declName : Name
+
 -- Not `specCacheExt` by name: Lean keeps it private, so it is looked up in the extension registry.
 unsafe def specKeys (env : Environment) : IO (NameMap Lean.Expr) := do
   let some ext := (← persistentEnvExtensionsRef.get).find? (·.name.toString.endsWith "Specialize.specCacheExt")
     | return {}
   let mut m := {}
   for i in [0:env.header.moduleNames.size] do
-    let es : Array Compiler.LCNF.Specialize.CacheEntry := unsafeCast (ext.getModuleEntries env i)
+    let es : Array SpecKey := unsafeCast (ext.getModuleEntries env i)
     for e in es do m := m.insert e.declName e.key
   return m
 
@@ -53,7 +58,7 @@ def specCall (env : Environment) (keys : NameMap Lean.Expr) (n : Name) : Option 
   let var (k : Nat) : Option String := do
     let x := (← ps[k]?).x
     if !reduced then return s!"x_{x.idx}"
-    let .vdecl r _ (.fap g ys) (.ret (.var r')) := fullBody | none
+    let .vdecl r _ (.fap g ys ..) (.ret (.var r')) := fullBody | none
     guard (g == n && r == r')
     let j ← ys.findIdx? (· == .var x)
     return s!"x_{(← leaf[j]?).x.idx}"
