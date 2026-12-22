@@ -37,7 +37,7 @@ def boolAlt (i : Nat) (b : FnBody) : Alt :=
 
 -- block_2 runs after block_4, its only jumper, so its param must exist before the loop.
 def outerJump : FnBody :=
-  .jdecl ⟨2⟩ #[param 3] (.ret (.var ⟨3⟩)) <|
+  .jdecl ⟨2⟩ #[param 3] (.inc ⟨3⟩ 1 true false (.ret (.var ⟨3⟩))) <|
   .jdecl ⟨4⟩ #[param 5] (.jmp ⟨2⟩ #[.var ⟨5⟩]) <|
   .case .anonymous ⟨1⟩ .uint8 #[boolAlt 0 (.jmp ⟨4⟩ #[.var ⟨1⟩]), boolAlt 1 (.jmp ⟨4⟩ #[.var ⟨1⟩])]
 

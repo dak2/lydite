@@ -1044,6 +1044,12 @@ structure Lineup where
   ids : List Nat
   distinct : ids.Pairwise (· ≠ ·)
 
+structure Rung where
+  n : Nat
+  reached : 0 < ackermann 1 n
+
+def Rung.up (r : Rung) : Nat := r.n + 1
+
 def Lineup.push (l : Lineup) (x : Nat) : Lineup :=
   if h : ∀ y ∈ l.ids, x ≠ y then ⟨x :: l.ids, .cons h l.distinct⟩ else l
 
@@ -1447,6 +1453,80 @@ end Files
 def climb : Nat → Nat
   | 0 => 0
   | n + 1 => climb n + 1
+
+namespace Linear
+
+def twice : List Nat → List Nat
+  | [] => []
+  | x :: xs => 2 * x :: twice xs
+
+def keep : List Nat → List Nat
+  | [] => []
+  | x :: xs => if x % 2 == 0 then x :: keep xs else keep xs
+
+def merge : List Nat → List Nat → List Nat
+  | [], ys => ys
+  | xs, [] => xs
+  | x :: xs, y :: ys => if x ≤ y then x :: merge xs (y :: ys) else y :: merge (x :: xs) ys
+termination_by xs ys => xs.length + ys.length
+
+def scan (k : Nat) : List Nat → Nat × List Nat
+  | [] => (k, [])
+  | x :: xs =>
+    let (s, r) := scan k xs
+    let t := if s % 3 == 0 then s + x else if x == 7 then k else s * 2 % 1000
+    (t, t :: (if t > 9 then r else r ++ [t]))
+
+def pick (k : Nat) : List (Nat × Nat) → List Nat
+  | [] => [k]
+  | (a, b) :: xs => if a < b then b :: pick a xs else a :: pick b xs
+
+def pairUp : List Nat → List Nat
+  | x :: y :: xs => if x == y then (x + y) :: pairUp xs else x :: pairUp (y :: xs)
+  | xs => xs
+
+inductive Bush where
+  | mk (l : Option Bush) (v : Nat) (r : Option Bush)
+
+def Bush.insert (x : Nat) : Bush → Bush
+  | mk l v r =>
+    if x < v then match l with
+      | none => mk (some (mk none x none)) v r
+      | some l => mk (some (l.insert x)) v r
+    else match r with
+      | none => mk l v (some (mk none x none))
+      | some r => mk l v (some (r.insert x))
+
+def Bush.toList : Bush → List Nat
+  | mk l v r =>
+    (match l with | none => [] | some l => l.toList) ++ v :: (match r with | none => [] | some r => r.toList)
+
+def bushSort (xs : List Nat) : List Nat := (xs.foldl (fun b x => b.insert x) (Bush.mk none 5 none)).toList
+
+def halve : List Nat → Except String (List Nat)
+  | [] => pure []
+  | x :: xs => do
+    if x % 2 == 1 then throw s!"odd {x}"
+    return x / 2 :: (← halve xs)
+
+inductive Log where
+  | done
+  | note (n : Nat) (rest : Log)
+  | skip (rest : Log)
+
+-- Not a tree, though `rest` is field 1 of one constructor and field 0 of the other.
+def Log.sum : Log → Nat
+  | .done => 0
+  | .note n r => n + r.sum
+  | .skip r => r.sum + 1
+
+def Log.ofNat : Nat → Log
+  | 0 => .done
+  | n + 1 => if n % 2 == 0 then .note n (ofNat n) else .skip (ofNat n)
+
+def tally (n : Nat) : Nat := (Log.ofNat n).sum
+
+end Linear
 
 def sleep (n : Nat) : Nat := n + 1
 def exit (n : Nat) : Nat := n + 2

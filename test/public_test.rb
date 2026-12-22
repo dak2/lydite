@@ -1019,12 +1019,35 @@ class PublicTest < Minitest::Test
   end
 
   def test_a_condition_too_deep_for_the_stack_raises_stack_overflow
+    rung = Fixture::Staff::Rung
+    assert_equal 4, Fixture.staff_rung_up(rung.new(n: 3))
+    error = assert_raises(Fixture::Lydite::StackOverflow) { rung.new(n: 1_000_000) }
+    assert_match "`Staff::Rung.new` ran out of Ruby's stack", error.message
+    assert_kind_of SystemStackError, error.cause
+  end
+
+  def test_a_condition_on_a_long_list_runs_in_a_fiber
     lineup = Fixture::Staff::Lineup
     assert_equal lineup.new(ids: [3, 1, 2]), Fixture.staff_lineup_push(lineup.new(ids: [1, 2]), 3)
     assert_raises(ArgumentError) { lineup.new(ids: [1, 1]) }
-    error = Fiber.new { assert_raises(Fixture::Lydite::StackOverflow) { lineup.new(ids: Array.new(2_000) { _1 }) } }.resume
-    assert_match "`Staff::Lineup.new` ran out of Ruby's stack", error.message
-    assert_kind_of SystemStackError, error.cause
+    assert_equal 1_500, Fiber.new { lineup.new(ids: Array.new(1_500) { _1 }) }.resume.ids.size
+  end
+
+  def test_one_self_call_per_call_goes_as_deep_as_memory_allows
+    f = Fixture
+    n = 100_000
+    xs = (0...n).to_a
+    Fiber.new do
+      assert_equal n, f.climb(n)
+      assert_equal xs.map { _1 * 2 }, f.linear_twice(xs)
+      assert_equal xs.select(&:even?), f.linear_keep(xs)
+      assert_equal (xs + xs).sort, f.linear_merge(xs, xs)
+      assert_equal n + 1, f.linear_pick(0, xs.map { [_1, n] }).size
+      assert_equal xs, f.linear_pair_up(xs)
+      assert_equal xs, f.linear_halve(xs.map { _1 * 2 })
+      assert_equal "odd 7", assert_raises(f::Lydite::Error) { f.linear_halve([2] * n + [7]) }.value
+      assert_equal (0...n).sum { _1.even? ? _1 : 1 }, f.linear_tally(n)
+    end.resume
   end
 
   def test_a_result_is_not_checked_against_its_proved_condition
@@ -1047,17 +1070,17 @@ class PublicTest < Minitest::Test
   end
 
   def test_deep_recursion_names_the_function_and_the_stack_setting
-    error = assert_raises(Fixture::Lydite::StackOverflow) { Fixture.climb(1_000_000) }
+    error = assert_raises(Fixture::Lydite::StackOverflow) { Fixture.ackermann(1, 1_000_000) }
     assert_kind_of StandardError, error
     assert_kind_of SystemStackError, error.cause
-    assert_equal "`Fixture.climb` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit", error.message
-    out, status = Open3.capture2e({ "RUBY_THREAD_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fixture.climb(100_000)")
+    assert_equal "`Fixture.ackermann` ran out of Ruby's stack (deep recursion or deeply nested data); set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit", error.message
+    out, status = Open3.capture2e({ "RUBY_THREAD_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fixture.ackermann(1, 100_000)")
     assert status.success?, out
-    assert_equal "100000\n", out
-    assert_raises(Fixture::Lydite::StackOverflow) { Fiber.new { Fixture.climb(7_000) }.resume }
-    out, status = Open3.capture2e({ "RUBY_FIBER_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fiber.new { Fixture.climb(100_000) }.resume")
+    assert_equal "100002\n", out
+    assert_raises(Fixture::Lydite::StackOverflow) { Fiber.new { Fixture.ackermann(1, 7_000) }.resume }
+    out, status = Open3.capture2e({ "RUBY_FIBER_VM_STACK_SIZE" => (256 * 1024 * 1024).to_s }, RbConfig.ruby, "-r", File.join(OUT_DIR, "fixture.rb"), "-e", "p Fiber.new { Fixture.ackermann(1, 100_000) }.resume")
     assert status.success?, out
-    assert_equal "100000\n", out
+    assert_equal "100002\n", out
     nested = Fixture::Variants::Expr::Num.new(arg0: 1)
     30_000.times { nested = Fixture::Variants::Expr::Neg.new(e: nested) }
     assert_match "`Fixture.Variants.Expr.double` ran out of", assert_raises(Fixture::Lydite::StackOverflow) { Fixture.variants_expr_double(nested) }.message

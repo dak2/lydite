@@ -36,6 +36,88 @@ partial def hasSelfTailCall (self : Name) : FnBody → Bool
   | .case _ _ _ alts => alts.any (hasSelfTailCall self ·.body)
   | b => !b.isTerminal && hasSelfTailCall self b.body
 
+def exprVars : IR.Expr → Array VarId
+  | .fap _ ys .. | .pap _ ys .. | .ctor _ ys => args ys
+  | .reuse x _ _ ys | .ap x ys => (args ys).push x
+  | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => #[x]
+  | .lit _ => #[]
+where args (ys : Array Arg) := ys.filterMap fun | .var x => some x | .erased => none
+
+-- Not scoped: ids are unique in a declaration, so what is read but never bound is free.
+partial def reads (numbers : Std.HashSet Nat) (b : FnBody) (s : Std.TreeSet Nat × Std.HashSet Nat := ({}, {})) :
+    Std.TreeSet Nat × Std.HashSet Nat :=
+  let use (xs : Array VarId) := (xs.foldl (fun u x => u.insert x.idx) s.1, s.2)
+  match b with
+  | .vdecl x _ e b => let (u, d) := use (exprVars e); reads numbers b (u, d.insert x.idx)
+  | .jdecl _ ps v b => reads numbers b (reads numbers v (s.1, ps.foldl (fun d p => d.insert p.x.idx) s.2))
+  | .case _ x _ alts => alts.foldl (fun s alt => reads numbers alt.body s) (use #[x])
+  | .ret a => use (exprVars.args #[a])
+  | .jmp _ ys => use (exprVars.args ys)
+  | .set x _ y b => reads numbers b (use ((exprVars.args #[y]).push x))
+  | .uset x _ y b | .sset x _ _ y _ b => reads numbers b (use #[x, y])
+  | .setTag x _ b => reads numbers b (use #[x])
+  | .inc x _ _ _ b | .dec x _ _ _ b => reads numbers b (if numbers.contains x.idx then s else use #[x])
+  | .del _ b => reads numbers b s
+  | .unreachable => s
+
+def freeVars (numbers : Std.HashSet Nat) (x : VarId) (b : FnBody) : List VarId :=
+  let (used, bound) := reads numbers b
+  used.toList.filter (fun i => i != x.idx && !bound.contains i) |>.map (⟨·⟩)
+
+partial def callsSelf (self : Name) : FnBody → Bool
+  | .vdecl _ _ (.fap c ..) b => c == self || callsSelf self b
+  | .jdecl _ _ v b => callsSelf self v || callsSelf self b
+  | .case _ _ _ alts => alts.any (callsSelf self ·.body)
+  | b => !b.isTerminal && callsSelf self b.body
+
+partial def cutCalls (self : Name) (scope : List (JoinPointId × Array Param × FnBody)) (b : FnBody) :
+    StateM (Array (VarId × FnBody)) FnBody := do
+  match b with
+  | .vdecl x t e@(.fap c ..) b =>
+    if c == self then
+      if let .ret (.var r) := b then if r == x then return .vdecl x t e b
+      let rest := scope.foldl (init := b) fun b (j, ps, v) => if (jumpCounts b {}).contains j.idx then .jdecl j ps v b else b
+      modify (·.push (x, rest))
+      return .vdecl x t e .unreachable
+    return .vdecl x t e (← cutCalls self scope b)
+  | .jdecl j ps v b =>
+    let v' ← cutCalls self scope v
+    let b ← cutCalls self ((j, ps, v) :: scope) b
+    return if (jumpCounts b {}).contains j.idx then .jdecl j ps v' b else b
+  | .case t x ty alts => return .case t x ty (← alts.mapM fun
+    | .ctor i b => return .ctor i (← cutCalls self scope b)
+    | .default b => return .default (← cutCalls self scope b))
+  | b => if b.isTerminal then return b else return b.setBody (← cutCalls self scope b.body)
+
+abbrev Path := List (Option Nat × Nat)
+
+partial def descents (self : Name) (b : FnBody) (ctors : Std.HashMap Nat Nat := {})
+    (paths : Std.HashMap Nat (Nat × Path) := {}) : Array (Array (Option (Nat × Path))) :=
+  match b with
+  | .vdecl x _ (.proj i p) b =>
+    let (root, path) := paths.getD p.idx (p.idx, [])
+    descents self b ctors (paths.insert x.idx (root, path ++ [(ctors.get? p.idx, i)]))
+  | .vdecl _ _ (.fap c ys ..) b =>
+    let rest := descents self b ctors paths
+    if c == self then rest.push (ys.map fun | .var y => paths.get? y.idx | .erased => none) else rest
+  | .jdecl _ _ v b => descents self v ctors paths ++ descents self b ctors paths
+  | .case _ x _ alts => alts.flatMap fun
+    | .ctor i b => descents self b (ctors.insert x.idx i.cidx) paths
+    | .default b => descents self b ctors paths
+  | b => if b.isTerminal then #[] else descents self b.body ctors paths
+
+-- Not for one path inside the other: `xs` and its tail are on one line.
+def forks : Path → Path → Bool
+  | (k, i) :: p, (l, j) :: q => if k == l && i == j then forks p q else k == l
+  | _, _ => false
+
+-- Not any two fields: only what came from the parameter it is passed as makes the recursion go down.
+def followsTree (self : Name) (xs : Array Param) (b : FnBody) : Bool :=
+  let calls := descents self b |>.map fun c => (xs.zip c).map fun (x, d) => d.bind fun (root, p) => if root == x.x.idx then some p else none
+  calls.any fun c => calls.any fun d => (c.zip d).any fun
+    | (some p, some q) => forks p q
+    | _ => false
+
 structure Ctx where
   decls : Std.HashMap Name Decl
   self : Name
@@ -45,6 +127,8 @@ structure Ctx where
   states : Std.HashMap Nat (Nat × Array Param)
   -- Not counted: a number never has a holder count in Ruby.
   numbers : Std.HashSet Nat := {}
+  saves : Std.HashMap Nat (List String) := {}
+  ret : String → List String
 
 abbrev FnM := StateT (List Helper) (Except String)
 
@@ -113,8 +197,12 @@ def assignParams (ind : Nat) (xs : Array Param) (ys : Array Arg) : String :=
   if xs.isEmpty then ""
   else s!"{pad ind}{", ".intercalate (xs.map (varName ·.x)).toList} = {argsStr ys}\n"
 
+def restart (ctx : Ctx) (ind : Nat) (ys : Array Arg) : String :=
+  let state := if ctx.states.isEmpty then "" else s!"{pad ind}state = 0\n"
+  assignParams ind ctx.params ys ++ state ++ s!"{pad ind}next\n"
+
 def retStr (ind : Nat) (v : String) : EmitM String := do
-  return if (← read).loop then s!"{pad ind}return {v}\n" else s!"{pad ind}{v}\n"
+  return String.join (((← read).ret v).map (s!"{pad ind}{·}\n"))
 
 -- Not a call for a small number: IR marks a value that may be one, and loops count with them.
 def skipScalar (mayBeScalar : Bool) (x : VarId) : String :=
@@ -130,9 +218,7 @@ partial def dropsNext (p : VarId) : FnBody → Bool
 partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ (.fap c ys ..) (.ret (.var r)) => do
     let ctx ← read
-    if ctx.loop && c == ctx.self && r == x then
-      let restart := if ctx.states.isEmpty then "" else s!"{pad ind}state = 0\n"
-      return assignParams ind ctx.params ys ++ restart ++ s!"{pad ind}next\n"
+    if ctx.loop && c == ctx.self && r == x then return restart ctx ind ys
     if r == x then return ← retStr ind (← callStr c ys)
     return s!"{pad ind}{varName x} = {← callStr c ys}\n" ++ (← retStr ind (varName r))
   | .vdecl x _ (.proj i p) (.inc y 1 c q b) => do
@@ -141,6 +227,9 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
       return s!"{pad ind}{varName x} = Lydite.take({fieldOf (varName p) i}, {varName p})\n" ++ (← emitBody ind b)
     return s!"{pad ind}{varName x} = {← exprStr (.proj i p)}\n" ++ (← emitBody ind (.inc y 1 c q b))
   | .vdecl x _ e b => do
+    let ctx ← read
+    if let some saved := ctx.saves.get? x.idx then if let .fap _ ys .. := e then
+      return s!"{pad ind}stack << {" << ".intercalate saved}\n" ++ restart ctx ind ys
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b
   | .inc x n c _ b => do
@@ -198,34 +287,76 @@ partial def numbers (decls : Std.HashMap Name Decl) (b : FnBody) (s : Std.HashSe
   | .case _ _ _ alts => alts.foldl (fun s a => numbers decls a.body s) s
   | b => if b.isTerminal then s else numbers decls b.body s
 
-def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
-    FnM String := do
-  let counts := jumpCounts body {}
-  let jps := (joinPoints body #[]).filter (counts.contains ·.1.idx)
-  let shared := jps.any (counts.getD ·.1.idx 0 ≥ 2)
-  let loop := shared || (!xs.isEmpty && hasSelfTailCall f body)
-  let mut inlined := {}
-  let mut states := {}
-  for (j, ps, v) in jps, k in [1:jps.size + 1] do
-    if inlined.contains j.idx || states.contains j.idx then throw s!"`{f}` reuses join point block_{j.idx}"
-    -- Not inlining single-use join points beside shared ones: the inlined body could land after
-    -- a `when` block that reads its variables, and Ruby resolves locals in text order.
-    if shared then states := states.insert j.idx (k, ps) else inlined := inlined.insert j.idx (ps, v)
-  let ctx : Ctx := { decls, self := f, params := xs, loop, inlined, states, numbers := numbers decls body }
-  let run (ind : Nat) (b : FnBody) : FnM String := (emitBody ind b).run ctx
-  let header := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
-  if !loop then
-    return header ++ (← run 4 body) ++ "  end\n"
+def layout (f : Name) (bodies : Array FnBody) : FnM (Array (JoinPointId × Array Param × FnBody) × Bool) := do
+  let counts := bodies.foldl (fun m b => jumpCounts b m) {}
+  let mut jps := #[]
+  for b in bodies do
+    let mut seen : Std.HashSet Nat := {}
+    for jp in joinPoints b #[] do
+      if seen.contains jp.1.idx then throw s!"`{f}` reuses join point block_{jp.1.idx}"
+      seen := seen.insert jp.1.idx
+      -- Not twice: two self calls can continue at the same join point.
+      if counts.contains jp.1.idx && !jps.any (·.1.idx == jp.1.idx) then jps := jps.push jp
+  return (jps, jps.any fun jp => counts.getD jp.1.idx 0 ≥ 2 && !jp.2.2 matches .ret _)
+
+def emitLoop (ctx : Ctx) (ind : Nat) (cond : String) (jps : Array (JoinPointId × Array Param × FnBody)) (shared : Bool)
+    (entry : Nat → EmitM String) : FnM String := do
+  -- Not a state for a join point that only returns: every jump can do that itself.
+  let (inlined, jps) := jps.partition fun (_, _, v) => !shared || v matches .ret _
+  let ctx := { ctx with inlined := .ofList (inlined.map fun (j, ps, v) => (j.idx, ps, v)).toList }
   if !shared then
-    return header ++ "    while true\n" ++ (← run 6 body) ++ "    end\n  end\n"
+    if cond.isEmpty then return ← (entry ind).run ctx
+    return s!"{pad ind}while {cond}\n" ++ (← (entry (ind + 2)).run ctx) ++ s!"{pad ind}end\n"
+  -- Not inlining single-use join points beside shared ones: the inlined body could land after
+  -- a `when` block that reads its variables, and Ruby resolves locals in text order.
+  let ctx := { ctx with states := .ofList (jps.mapIdx fun k (j, ps, _) => (j.idx, k + 1, ps)).toList }
   -- Not assigning params only at jumps: a jump can follow the block that reads them, and Ruby
   -- resolves locals in text order.
   let params := jps.flatMap (·.2.1) |>.map (varName ·.x)
-  let declare := if params.isEmpty then "" else s!"    {" = ".intercalate params.toList} = nil\n"
-  let mut out := header ++ "    state = 0\n" ++ declare ++ "    while true\n      case state\n      when 0\n" ++ (← run 8 body)
+  let declare := if params.isEmpty then "" else s!"{pad ind}{" = ".intercalate params.toList} = nil\n"
+  let stop := if cond.isEmpty || cond == "true" then "" else s!"{pad (ind + 4)}break unless {cond}\n\n"
+  let mut out := s!"{pad ind}state = 0\n" ++ declare ++ s!"{pad ind}while true\n{pad ind}  case state\n{pad ind}  when 0\n" ++ stop ++
+    (← (entry (ind + 4)).run ctx)
   for (_, _, v) in jps, k in [1:jps.size + 1] do
-    out := out ++ s!"      when {k}\n" ++ (← run 8 v)
-  return out ++ "      end\n    end\n  end\n"
+    out := out ++ s!"{pad ind}  when {k}\n" ++ (← (emitBody (ind + 4) v).run ctx)
+  return out ++ s!"{pad ind}  end\n{pad ind}end\n"
+
+-- Not plain recursion for one self call per call: a list of 1,000 would overflow a Fiber. One loop goes down
+-- saving what the rest of each call needs, and another runs those rests from the last call back.
+def emitLinear (ctx : Ctx) (body : FnBody) (calls : Array (VarId × FnBody)) : FnM String := do
+  let frames := calls.map fun (x, rest) => (freeVars ctx.numbers x rest).map varName
+  let saved := frames.mapIdx fun k vars =>
+    if calls.size > 1 then vars ++ [toString k] else if vars.isEmpty then ["nil"] else vars
+  let saves := .ofList (calls.zip saved |>.map fun ((x, _), s) => (x.idx, s)).toList
+  let (jps, shared) ← layout ctx.self #[body]
+  let down ← emitLoop { ctx with loop := true, saves, ret := fun v => [s!"r = {v}", "break"] } 4 "true" jps shared (emitBody · body)
+  let (jps, shared) ← layout ctx.self (calls.map (·.2))
+  let ret := fun v => if shared then [s!"r = {v}", "state = 0", "next"] else [s!"r = {v}"]
+  let resume (ind : Nat) (k : Nat) : EmitM String := do
+    let vars := frames[k]!
+    let pops := vars.reverse.map fun v => s!"{pad ind}{v} = stack[i -= 1]\n"
+    let pops := if calls.size == 1 && vars.isEmpty then [s!"{pad ind}i -= 1\n"] else pops
+    let (x, rest) := calls[k]!
+    return String.join pops ++ s!"{pad ind}{varName x} = r\n" ++ (← emitBody ind rest)
+  let up ← emitLoop { ctx with ret } 4 "i > 0" jps shared fun ind => do
+    if calls.size == 1 then return ← resume ind 0
+    let mut out := s!"{pad ind}case stack[i -= 1]\n"
+    for k in [0:calls.size] do out := out ++ s!"{pad ind}when {k}\n" ++ (← resume (ind + 2) k)
+    return out ++ s!"{pad ind}end\n"
+  return "    stack = []\n" ++ down ++ "    i = stack.size\n" ++ up ++ "    r\n"
+
+def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
+    FnM String := do
+  let header := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
+  let ctx : Ctx := { decls, self := f, params := xs, loop := false, inlined := {}, states := {}, numbers := numbers decls body, ret := ([·]) }
+  let (cut, calls) := (cutCalls f [] body).run #[]
+  -- Not for a tree, whether one call visits all of it or picks a side: it is seldom deep, and plain calls are faster.
+  if !calls.isEmpty && !calls.any (callsSelf f ·.2) && !followsTree f xs body then
+    return header ++ (← emitLinear ctx cut calls) ++ "  end\n"
+  let (jps, shared) ← layout f #[body]
+  let loop := shared || (!xs.isEmpty && hasSelfTailCall f body)
+  let ctx := if loop then { ctx with loop, ret := fun v => [s!"return {v}"] } else ctx
+  return header ++ (← emitLoop ctx 4 (if loop then "true" else "") jps shared (emitBody · body)) ++ "  end\n"
 
 -- Not left to the caller: the Lean code it replaces consumes its owned arguments.
 def native (m : String) (xs : Array Param) (call : String) (consumes : Bool) (guard := "") : FnM String := do
