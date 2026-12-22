@@ -78,6 +78,7 @@ structure PubField where
   -- as Lean's `{ name := .., salary := .. }` does.
   inherited : Array PubField := #[]
   lean : Name := .anonymous
+  doc : Option String := none
   deriving Inhabited
 
 def PubField.flat (f : PubField) : Array PubField := if f.inherited.isEmpty then #[f] else f.inherited
@@ -99,11 +100,13 @@ structure PubStruct where
   generic : Option (List String × Array String) := none
   -- Not one class per instance: only the first instance of a parameterized structure defines it.
   emitClass : Bool := true
+  doc : Option String := none
 
 structure PubVariant where
   decl : Name
   ruby : String
   ctors : Array String
+  doc : Option String := none
 
 structure PubParam where
   name : String
@@ -127,6 +130,7 @@ structure PubFn where
   proofs : Array (Nat × Name × String × Nat) := #[]
   -- Not proofs: a `Fin e` index is an argument itself, so nothing is inserted for it.
   bounds : Array (Name × String × Nat) := #[]
+  doc : Option String := none
 
 -- Not the reason text alone: a tool or agent acting on the output branches on a stable kind.
 inductive SkipKind where
@@ -264,6 +268,10 @@ def rbsCoreConsts : List String := ["Integer", "String", "Float", "Array", "Hash
 def structIdent (ruby : String) : String := ruby.replace "::" "_"
 
 abbrev PubM := StateT Api CoreM
+
+def docOf (n : Name) : PubM (Option String) := do
+  let doc ← findSimpleDocString? (← getEnv) n
+  return doc.map (·.trimAscii.toString) |>.filter (!·.isEmpty)
 
 def nameClash (m : MessageData) : PubM Unit :=
   modify fun a => if a.clash.isSome then a else { a with clash := some m }
@@ -665,7 +673,8 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
     nameClash m!"`{n}` and `{other.decl}` both become the Ruby constant `{ruby}`"
   checkHelperName n ruby
   -- Not after the constructors: a recursive field has to find its own type already there.
-  modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[] } }
+  let doc ← docOf n
+  modify fun a => { a with variants := a.variants.push { decl := n, ruby, ctors := #[], doc } }
   let mut ctors := #[]
   for c in i.ctors do
     let .str _ short := c | return none
@@ -735,7 +744,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
     let default ← match if variant.isNone then getEffectiveDefaultFnForField? env n b else none with
       | some d => (fieldDefault fty d).run'
       | none => pure none
-    fields := fields.push { name, ty := fty, slot, default, inherited, lean := b }
+    fields := fields.push { name, ty := fty, slot, default, inherited, lean := b, doc := ← docOf (n ++ b) }
   unless path.all isConstName do nameClash m!"`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
   let sameClass := (← get).structs.any fun o => o.ruby == ruby && o.decl == decl && generic.isSome
   if let some other := (← get).structs.find? fun o => o.ruby == ruby && !sameClass then
@@ -747,7 +756,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
   let subs := fields.filter (fun (f : PubField) => !f.inherited.isEmpty) |>.map fun f => s!"{f.lean}."
   conditions := conditions.map fun (c, prop, k) => (c, subs.foldl (fun p x => p.replace x "") prop, k)
   let s : PubStruct :=
-    { decl, ruby, fields, trivial, tag := ci.cidx, variant, conditions,
+    { decl, doc := ← docOf decl, ruby, fields, trivial, tag := ci.cidx, variant, conditions,
       ident := (generic.map (·.1)).getD (structIdent ruby), generic := generic.map (·.2),
       emitClass := !sameClass }
   modify fun a => { a with structs := a.structs.push s }
@@ -1002,7 +1011,8 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (
   if let some other := (← get).fns.find? (·.name == name) then
     unless lenient do throwError "`{r}` and `{other.decl}` both become the Ruby method `{name}`"
     return some (.badName, s!"`{other.decl}` already is the Ruby method `{name}`")
-  modify fun a => { a with fns := a.fns.push { decl := r, name, params, result, error, effect, proofs := checks, bounds := limits } }
+  let doc ← docOf r
+  modify fun a => { a with fns := a.fns.push { decl := r, doc, name, params, result, error, effect, proofs := checks, bounds := limits } }
   return none
 
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
@@ -1344,6 +1354,15 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   let deep := stackRescue "Lydite::StackOverflow" s!"`{f.decl}`" "  "
   s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}{deep}  end\n"
 
+-- Not the line as it is: Ruby obeys a `shareable_constant_value: literal` comment anywhere in a file.
+def commentLine (l : String) : String :=
+  if (l.toLower.replace "-" "_").contains "shareable_constant_value" then l.replace ":" "\\:" else l
+
+def comment (doc : Option String) (ind : String) : String :=
+  match doc with
+  | none => ""
+  | some d => String.join (d.splitOn "\n" |>.map fun l => s!"{ind}# {commentLine l}".trimAsciiEnd.toString ++ "\n")
+
 def PubStruct.path (s : PubStruct) : List String := s.ruby.splitOn "::"
 
 -- Not definition order: `Shop::Account = ...` needs `Shop` first, so shorter paths go first.
@@ -1356,13 +1375,15 @@ def Api.containers (a : Api) : List String :=
     (List.range s.path.length).drop 1 |>.map fun n => "::".intercalate (s.path.take n)
   all.eraseDups.filter fun c => !a.structs.any (·.ruby == c)
 
+def Api.containerDoc (a : Api) (c : String) : Option String := a.variants.find? (·.ruby == c) |>.bind (·.doc)
+
 -- Not all containers first: `module Account::Billing` needs the `Account` class above it, so both go by depth.
 def Api.ruby (a : Api) : String :=
-  let items := (a.containers.map fun c => ((c.splitOn "::").length, s!"\n  module {c}; end\n")).toArray ++
-    a.sortedStructs.map fun s => (s.path.length, "\n" ++ s.ruby' a.mod)
+  let items := (a.containers.map fun c => ((c.splitOn "::").length, "\n" ++ comment (a.containerDoc c) "  " ++ s!"  module {c}; end\n")).toArray ++
+    a.sortedStructs.map fun s => (s.path.length, "\n" ++ comment (if s.emitClass then s.doc else none) "  " ++ s.ruby' a.mod)
   String.join (items.insertionSort (·.1 < ·.1) |>.map (·.2)).toList ++
     String.join (a.variants.map (fun v => "\n" ++ v.ruby')).toList ++
-    String.join (a.fns.map (fun f => "\n" ++ f.ruby a.mod)).toList
+    String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod)).toList
 
 -- Not every default by position: Ruby fills positional arguments from the first field on.
 def PubStruct.optionalAt (s : PubStruct) (i : Nat) : String :=
@@ -1375,13 +1396,13 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
     let fields := s.fields.zip types
     let pos := ", ".intercalate (fields.mapIdx fun i (f, t) => s!"{s.optionalAt i}{t} {f.name}").toList
     let kw := ", ".intercalate (fields.map fun (f, t) => s!"{if f.default.isSome then "?" else ""}{f.name}: {t}").toList
-    return s!"{ind}class {s.ruby}{ps} < ::Data\n" ++
-      String.join (fields.map fun (f, t) => s!"{ind}  attr_reader {f.name}: {t}\n").toList ++
+    return comment s.doc ind ++ s!"{ind}class {s.ruby}{ps} < ::Data\n" ++
+      String.join (fields.map fun (f, t) => comment f.doc (ind ++ "  ") ++ s!"{ind}  attr_reader {f.name}: {t}\n").toList ++
       s!"{ind}  def self.new: {ps} ({pos}) -> {s.ruby}{ps}\n{ind}              | {ps} ({kw}) -> {s.ruby}{ps}\n{ind}end\n"
-  let mut out := s!"{ind}class {s.ruby} < ::Data\n"
+  let mut out := comment s.doc ind ++ s!"{ind}class {s.ruby} < ::Data\n"
   if let some v := s.variant then out := out ++ s!"{ind}  include {v}\n"
   for f in s.flat do
-    out := out ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
+    out := out ++ comment f.doc (ind ++ "  ") ++ s!"{ind}  attr_reader {f.name}: {f.ty.rbs}\n"
   let pos := ", ".intercalate (s.flat.mapIdx fun i f => s!"{s.optionalAt i}{f.ty.rbs} {f.name}").toList
   let kw := ", ".intercalate (s.flat.map fun f => s!"{if f.default.isSome then "?" else ""}{f.name}: {f.ty.rbs}").toList
   out := out ++ s!"{ind}  def self.new: ({pos}) -> instance\n"
@@ -1391,7 +1412,7 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
 
 def PubFn.rbs (f : PubFn) (ind : String) : String :=
   let ps := ", ".intercalate (f.params.map fun p => s!"{if p.default.isSome then "?" else ""}{p.ty.rbs} {p.name}").toList
-  s!"{ind}def self.{f.name}: ({ps}) -> {f.result.rbs}\n"
+  comment f.doc ind ++ s!"{ind}def self.{f.name}: ({ps}) -> {f.result.rbs}\n"
 
 def emitRbs (api : Api) : String := Id.run do
   let mod := api.mod
@@ -1402,7 +1423,7 @@ def emitRbs (api : Api) : String := Id.run do
     out := out ++ s!"{ind}module {p}\n"
     ind := ind ++ "  "
   for c in api.containers do
-    out := out ++ s!"{ind}module {c}\n{ind}end\n"
+    out := out ++ comment (api.containerDoc c) ind ++ s!"{ind}module {c}\n{ind}end\n"
   for s in api.sortedStructs do
     out := out ++ s.rbs ind
   -- Not `untyped`: the value is one of the error types of the functions that raise.
