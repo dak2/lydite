@@ -1255,6 +1255,85 @@ class PublicTest < Minitest::Test
     assert_equal [1, 2], rows.rows
   end
 
+  def encoded_entries
+    count = 0
+    TracePoint.new(:call) { count += 1 if _1.method_id == :encode_Kept_Entry }.enable { yield }
+    count
+  end
+
+  def test_the_last_value_of_a_type_is_converted_once
+    sheet = kept_sheet
+    assert_equal [3, 0], Array.new(2) { encoded_entries { Fixture.kept_sheet_bump(sheet, 9) and Fixture.kept_sheet_same(sheet) } }
+    bumped = Fixture.kept_sheet_bump(sheet, 1)
+    assert_equal 0, encoded_entries { assert_equal bumped, Fixture.kept_sheet_same(bumped) }
+    assert_equal 3, encoded_entries { Fiber.new { Fixture.kept_sheet_same(bumped) }.resume }
+  end
+
+  def test_a_value_that_can_still_change_is_converted_each_time
+    loaded = Marshal.load(Marshal.dump(kept_sheet))
+    Fixture.kept_sheet_same(loaded)
+    loaded.entries.pop
+    assert_equal 2, Fixture.kept_sheet_same(loaded).entries.size
+  end
+
+  def test_a_value_frozen_while_it_was_converted_is_converted_again
+    loaded = Marshal.load(Marshal.dump(kept_sheet))
+    TracePoint.new(:return) do |tp|
+      next unless tp.method_id == :encode_Kept_Sheet
+
+      loaded.entries.pop
+      Ractor.make_shareable(loaded)
+    end.enable { Fixture.kept_sheet_bump(loaded, 9) }
+    assert_equal 2, Fixture.kept_sheet_bump(loaded, 9).entries.size
+  end
+
+  def test_a_value_frozen_while_it_was_converted_is_not_the_result
+    loaded = Marshal.load(Marshal.dump(kept_sheet))
+    encoded = 0
+    result = nil
+    TracePoint.new(:return) do |tp|
+      next unless tp.method_id == :encode_Kept_Entry && (encoded += 1) == 3
+
+      loaded.entries.pop
+      Ractor.make_shareable(loaded)
+    end.enable { result = Fixture.kept_sheet_same(loaded) }
+    assert_equal 3, result.entries.size
+    assert_equal 3, Fixture.kept_sheet_bump(result, 9).entries.size
+  end
+
+  def test_a_frozen_thread_can_call
+    sheet = kept_sheet
+    assert_same sheet, Thread.new { Thread.current.freeze && Fixture.kept_sheet_same(sheet) }.value
+  end
+
+  # A signal handler can run between any two lines.
+  def test_a_call_inside_another_call_does_not_change_a_remembered_value
+    path = Fixture::Kept::Path.new(steps: [1, 2, 3])
+    (1..).each do |stop|
+      line = 0
+      inner = nil
+      Fixture.kept_path_flip(path)
+      TracePoint.new(:line) do
+        next unless (line += 1) == stop
+
+        inner = Fixture.kept_path_rest(path)
+        # Not left as the last result: the outer call replaces it.
+        Fixture.kept_path_flip(inner)
+      end.enable(target_thread: Thread.current) do
+        assert_equal [3, 2, 1], Fixture.kept_path_flip(path).steps
+      end
+      break assert_operator(stop, :>, 20) unless inner
+
+      2.times { assert_equal [3, 2], Fixture.kept_path_flip(inner).steps, "line #{stop}" }
+    end
+  end
+
+  def test_a_result_is_not_remembered_with_text_ruby_cannot_see
+    quote = Fixture.kept_quote_trim(Fixture::Kept::Quote.new(lines: [1], text: " abc "))
+    assert_equal "abc", quote.text
+    assert_equal "abc", Fixture.kept_quote_source(quote)
+  end
+
   def test_a_map_in_a_value_comes_back_in_lean_order
     counts = ("a".."z").to_h { [_1, 1] }
     stock = Fixture::Kept::Stock.new(id: 1, counts:)

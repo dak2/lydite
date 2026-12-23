@@ -2317,6 +2317,23 @@ def Plan.finish : Plan → Plan
   | .both a b => .both a b.finish
   | .done n _ => .done n true
 
+-- Not a constructor in Lean: a structure with one field besides proofs is that field.
+structure Path where
+  steps : List Nat
+  short : steps.length < 100
+
+def Path.flip (memo : Path) : Path := ⟨memo.steps.reverse, by simpa using memo.short⟩
+
+def Path.rest (p : Path) : Path := ⟨p.steps.tail, by have := p.short; simp; omega⟩
+
+structure Quote where
+  lines : List Nat
+  text : String.Slice
+
+def Quote.trim (q : Quote) : Quote := { q with text := q.text.copy.trimAscii }
+
+def Quote.source (q : Quote) : String := q.text.str
+
 end Kept
 
 end Fixture

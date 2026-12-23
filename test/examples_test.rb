@@ -36,6 +36,36 @@ class ExamplesTest < Minitest::Test
     assert_operator seen.values.min, :>, 300
   end
 
+  def test_booking_calls_give_the_same_results_however_a_schedule_was_passed_before
+    booking = load_booking
+    key = :"Booking::Lydite.memo"
+    threads = Array.new(4) do |seed|
+      Thread.new do
+        random = Random.new(seed)
+        states = [booking.empty]
+        Array.new(300) do |i|
+          state = states.sample(random:)
+          room = %w[A B].sample(random:)
+          start = random.rand(100)
+          slot = booking::Slot.new(start:, stop: start + 1 + random.rand(9))
+          call = [[:reserve, state, room, "g#{i}", slot], [:cancel, state, random.rand(1..9)], [:agenda, state, room],
+                  [:openings, state, room, 0, 100, 3]].sample(random:)
+          results = [false, true].map do |forget|
+            Thread.current[key] = nil if forget
+            booking.public_send(*call)
+          rescue booking::Lydite::Error => e
+            e.value
+          end
+          states << results[0] if results[0].is_a?(booking::Schedule)
+          results
+        end
+      end
+    end
+    pairs = threads.flat_map(&:value)
+    pairs.each { |remembered, converted| assert_equal converted, remembered }
+    assert_operator pairs.count { |r, _| r.is_a?(booking::Schedule) }, :>, 200
+  end
+
   def test_booking_loads_many_reservations_without_comparing_every_pair
     booking = load_booking
     # Not a time limit: CI machines vary. The name shows that the pairwise default was not picked.

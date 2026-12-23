@@ -1356,22 +1356,46 @@ def stackRescue (error what ind : String) : String :=
 -- Not every type: Lean may give back another value than Ruby passed (a Float32 rounded, a map in its own order),
 -- and a parameterized structure's class does not freeze its fields.
 -- Not an Array, though it is safe: a kept value counts as shared, so Lean would copy the Array on its first write.
-def PubType.keeps (kept : List String) : PubType → Bool
+def PubType.keeps (kept : List String) (slices : Bool) : PubType → Bool
+  | .slice => slices
   | .float32 | .array _ | .vector .. | .map .. | .set .. | .generic .. | .param _ => false
   | .struct r => kept.contains r
-  | .option e | .list e | .subtype e .. => e.keeps kept
-  | .prod a b => a.keeps kept && b.keeps kept
+  | .option e | .list e | .subtype e .. => e.keeps kept slices
+  | .prod a b => a.keeps kept slices && b.keeps kept slices
   | _ => true
 
-def Api.kept (a : Api) : List String := Id.run do
+def PubType.flat (known : List String) : PubType → Bool
+  | .list _ => false
+  | .struct r => known.contains r
+  | .option e | .subtype e .. => e.flat known
+  | .prod a b => a.flat known && b.flat known
+  | _ => true
+
+def Api.kept (a : Api) (slices := true) : List String := Id.run do
   let mut kept := (a.structs.filter (·.generic.isNone)).toList.map (·.ruby) ++ a.variants.toList.map (·.ruby)
   repeat
     let next := kept.filter fun r =>
-      a.structs.all (fun s => s.ruby != r || s.fields.all (·.ty.keeps kept)) &&
+      a.structs.all (fun s => s.ruby != r || s.fields.all (·.ty.keeps kept slices)) &&
       a.variants.all (fun v => v.ruby != r || v.ctors.all (kept.contains ·.1))
     if next.length == kept.length then break
     kept := next
   return kept
+
+-- Not every type: finding a small value again costs as much as converting it.
+-- Not a type holding a Slice: a result's Slice still has the text around it, which Ruby never sees, so a call would
+-- depend on whether its argument was remembered.
+def Api.recalled (a : Api) : List String := Id.run do
+  let kept := a.kept (slices := false)
+  let mut flat : List String := []
+  repeat
+    let next := kept.filter fun r =>
+      a.structs.all (fun s => s.ruby != r || s.fields.all (·.ty.flat flat)) &&
+      a.variants.all (fun v => v.ruby != r || v.ctors.all (flat.contains ·.1))
+    if next.length == flat.length then break
+    flat := next
+  let taken := a.fns.toList.flatMap fun f => f.params.toList.filterMap fun p =>
+    match p.ty with | .struct r => some r | _ => none
+  return kept.filter fun r => !flat.contains r && taken.contains r
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.run do
   let r := s.ruby
@@ -1435,7 +1459,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
     if f.inherited.isEmpty then s!"{f.name}: {decoded f}" else s!"**{decoded f}.to_h").toList
   out := out ++ s!"\n  private def decode_{id}(c) = {if names.isEmpty then s!"{r}.new"
     else if s.generic.isSome then s!"{r}.new({decodeArgs})"
-    else if kept && !s.trivial then s!"(v = c.origin).is_a?({r}) ? v : Lydite.build({r}, \{ {decodeArgs} })"
+    else if kept && !s.trivial then s!"(v = c.origin).is_a?({r}) ? v : c.adopt(Lydite.build({r}, \{ {decodeArgs} }))"
     else s!"Lydite.build({r}, \{ {decodeArgs} })"}\n"
   let field (f : PubField) := f.ty.toLean (if f.inherited.isEmpty then s!"v.{f.name}" else f.parentNew "v.")
   if s.trivial then
@@ -1446,12 +1470,15 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
   if objs.isEmpty && scalars.isEmpty then
     return out ++ s!"\n  private def encode_{id}(_v) = {s.tag}\n"
   let ctor := newCtor (toString s.tag) objs.toList
-  if scalars.isEmpty then
-    return out ++ s!"\n  private def encode_{id}(v) = {ctor}{if kept then ".keep(v)" else ""}\n"
-  out := out ++ s!"\n  private def encode_{id}(v)\n    c = {ctor}\n"
+  if scalars.isEmpty && !kept then
+    return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
+  -- Not kept if it can still change, such as one from `Marshal.load`: a result would change with it.
+  -- Not checked after reading the fields: another thread may change it and then freeze it.
+  let fixed := if kept then "    fixed = ::Ractor.shareable?(v)\n" else ""
+  out := out ++ s!"\n  private def encode_{id}(v)\n{fixed}    c = {ctor}\n"
   for (k, e) in scalars do
     out := out ++ s!"    c.scalars![{k}] = {e}\n"
-  return out ++ s!"    c{if kept then ".keep(v)" else ""}\n  end\n"
+  return out ++ s!"    {if kept then "fixed ? c.keep(v) : c" else "c"}\n  end\n"
 
 def PubVariant.ruby' (v : PubVariant) (mod : Name) : String :=
   let id := v.ident
@@ -1479,11 +1506,21 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.fns.any (·.error.isSome) then [.error] else []) ++
     (if a.fns.isEmpty then [] else [.trace]) ++
     (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
+    (if a.recalled.isEmpty then [] else [.recall]) ++
     types.toList.flatMap (·.helpers)
 
-def PubFn.ruby (f : PubFn) (mod : Name) : String :=
+def PubFn.ruby (f : PubFn) (mod : Name) (recalled : List String) : String :=
+  let name (t : PubType) := match t with | .struct r => if recalled.contains r then some r else none | _ => none
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
-  let lean := f.params.map fun p => p.ty.toLean p.name
+  -- Not a fixed name: a parameter may have it.
+  let memo := (List.range (f.params.size + 1)).map ("memo" ++ "".pushn '_' ·) |>.find? (fun m => f.params.all (·.name != m)) |>.getD "memo"
+  let usesMemo := (name f.result).isSome || f.params.any (name ·.ty |>.isSome)
+  let lean := f.params.map fun p => match name p.ty with
+    | some r => s!"Lydite.recall({memo}, :\"{r}\", {p.name}) \{ {p.ty.toLean p.name} }"
+    | none => p.ty.toLean p.name
+  let result (v : String) := match name f.result with
+    | some r => s!"{v}.then \{ |c| Lydite.remember({memo}, :\"{r}\", c) \{ {f.result.ofLean "c"} } }"
+    | none => f.result.ofLean v
   let conds := f.bounds ++ f.proofs.map (·.2)
   let checks := conds.foldl (init := checks) fun out (check, prop, arity) =>
     out ++ s!"    raise ::ArgumentError, \"arguments must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({", ".intercalate (lean.extract 0 arity).toList}) == 1\n"
@@ -1491,7 +1528,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
   -- Not without the world: an `IO` function takes it as its last argument.
   let world := if f.effect == .pure then #[] else #["nil"]
   let call := s!"{f.decl.mangle}({", ".intercalate (args ++ world).toList})"
-  let unit (v : String) := if f.result.reprBase matches .unit then "nil" else f.result.ofLean v
+  let unit (v : String) := if f.result.reprBase matches .unit then "nil" else result v
   let ps := f.params.map fun p => match p.default with | some v => s!"{p.name} = {v}" | none => p.name
   let body := match f.effect, f.error with
     -- Not a bare `IOError`: a structure of the module may have that name.
@@ -1500,13 +1537,14 @@ def PubFn.ruby (f : PubFn) (mod : Name) : String :=
     | .eio, some e =>
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 1\n\n      {unit "r.f0"}\n    end\n"
     -- Not `nil` alone: the call that yields the unit still has to run.
-    | _, none => if f.result.reprBase matches .unit then s!"    {call}\n    nil\n" else s!"    {f.result.ofLean call}\n"
+    | _, none => if f.result.reprBase matches .unit then s!"    {call}\n    nil\n" else s!"    {result call}\n"
     | _, some e =>
       -- Not a local variable: it could take the name of a parameter.
       s!"    {call}.then do |r|\n      raise Lydite::Error, {e.ofLean "r.f0"} if r.tag == 0\n\n" ++
-        s!"      {f.result.ofLean "r.f0"}\n    end\n"
+        s!"      {result "r.f0"}\n    end\n"
   let deep := stackRescue "Lydite::StackOverflow" s!"`{f.decl}`" "  "
-  s!"  def {f.name}({", ".intercalate ps.toList})\n{checks}{body}{deep}  end\n"
+  s!"  def {f.name}({", ".intercalate ps.toList})\n{if usesMemo then s!"    {memo} = Lydite.take_memo\n" else ""}{checks}{body}{deep}" ++
+    (if usesMemo then s!"  ensure\n    Lydite.put_memo({memo})\n" else "") ++ "  end\n"
 
 -- Not the line as it is: Ruby obeys a `shareable_constant_value: literal` comment anywhere in a file.
 def commentLine (l : String) : String :=
@@ -1539,11 +1577,12 @@ def Api.containerParams (a : Api) (c : String) : String :=
 -- Not all containers first: `module Account::Billing` needs the `Account` class above it, so both go by depth.
 def Api.ruby (a : Api) : String :=
   let kept := a.kept
+  let recalled := a.recalled
   let items := (a.containers.map fun c => ((c.splitOn "::").length, "\n" ++ comment (a.containerDoc c) "  " ++ s!"  module {c}; end\n")).toArray ++
     a.sortedStructs.map fun s => (s.path.length, "\n" ++ comment (if s.emitClass then s.doc else none) "  " ++ s.ruby' a.mod (kept.contains s.ruby))
   String.join (items.insertionSort (·.1 < ·.1) |>.map (·.2)).toList ++
     String.join (a.variants.map (fun v => "\n" ++ v.ruby' a.mod)).toList ++
-    String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod)).toList
+    String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod recalled)).toList
 
 -- Not every default by position: Ruby fills positional arguments from the first field on.
 def PubStruct.optionalAt (s : PubStruct) (i : Nat) : String :=
