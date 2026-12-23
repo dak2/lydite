@@ -742,6 +742,9 @@ def hashPair (a : Nat) (s : String) : UInt64 := hash (a, s)
 def hashList (xs : List Nat) : UInt64 := hash xs
 def hashMisc (b : Bool) (c : Char) (o : Option Nat) : UInt64 := mixHash (hash b) (mixHash (hash c) (hash o))
 
+def groupBy (k : Nat) (xs : List Nat) : List (Nat × List Nat) :=
+  (xs.foldl (fun (m : Std.TreeMap Nat (List Nat)) x => m.alter (x % k) fun o => some (x :: o.getD [])) {}).toList
+
 end Maps
 
 namespace Enums
@@ -1688,6 +1691,17 @@ def sheet : List (List Nat) → Nat
 def book : List (List (List Nat)) → Nat
   | [] => 0
   | s :: ss => let n := book ss; n + sheet s
+
+@[noinline] def step (n : Nat) : Nat := n + 1
+
+open Lean in
+macro "steps! " k:num t:term:max : term => k.getNat.foldM (fun _ _ acc => `(step $acc)) t
+
+def large : List Nat → Nat
+  | [] => 0
+  | x :: xs =>
+    if x % 2 == 0 then let r := large xs; x + steps! 130 r
+    else let y := steps! 9 x; let r := large xs; 7 * y + steps! 130 r
 
 end Linear
 

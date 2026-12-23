@@ -579,6 +579,7 @@ def linearCases : List Case := [
   ⟨``Linear.bushSort, [v ([3, 9, 1, 7, 5, 2] : List Nat)], v (Linear.bushSort [3, 9, 1, 7, 5, 2])⟩,
   ⟨``Linear.roseSum, [v 70, v 5], v (Linear.roseSum 70 5)⟩,
   ⟨``Linear.wide, [v 3, v (List.replicate 100 7)], v (Linear.wide 3 (List.replicate 100 7))⟩,
+  ⟨``Linear.large, [v ([1, 2, 3, 4] : List Nat)], v (Linear.large [1, 2, 3, 4])⟩,
   ⟨``Linear.twice, [v ([] : List Nat)], v (Linear.twice [])⟩,
   ⟨``Linear.keep, [v ([] : List Nat)], v (Linear.keep [])⟩,
   ⟨``Linear.scan, [v 0, v ([] : List Nat)], v (Linear.scan 0 [])⟩,
@@ -627,6 +628,8 @@ def ratCases : List Case :=
 
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
+  ⟨``Maps.groupBy, [v 23, v ((List.range 60).map (· * 7))], v (Maps.groupBy 23 ((List.range 60).map (· * 7)))⟩,
+  ⟨``Maps.groupBy, [v 40, v ((List.range 90).map (· * 39))], v (Maps.groupBy 40 ((List.range 90).map (· * 39)))⟩,
   ⟨``Maps.squares, [v ([] : List Nat)], v (Maps.squares ([] : List Nat))⟩,
   ⟨``Maps.lookup, [v ([] : List Nat), v 0], v (Maps.lookup ([] : List Nat) 0)⟩,
   ⟨``Maps.without, [v ([] : List Nat), v 0], v (Maps.without ([] : List Nat) 0)⟩,
