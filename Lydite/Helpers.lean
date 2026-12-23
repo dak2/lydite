@@ -69,6 +69,18 @@ def ctorCode : String :=
       attr_accessor :tag, :rc
       # Not created on read: IR writes every scalar of a constructor before reading it.
       attr_reader :scalars
+      # Not decoded again: a value Lean only moved comes back as the Data it was made from.
+      attr_reader :origin
+
+      # Not an owned constructor: writing to it in place would leave `origin` out of date.
+      # Not a Data that can still change, such as one from `Marshal.load`: a result would change with it.
+      def keep(data)
+        if ::Ractor.shareable?(data)
+          @rc = 0
+          @origin = data
+        end
+        self
+      end
 
       def self.of(tag, fields)
         return CtorN.new(tag, *fields.first(" ++ toString ctorWidth ++ "), fields.drop(" ++ toString ctorWidth ++ ")) if fields.size > " ++ toString ctorWidth ++ "
@@ -341,9 +353,10 @@ def code : Helper → String
   -- Not `new`: Lean already proved a result, and running its conditions again can cost more than the call.
   | .build => "    INITIALIZE = ::Data.instance_method(:initialize)
 
-    def build(type, **fields)
+    # Not keyword arguments: Ruby would copy them into a second Hash.
+    def build(type, fields)
       v = type.allocate
-      INITIALIZE.bind_call(v, **fields)
+      INITIALIZE.bind_call(v, fields)
       v
     end
 "

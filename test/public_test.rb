@@ -1204,6 +1204,80 @@ class PublicTest < Minitest::Test
     assert result.frozen? && result.ids.frozen?
   end
 
+  def kept_sheet(name: "a")
+    entries = Array.new(3) { |i| Fixture::Kept::Entry.new(name: "#{name}#{i}", count: i, level: 255) }
+    Fixture::Kept::Sheet.new(title: "t", entries:)
+  end
+
+  def test_a_value_lean_did_not_change_comes_back_as_the_same_object
+    sheet = kept_sheet
+    assert_same sheet, Fixture.kept_sheet_same(sheet)
+    bumped = Fixture.kept_sheet_bump(sheet, 1)
+    assert_equal [true, false, true], bumped.entries.zip(sheet.entries).map { |a, b| a.equal?(b) }
+    assert_equal sheet.entries[1].with(level: 0), bumped.entries[1]
+  end
+
+  def test_lean_updates_leave_the_passed_value_as_it_was
+    sheet = kept_sheet
+    entry = sheet.entries[2]
+    2.times do
+      assert_equal entry.with(name: "a2#{"0123456789" * 10}", count: 102, level: 99), Fixture.kept_entry_stamp(entry, 100)
+      assert_equal 0, Fixture.kept_sheet_bump(sheet, 2).entries[2].level
+    end
+    assert_equal kept_sheet, sheet
+  end
+
+  def test_a_value_that_can_still_change_is_not_shared_with_the_result
+    loaded = Marshal.load(Marshal.dump(kept_sheet))
+    result = Fixture.kept_sheet_same(loaded)
+    loaded.entries[0].name << "!"
+    loaded.entries.clear
+    assert_equal kept_sheet, result
+    assert_same result, Fixture.kept_sheet_same(result)
+  end
+
+  def test_an_unchanged_part_of_a_recursive_value_is_kept
+    k = Fixture::Kept::Plan
+    left = k::Step.new(name: "a", rest: k::Done.new(n: 1, last: false))
+    right = k::Done.new(n: 2, last: false)
+    result = Fixture.kept_plan_finish(k::Both.new(a: left, b: right))
+    assert_same left, result.a
+    assert_equal k::Done.new(n: 2, last: true), result.b
+  end
+
+  def test_an_array_field_is_still_updated_in_place
+    rows = Fixture::Kept::Rows.new(title: "t", rows: [1, 2])
+    owns = 0
+    TracePoint.new(:call) { owns += 1 if _1.method_id == :own }.enable do
+      assert_equal rows.with(rows: [1, 2, 3]), Fixture.kept_rows_add(rows, 3)
+    end
+    assert_equal 0, owns
+    assert_equal [1, 2], rows.rows
+  end
+
+  def test_a_map_in_a_value_comes_back_in_lean_order
+    counts = ("a".."z").to_h { [_1, 1] }
+    stock = Fixture::Kept::Stock.new(id: 1, counts:)
+    backward = Fixture::Kept::Stock.new(id: 1, counts: counts.to_a.reverse.to_h)
+    orders = [stock, backward].map { Fixture.kept_stock_same(_1).counts.keys }
+    refute_equal counts.keys, orders[0]
+    refute_equal counts.keys.reverse, orders[1]
+  end
+
+  def test_a_kept_value_holds_utf_8_text
+    sheet = kept_sheet(name: "a".encode(Encoding::US_ASCII))
+    sheet = sheet.with(title: "t".encode(Encoding::US_ASCII))
+    assert_equal Encoding::UTF_8, Fixture.kept_sheet_same(sheet).title.encoding
+  end
+
+  def test_a_value_lean_rounds_comes_back_rounded_at_any_depth
+    k = Fixture::Kept
+    log = k::Log.new(id: 1, last: k::Rough.new(id: 2, reading: k::Reading.new(level: 0.1), limit: 0.2))
+    single = ->(x) { [x].pack("f").unpack1("f") }
+    result = Fixture.kept_log_same(log)
+    assert_equal [single.(0.1), single.(0.2)], [result.last.reading.level, result.last.limit]
+  end
+
   def test_structures_named_like_ruby_classes_do_not_hide_them
     f = Fixture
     args = [f::Encoding.new(bits: 8), f::Process.new(pid: 1, name: "a"), f::Data.new(bytes: "xy".b), f::Math::Add.new(a: 2, b: 3),
