@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,7 +28,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -48,7 +48,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall => []
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
   let fs := (List.range n).map (s!"f{·}")
@@ -73,13 +73,15 @@ def ctorCode : String :=
       attr_reader :origin
 
       # Not an owned constructor: writing to it in place would leave `origin` out of date.
-      # Not a Data that can still change, such as one from `Marshal.load`: a result would change with it.
       def keep(data)
-        if ::Ractor.shareable?(data)
-          @rc = 0
-          @origin = data
-        end
+        @rc = 0
+        @origin = data
         self
+      end
+
+      def adopt(data)
+        keep(data) if ::Ractor.shareable?(data)
+        data
       end
 
       def self.of(tag, fields)
@@ -349,6 +351,53 @@ def code : Helper → String
         name ? \"#{l.path}:#{l.lineno}:in '#{name}'\" : l.to_s
       end
     end
+"
+  -- Not for every thread at once: a call counts holders in the converted value, and two threads would lose counts.
+  -- Not more than two values of each type, the last argument and the last result: they stay in memory until replaced.
+  -- Not the last result alone: an app may try several calls on one state.
+  | .recall => "    # Not left in place during a call: a signal handler that calls Lydite would count holders in the same values.
+    # Not on a frozen thread: Ruby refuses to store anything there.
+    def take_memo
+      thread = ::Thread.current
+      return {} if thread.frozen?
+
+      memo = thread[MEMO]
+      thread[MEMO] = nil
+      memo || {}
+    end
+
+    def put_memo(memo)
+      thread = ::Thread.current
+      thread[MEMO] = memo unless thread.frozen?
+    end
+
+    def recall(memo, type, data)
+      last = memo[type] ||= [nil, nil]
+      known, c = last[0]
+      return c if data.equal?(known)
+
+      known, c = last[1]
+      if data.equal?(known)
+        last[0] = last[1]
+        return c
+      end
+
+      # Not checked after converting: another thread may change the Data and then freeze it.
+      return yield unless ::Ractor.shareable?(data)
+
+      c = yield.freeze
+      # Not two assignments: a `Timeout` between them would pair a value with the conversion of another.
+      last[0] = [data, c]
+      c
+    end
+
+    def remember(memo, type, c)
+      pair = [yield, c.freeze]
+      (memo[type] ||= [nil, nil])[1] = pair
+      pair[0]
+    end
+    MEMO = :\"#{name}.memo\"
+    private_constant :MEMO
 "
   -- Not `new`: Lean already proved a result, and running its conditions again can cost more than the call.
   | .build => "    INITIALIZE = ::Data.instance_method(:initialize)
