@@ -726,6 +726,18 @@ class CompileTest < Minitest::Test
     end
   end
 
+  # Not a run with YJIT: only Ruby 4.0.0 to 4.0.5 mixes up the locals of a larger method (Ruby bug 22074).
+  def test_no_method_has_over_256_locals
+    count = lambda do |iseq, found = {}|
+      found[iseq.label] = iseq.to_a[4][:local_size]
+      iseq.each_child { |child| count.(child, found) }
+      found
+    end
+    locals = count.(RubyVM::InstructionSequence.compile_file(File.join(OUT_DIR, "fixture.rb")))
+    assert_operator locals.keys.grep(/TreeMap_Internal_Impl_balance/).size, :>, 0
+    assert_empty locals.select { |_, n| n > 256 }
+  end
+
   def test_build_failure_of_the_module_fails
     Dir.mktmpdir do |dir|
       # Not a default target: a bare `lake build` would skip it.

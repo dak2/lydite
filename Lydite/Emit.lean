@@ -43,26 +43,87 @@ def exprVars : IR.Expr → Array VarId
   | .lit _ => #[]
 where args (ys : Array Arg) := ys.filterMap fun | .var x => some x | .erased => none
 
--- Not scoped: ids are unique in a declaration, so what is read but never bound is free.
-partial def reads (numbers : Std.HashSet Nat) (b : FnBody) (s : Std.TreeSet Nat × Std.HashSet Nat := ({}, {})) :
-    Std.TreeSet Nat × Std.HashSet Nat :=
-  let use (xs : Array VarId) := (xs.foldl (fun u x => u.insert x.idx) s.1, s.2)
-  match b with
-  | .vdecl x _ e b => let (u, d) := use (exprVars e); reads numbers b (u, d.insert x.idx)
-  | .jdecl _ ps v b => reads numbers b (reads numbers v (s.1, ps.foldl (fun d p => d.insert p.x.idx) s.2))
-  | .case _ x _ alts => alts.foldl (fun s alt => reads numbers alt.body s) (use #[x])
-  | .ret a => use (exprVars.args #[a])
-  | .jmp _ ys => use (exprVars.args ys)
-  | .set x _ y b => reads numbers b (use ((exprVars.args #[y]).push x))
-  | .uset x _ y b | .sset x _ _ y _ b => reads numbers b (use #[x, y])
-  | .setTag x _ b => reads numbers b (use #[x])
-  | .inc x _ _ _ b | .dec x _ _ _ b => reads numbers b (if numbers.contains x.idx then s else use #[x])
-  | .del _ b => reads numbers b s
-  | .unreachable => s
+partial def boundCount : FnBody → Nat
+  | .jdecl _ ps v b => ps.size + boundCount v + boundCount b
+  | .case _ _ _ alts => alts.foldl (· + boundCount ·.body) 0
+  | b => if b.isTerminal then 0 else (if b matches .vdecl .. then 1 else 0) + boundCount b.body
 
-def freeVars (numbers : Std.HashSet Nat) (x : VarId) (b : FnBody) : List VarId :=
-  let (used, bound) := reads numbers b
-  used.toList.filter (fun i => i != x.idx && !bound.contains i) |>.map (⟨·⟩)
+-- Not kept: a number never has a holder count in Ruby.
+partial def dropCounts (numbers : Std.HashSet Nat) : FnBody → FnBody
+  | .inc x n c p b => if numbers.contains x.idx then dropCounts numbers b else .inc x n c p (dropCounts numbers b)
+  | .dec x n c p b => if numbers.contains x.idx then dropCounts numbers b else .dec x n c p (dropCounts numbers b)
+  | .jdecl j ps v b => .jdecl j ps (dropCounts numbers v) (dropCounts numbers b)
+  | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (dropCounts numbers)))
+  | b => if b.isTerminal then b else b.setBody (dropCounts numbers b.body)
+
+abbrev Live := Std.TreeSet Nat
+
+structure LiveAfter where
+  vars : Std.HashMap Nat Live := {}
+  joins : Std.HashMap Nat Live := {}
+
+-- Not scoped: ids are unique in a declaration, so one map holds what is still read after each binding.
+partial def live (b : FnBody) : StateM LiveAfter Live := do
+  let use (xs : Array VarId) (s : Live) : Live := xs.foldl (·.insert ·.idx) s
+  match b with
+  | .vdecl x _ e b =>
+    let after := (← live b).erase x.idx
+    modify fun s => { s with vars := s.vars.insert x.idx after }
+    return use (exprVars e) after
+  | .jdecl j ps v b =>
+    let after := ps.foldl (·.erase ·.x.idx) (← live v)
+    modify fun s => { s with joins := s.joins.insert j.idx after }
+    live b
+  | .case _ x _ alts => return use #[x] (← alts.foldlM (fun s alt => return s.insertMany (← live alt.body)) {})
+  | .ret a => return use (exprVars.args #[a]) {}
+  | .jmp j ys => return use (exprVars.args ys) ((← get).joins.getD j.idx {})
+  | .set x _ y b => return use ((exprVars.args #[y]).push x) (← live b)
+  | .uset x _ y b | .sset x _ _ y _ b => return use #[x, y] (← live b)
+  | .setTag x _ b | .inc x _ _ _ b | .dec x _ _ _ b => return use #[x] (← live b)
+  | .del _ b => live b
+  | .unreachable => return {}
+
+def freeVars (x : VarId) (b : FnBody) : List VarId :=
+  ((live b).run' {}).run.erase x.idx |>.toList.map (⟨·⟩)
+
+-- Not one name per variable: a name is free again once its variable is no longer read.
+partial def reuseNames (after : LiveAfter) (taken : Live) (names : Std.HashMap Nat Nat) (b : FnBody) : FnBody :=
+  let name (i : Nat) : Nat := names.getD i i
+  let var (x : VarId) : VarId := ⟨name x.idx⟩
+  let fresh (used : Live) : Nat := Id.run do
+    for i in [1:used.size + 1] do unless used.contains i do return i
+    return used.size + 1
+  let busy (l : Live) : Live := l.foldl (fun s i => s.insert (name i)) taken
+  let go := reuseNames after taken names
+  match b with
+  | .vdecl x t e b =>
+    let i := fresh (busy (after.vars.getD x.idx {}))
+    .vdecl ⟨i⟩ t (MapVars.mapExpr var e) (reuseNames after taken (names.insert x.idx i) b)
+  | .jdecl j ps v b => Id.run do
+    let mut used := busy (after.joins.getD j.idx {})
+    let mut inner := names
+    let mut qs := #[]
+    for p in ps do
+      let i := fresh used
+      used := used.insert i
+      inner := inner.insert p.x.idx i
+      qs := qs.push { p with x := ⟨i⟩ }
+    return .jdecl j qs (reuseNames after taken inner v) (go b)
+  | .case t x ty alts => .case t (var x) ty (alts.map (·.modifyBody go))
+  | .ret a => .ret (MapVars.mapArg var a)
+  | .jmp j ys => .jmp j (MapVars.mapArgs var ys)
+  | .set x i y b => .set (var x) i (MapVars.mapArg var y) (go b)
+  | .setTag x c b => .setTag (var x) c (go b)
+  | .uset x i y b => .uset (var x) i (var y) (go b)
+  | .sset x i o y t b => .sset (var x) i o (var y) t (go b)
+  | .inc x n c p b => .inc (var x) n c p (go b)
+  | .dec x n c p b => .dec (var x) n c p (go b)
+  | .del x b => .del (var x) (go b)
+  | .unreachable => .unreachable
+
+-- Not more: YJIT in Ruby 4.0.0 to 4.0.5 mixes up the locals of a method with over 256 (Ruby bug 22074). The rest is
+-- for `state`, `stack` and the like. Not a guarantee: values all in use at once cannot share a name.
+def maxVars := 240
 
 partial def callsSelf (self : Name) : FnBody → Bool
   | .vdecl _ _ (.fap c ..) b => c == self || callsSelf self b
@@ -77,8 +138,10 @@ partial def cutCalls (self : Name) (scope : List (JoinPointId × Array Param × 
     if c == self then
       if let .ret (.var r) := b then if r == x then return .vdecl x t e b
       let rest := scope.foldl (init := b) fun b (j, ps, v) => if (jumpCounts b {}).contains j.idx then .jdecl j ps v b else b
+      let k := (← get).size
       modify (·.push (x, rest))
-      return .vdecl x t e .unreachable
+      -- Not `x`: in a large method another variable may have its name.
+      return .vdecl ⟨k⟩ t e .unreachable
     return .vdecl x t e (← cutCalls self scope b)
   | .jdecl j ps v b =>
     let v' ← cutCalls self scope v
@@ -126,9 +189,7 @@ structure Ctx where
   countsDepth : Bool := false
   inlined : Std.HashMap Nat (Array Param × FnBody)
   states : Std.HashMap Nat (Nat × Array Param)
-  -- Not counted: a number never has a holder count in Ruby.
-  numbers : Std.HashSet Nat := {}
-  saves : Std.HashMap Nat (List String) := {}
+  saves : Array (List String) := #[]
   ret : String → List String
 
 abbrev FnM := StateT (List Helper) (Except String)
@@ -215,7 +276,7 @@ def skipScalar (mayBeScalar : Bool) (x : VarId) : String :=
 partial def dropsNext (p : VarId) : FnBody → Bool
   | .dec q _ _ _ b => q == p || dropsNext p b
   | .inc q _ _ _ b => q != p && dropsNext p b
-  | .vdecl _ _ (.proj ..) b => dropsNext p b
+  | .vdecl x _ (.proj ..) b => x != p && dropsNext p b
   | _ => false
 
 partial def emitBody (ind : Nat) : FnBody → EmitM String
@@ -225,23 +286,21 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
     if r == x then return ← retStr ind (← callStr c ys)
     return s!"{pad ind}{varName x} = {← callStr c ys}\n" ++ (← retStr ind (varName r))
   | .vdecl x _ (.proj i p) (.inc y 1 c q b) => do
-    if x == y && dropsNext p b then
+    if x == y && x != p && dropsNext p b then
       need .rc
       return s!"{pad ind}{varName x} = Lydite.take({fieldOf (varName p) i}, {varName p})\n" ++ (← emitBody ind b)
     return s!"{pad ind}{varName x} = {← exprStr (.proj i p)}\n" ++ (← emitBody ind (.inc y 1 c q b))
   | .vdecl x _ e b => do
     let ctx ← read
-    if let some saved := ctx.saves.get? x.idx then if let .fap _ ys .. := e then
+    if let .fap c ys .. := e then if c == ctx.self then if let some saved := ctx.saves[x.idx]? then
       return s!"{pad ind}stack << {" << ".intercalate saved}\n" ++ restart ctx ind ys
     return s!"{pad ind}{varName x} = {← exprStr e}\n" ++ (← emitBody ind b)
   | .jdecl _ _ _ b => emitBody ind b
   | .inc x n c _ b => do
-    if (← read).numbers.contains x.idx then return ← emitBody ind b
     need .rc
     let more := if n == 1 then "" else s!", {n}"
     return s!"{pad ind}Lydite.inc({varName x}{more}){skipScalar c x}\n" ++ (← emitBody ind b)
   | .dec x n c _ b => do
-    if (← read).numbers.contains x.idx then return ← emitBody ind b
     need .rc
     return String.join (List.replicate n s!"{pad ind}Lydite.dec({varName x}){skipScalar c x}\n") ++ (← emitBody ind b)
   | .del _ b => emitBody ind b
@@ -327,12 +386,11 @@ def emitLoop (ctx : Ctx) (ind : Nat) (cond : String) (jps : Array (JoinPointId �
 -- Not plain recursion for one self call per call: a list of 1,000 would overflow a Fiber. One loop goes down
 -- saving what the rest of each call needs, and another runs those rests from the last call back.
 def emitLinear (ctx : Ctx) (body : FnBody) (calls : Array (VarId × FnBody)) : FnM String := do
-  let frames := calls.map fun (x, rest) => (freeVars ctx.numbers x rest).map varName
+  let frames := calls.map fun (x, rest) => (freeVars x rest).map varName
   let saved := frames.mapIdx fun k vars =>
     if calls.size > 1 then vars ++ [toString k] else if vars.isEmpty then ["nil"] else vars
-  let saves := .ofList (calls.zip saved |>.map fun ((x, _), s) => (x.idx, s)).toList
   let (jps, shared) ← layout ctx.self #[body]
-  let down ← emitLoop { ctx with loop := true, saves, ret := fun v => [s!"r = {v}", "break"] } 4 "true" jps shared (emitBody · body)
+  let down ← emitLoop { ctx with loop := true, saves := saved, ret := fun v => [s!"r = {v}", "break"] } 4 "true" jps shared (emitBody · body)
   let (jps, shared) ← layout ctx.self (calls.map (·.2))
   let ret := fun v => if shared then [s!"r = {v}", "state = 0", "next"] else [s!"r = {v}"]
   let resume (ind : Nat) (k : Nat) : EmitM String := do
@@ -369,24 +427,29 @@ def callsBack (decls : Std.HashMap Name Decl) (f : Name) (body : FnBody) : Bool 
 def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Array Param) (body : FnBody) :
     FnM String := do
   let header (name : String) := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
-  let ctx : Ctx := { decls, self := f, params := xs, loop := false, inlined := {}, states := {}, numbers := numbers decls body, ret := ([·]) }
+  let ctx : Ctx := { decls, self := f, params := xs, loop := false, inlined := {}, states := {}, ret := ([·]) }
+  let lean := body
+  let body := dropCounts (numbers decls lean) lean
+  let count := boundCount body
+  let body := if xs.size + count ≤ maxVars then body else
+    reuseNames ((live body).run {}).run.2 (xs.foldl (·.insert ·.x.idx) {}) {} body
   let (cut, calls) := (cutCalls f [] body).run #[]
   -- Not for a tree, whether one call visits all of it or picks a side: it is seldom deep, and plain calls are faster.
-  if !calls.isEmpty && !calls.any (callsSelf f ·.2) && !followsTree f xs body then
+  if !calls.isEmpty && !calls.any (callsSelf f ·.2) && !followsTree f xs lean then
     let linear := (← emitLinear ctx cut calls) ++ "  end\n"
     -- Not for the Lean body behind a native method: its self calls go through that method.
     if xs.isEmpty || name != methodName f then return header name ++ linear
     -- Not when other functions call it back: each level of a rose tree would add up to 64 frames, not one.
-    if (reads {} body).2.size > maxPlainVars || callsBack decls f body then return header name ++ linear
+    if count > maxPlainVars || callsBack decls f lean then return header name ++ linear
     -- Not the loops alone: with YJIT a plain call is up to 2.5x faster on a short list.
-    let plain ← emitPlain { ctx with countsDepth := true }
+    let plain ← emitPlain { ctx with countsDepth := true } body
     -- Not lower case: a public method may be named `l_f_loop!`.
     let deep := s!"{name}_Loop!"
     -- Not a direct call: YJIT would compile the loops before their constants are cached, and they would stay 3x slower.
     let switch := s!"    return public_send(:{deep}, {paramList xs}) if depth == {maxPlainDepth}\n\n"
     return s!"  def {name}({paramList xs}, depth = 0)\n{switch}{plain}  end\n\n{header deep}{linear}"
-  return header name ++ (← emitPlain ctx) ++ "  end\n"
-where emitPlain (ctx : Ctx) : FnM String := do
+  return header name ++ (← emitPlain ctx body) ++ "  end\n"
+where emitPlain (ctx : Ctx) (body : FnBody) : FnM String := do
   let (jps, shared) ← layout f #[body]
   let loop := shared || (!xs.isEmpty && hasSelfTailCall f body)
   let ctx := if loop then { ctx with loop, ret := fun v => [s!"return {v}"] } else ctx
