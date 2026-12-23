@@ -122,7 +122,7 @@ partial def reuseNames (after : LiveAfter) (taken : Live) (names : Std.HashMap N
   | .unreachable => .unreachable
 
 -- Not more: YJIT in Ruby 4.0.0 to 4.0.5 mixes up the locals of a method with over 256 (Ruby bug 22074). The rest is
--- for `state`, `stack` and the like. Not a guarantee: values all in use at once cannot share a name.
+-- for `constants`, `state`, `stack` and the like. Not a guarantee: values all in use at once cannot share a name.
 def maxVars := 240
 
 partial def callsSelf (self : Name) : FnBody → Bool
@@ -192,12 +192,44 @@ structure Ctx where
   saves : Array (List String) := #[]
   ret : String → List String
 
-abbrev FnM := StateT (List Helper) (Except String)
+structure Constant where
+  code : String
+  name : String
+  value : String
+
+def Constant.set (c : Constant) : String := s!"    {c.name} = {c.value}\n"
+
+-- Not each constant where it is used: once compiled code calls a method for the first time, YJIT gives up at the
+-- constants in it that Ruby has not read yet, and with several the method stays slow for good.
+def constants : List Constant :=
+  [⟨"Lydite.", "lib", "Lydite"⟩, ⟨"::Integer ", "int", "::Integer"⟩, ⟨"::Encoding::UTF_8", "utf8", "::Encoding::UTF_8"⟩,
+   helperClass "Closure" "closure", helperClass "Thunk" "thunk", helperClass "CtorN" "cN"] ++
+    (List.range (ctorWidth + 1)).map fun k => helperClass s!"Ctor{k}" s!"c{k}"
+where helperClass (cls name : String) : Constant := ⟨s!"Lydite::{cls}.", name, s!"Lydite::{cls}"⟩
+
+structure EmitState where
+  helpers : List Helper := []
+  used : List String := []
+
+abbrev FnM := StateT EmitState (Except String)
 
 abbrev EmitM := ReaderT Ctx FnM
 
-def need (h : Helper) : EmitM Unit :=
-  modify fun hs => if hs.contains h then hs else h :: hs
+def need (h : Helper) : FnM Unit :=
+  modify fun s => if s.helpers.contains h then s else { s with helpers := h :: s.helpers }
+
+-- Not on finished code: a String literal of the Lean program may hold the same text.
+def hoist (template : String) : FnM String :=
+  constants.foldlM (init := template) fun s c => do
+    let t := s.replace c.code (c.name ++ (c.code.drop c.value.length).toString)
+    if t != s then modify fun st => { st with used := c.name :: st.used }
+    return t
+
+def withConstants (emit : FnM String) : FnM String := do
+  modify ({ · with used := [] })
+  let code ← emit
+  let used := (← get).used
+  return String.join ((constants.filter (used.contains ·.name)).map Constant.set) ++ code
 
 def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   match (← read).decls.get? c with
@@ -207,7 +239,7 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
     let n := externName f ext
     let some e := Prelude.find? n | throw s!"`{c}` was not collected"
     for h in e.helpers do need h
-    return expandExternPattern e.ruby (ys.map argStr).toList
+    return expandExternPattern (← hoist e.ruby) (ys.map argStr).toList
   | some (.fdecl ..) =>
     let ctx ← read
     return s!"{methodName c}({argsStr ys}{if ctx.countsDepth && c == ctx.self then ", depth + 1" else ""})"
@@ -215,7 +247,7 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
 
 def ctorStr (i : CtorInfo) (ys : Array Arg) : EmitM String := do
   need .ctor
-  return newCtor (toString i.cidx) (ys.map argStr).toList
+  hoist (newCtor (toString i.cidx) (ys.map argStr).toList)
 
 -- Not a plain match: Lean 4.37 has no `LitVal.byteArray`.
 def bytesLit? : LitVal → Option ByteArray := by
@@ -247,11 +279,11 @@ def exprStr : IR.Expr → EmitM String
     -- Not handling extern targets: IR always partially applies an extern's `_boxed` wrapper.
     if d matches .extern .. then throw s!"partial application of extern `{c}`"
     need .closure
-    return s!"Lydite::Closure.new(method(:{methodName c}), {d.params.size}, [{argsStr ys}])"
+    hoist s!"Lydite::Closure.new(method(:{methodName c}), {d.params.size}, [{argsStr ys}])"
   | .ap x ys => do
     need .apply
     let n := if ys.size ≤ 2 then toString ys.size else ""
-    return s!"Lydite.apply{n}({varName x}, {argsStr ys})"
+    hoist s!"Lydite.apply{n}({varName x}, {argsStr ys})"
   -- Not `Lydite.shared?`: only a constructor is reset, and this check runs on every loop turn.
   | .isShared x => return s!"({varName x}.rc != 1 ? 1 : 0)"
 
@@ -288,7 +320,7 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ (.proj i p) (.inc y 1 c q b) => do
     if x == y && x != p && dropsNext p b then
       need .rc
-      return s!"{pad ind}{varName x} = Lydite.take({fieldOf (varName p) i}, {varName p})\n" ++ (← emitBody ind b)
+      return s!"{pad ind}{varName x} = {← hoist s!"Lydite.take({fieldOf (varName p) i}, {varName p})"}\n" ++ (← emitBody ind b)
     return s!"{pad ind}{varName x} = {← exprStr (.proj i p)}\n" ++ (← emitBody ind (.inc y 1 c q b))
   | .vdecl x _ e b => do
     let ctx ← read
@@ -298,14 +330,14 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .jdecl _ _ _ b => emitBody ind b
   | .inc x n c _ b => do
     need .rc
-    let more := if n == 1 then "" else s!", {n}"
-    return s!"{pad ind}Lydite.inc({varName x}{more}){skipScalar c x}\n" ++ (← emitBody ind b)
+    let call := if n == 1 then s!"inc({varName x})" else s!"inc_by({varName x}, {n})"
+    return (← hoist s!"{pad ind}Lydite.{call}{skipScalar c x}\n") ++ (← emitBody ind b)
   | .dec x n c _ b => do
     need .rc
-    return String.join (List.replicate n s!"{pad ind}Lydite.dec({varName x}){skipScalar c x}\n") ++ (← emitBody ind b)
+    return String.join (List.replicate n (← hoist s!"{pad ind}Lydite.dec({varName x}){skipScalar c x}\n")) ++ (← emitBody ind b)
   | .del _ b => emitBody ind b
   | .case _ x ty alts => do
-    let scrut ← if ty.isScalar then pure (varName x) else do need .tag; pure s!"Lydite.tag({varName x})"
+    let scrut ← if ty.isScalar then pure (varName x) else do need .tag; hoist s!"Lydite.tag({varName x})"
     let mut out := s!"{pad ind}case {scrut}\n"
     for alt in alts do
       match alt with
@@ -406,7 +438,7 @@ def emitLinear (ctx : Ctx) (body : FnBody) (calls : Array (VarId × FnBody)) : F
     return out ++ s!"{pad ind}end\n"
   return "    stack = []\n" ++ down ++ "    i = stack.size\n" ++ up ++ "    r\n"
 
--- Not near the 900 levels a Fiber holds: such functions call each other, and each adds up to this many.
+-- Not near the 750 levels a Fiber holds: such functions call each other, and each adds up to this many.
 def maxPlainDepth := 64
 
 -- Not more: each variable takes stack in every level, and a Fiber's stack has 16,384 slots.
@@ -436,19 +468,19 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
   let (cut, calls) := (cutCalls f [] body).run #[]
   -- Not for a tree, whether one call visits all of it or picks a side: it is seldom deep, and plain calls are faster.
   if !calls.isEmpty && !calls.any (callsSelf f ·.2) && !followsTree f xs lean then
-    let linear := (← emitLinear ctx cut calls) ++ "  end\n"
+    let linear := (← withConstants (emitLinear ctx cut calls)) ++ "  end\n"
     -- Not for the Lean body behind a native method: its self calls go through that method.
     if xs.isEmpty || name != methodName f then return header name ++ linear
     -- Not when other functions call it back: each level of a rose tree would add up to 64 frames, not one.
     if count > maxPlainVars || callsBack decls f lean then return header name ++ linear
     -- Not the loops alone: with YJIT a plain call is up to 2.5x faster on a short list.
-    let plain ← emitPlain { ctx with countsDepth := true } body
+    let plain ← withConstants (emitPlain { ctx with countsDepth := true } body)
     -- Not lower case: a public method may be named `l_f_loop!`.
     let deep := s!"{name}_Loop!"
     -- Not a direct call: YJIT would compile the loops before their constants are cached, and they would stay 3x slower.
     let switch := s!"    return public_send(:{deep}, {paramList xs}) if depth == {maxPlainDepth}\n\n"
     return s!"  def {name}({paramList xs}, depth = 0)\n{switch}{plain}  end\n\n{header deep}{linear}"
-  return header name ++ (← emitPlain ctx body) ++ "  end\n"
+  return header name ++ (← withConstants (emitPlain ctx body)) ++ "  end\n"
 where emitPlain (ctx : Ctx) (body : FnBody) : FnM String := do
   let (jps, shared) ← layout f #[body]
   let loop := shared || (!xs.isEmpty && hasSelfTailCall f body)
@@ -456,11 +488,15 @@ where emitPlain (ctx : Ctx) (body : FnBody) : FnM String := do
   emitLoop ctx 4 (if loop then "true" else "") jps shared (emitBody · body)
 
 -- Not left to the caller: the Lean code it replaces consumes its owned arguments.
-def native (m : String) (xs : Array Param) (call : String) (consumes : Bool) (guard := "") : FnM String := do
-  let owned := xs.filter (fun p => !consumes && p.ty.isObj && !p.borrow) |>.map fun p => s!"    Lydite.dec({varName p.x}) unless ::Integer === {varName p.x}\n"
-  unless owned.isEmpty do modify fun hs => if hs.contains .rc then hs else .rc :: hs
-  let dec := String.join owned.toList
-  let body := if dec.isEmpty then s!"    {call}\n" else s!"    r = {call}\n{dec}    r\n"
+def native (m : String) (xs : Array Param) (ruby : String) (args : List String) (consumes : Bool) (guard := "") :
+    FnM String := do
+  let owned := xs.filter fun p => !consumes && p.ty.isObj && !p.borrow
+  unless owned.isEmpty do need .rc
+  let body ← withConstants do
+    let call := expandExternPattern (← hoist ruby) args
+    if owned.isEmpty then return s!"    {call}\n"
+    let decs ← owned.toList.mapM fun p => hoist s!"    Lydite.dec({varName p.x}){skipScalar true p.x}\n"
+    return s!"    r = {call}\n{String.join decs}    r\n"
   return s!"  def {m}({paramList xs})\n" ++ guard ++ body ++ "  end\n"
 
 def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) (specs : NameMap SpecCall) : Decl → FnM String
@@ -469,24 +505,23 @@ def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) (spe
     let m := methodName f
     -- Not at load: a failing initializer would break `require`; it runs on first use instead.
     if let some i := inits f then
-      modify fun hs => [Helper.once, .persist].foldl (fun hs h => if hs.contains h then hs else h :: hs) hs
+      for h in [Helper.once, .persist] do need h
       -- Not `||=`: two threads could both run the initializer, and a `false` value would rerun it.
-      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    Lydite.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.f0) if r.tag == 1\n\n      @{m} = Lydite.persist(r.f0)\n    end\n  end\n"
+      return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    lib = Lydite\n    lib.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.f0) if r.tag == 1\n\n      @{m} = lib.persist(r.f0)\n    end\n  end\n"
     if let some c := specs.find? f then
-      for h in c.helpers do modify fun hs => if hs.contains h then hs else h :: hs
-      return ← native m xs c.ruby false
+      for h in c.helpers do need h
+      return ← native m xs c.ruby c.args false
     if let some i := Prelude.findIntrinsic? f then
-      for h in i.helpers do modify fun hs => if hs.contains h then hs else h :: hs
+      for h in i.helpers do need h
       let args := (xs.map (varName ·.x)).toList
-      let call := expandExternPattern i.ruby args
-      let some g := i.guard | return ← native m xs call i.consumes
+      let some g := i.guard | return ← native m xs i.ruby args i.consumes
       -- Not a plain suffix: mangling turns a declaration `x_lean` into `x__lean`, but never ends in `!`.
       let lean := s!"{m}_lean!"
       let fallback := s!"    return {lean}({", ".intercalate args}) unless {expandExternPattern g args}\n\n"
-      return (← native m xs call i.consumes fallback) ++ "\n" ++ (← emitFn decls lean f xs body)
+      return (← native m xs i.ruby args i.consumes fallback) ++ "\n" ++ (← emitFn decls lean f xs body)
     if !xs.isEmpty then return ← emitFn decls m f xs body
     -- Not caching inside the init method: a `return` there would skip the store.
-    modify fun hs => if hs.contains .persist then hs else .persist :: hs
+    need .persist
     return s!"  def {m}\n    @{m} ||= Lydite.persist(init_{m})\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
 
 def checkExterns (decls : Array Decl) : Except String Unit := do
@@ -598,8 +633,8 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api
   let mut fns := ""
   let mut helpers := api.helpers
   for d in decls do
-    let (s, hs) ← (emitDecl table inits specs d).run helpers
-    helpers := hs
+    let (s, st) ← (emitDecl table inits specs d).run { helpers }
+    helpers := st.helpers
     if !s.isEmpty then fns := fns ++ "\n" ++ s
   let lib := Helper.emit helpers
   if !lib.isEmpty then out := out ++ "\n" ++ lib

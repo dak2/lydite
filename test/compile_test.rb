@@ -738,6 +738,37 @@ class CompileTest < Minitest::Test
     assert_empty locals.select { |_, n| n > 256 }
   end
 
+  # Not a timing: YJIT's give-up depends on which call comes first (see `constants` in Emit.lean).
+  def test_methods_read_each_constant_once
+    methods = File.read(File.join(OUT_DIR, "fixture.rb")).scan(/^  def (?:init_)?l_[^\n]*\n.*?^  end$/m)
+    assert_operator methods.size, :>, 1000
+    methods.each do |m|
+      code = m.gsub(/"(?:\\.|[^"\\])*"/, "")
+      reads = code.scan(/Lydite(?:::(?:Ctor\w+|Closure|Thunk))?(?=[.\n])|::Integer\b|::Encoding::UTF_8/)
+      assert_equal reads.uniq, reads, m.lines.first
+      set = code.scan(/^    (\w+) = (?:Lydite(?:::\w+)?|::Integer|::Encoding::UTF_8)$/).flatten
+      used = code.scan(/(?<![\w.])(?:(?:lib|c[\dN]|closure|thunk)(?=\.)|int(?= ===)|utf8(?=\)))/)
+      assert_equal set.sort, used.uniq.sort, m.lines.first
+    end
+  end
+
+  def test_constant_names_in_a_string_literal_are_not_code
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "lakefile.toml"), "name = \"lit\"\n\n[[lean_lib]]\nname = \"Lit\"\n")
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "Lit.lean"), <<~'LEAN')
+        namespace Lit
+        def greet (s : String) : String := s ++ " c1.new(lib. int === Lydite.x Lydite::Ctor1.new( ::Integer ==="
+        def swap (s : String) : String := s.replace "Lydite.x" "::Integer ==="
+        end Lit
+      LEAN
+      out, status = Open3.capture2e(LYDITE, "compile", "Lit", "Lit.greet", "Lit.swap", "-o", dir, chdir: dir)
+      assert status.success?, out
+      out, = Open3.capture2e("ruby", "-w", "-r", File.join(dir, "lit.rb"), "-e", 'puts Lit.greet("a"), Lit.swap("a Lydite.x")')
+      assert_equal "a c1.new(lib. int === Lydite.x Lydite::Ctor1.new( ::Integer ===\na ::Integer ===\n", out
+    end
+  end
+
   def test_build_failure_of_the_module_fails
     Dir.mktmpdir do |dir|
       # Not a default target: a bare `lake build` would skip it.
