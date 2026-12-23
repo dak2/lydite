@@ -1015,6 +1015,26 @@ class PublicTest < Minitest::Test
     assert_includes File.read(File.join(OUT_DIR, "fixture.rbs")), "def self.hashes_nested: (Hash[String, Hash[Integer, String]] m) -> Hash[Integer, String]?"
   end
 
+  def test_map_with_its_own_hash_is_built_with_it
+    assert_equal "a", Fixture.hashes_by_last({ 13 => "a", 4 => "b" }, 23)
+    assert_nil Fixture.hashes_by_last({ 13 => "a" }, 5)
+    error = assert_raises(ArgumentError) { Fixture.hashes_by_last({ 13 => "a", 23 => "b" }, 3) }
+    assert_equal "Hash has keys that are distinct in Ruby but equal in Lean", error.message
+  end
+
+  # Not `==`: it ignores the order, and Lean code can see it.
+  def test_maps_and_sets_keep_leans_order_through_ruby
+    [1, 6, 7, 12, 13, 200].each do |n|
+      words = Array.new(n) { "w#{_1 * 7}" }
+      counts = Fixture.hashes_count(words)
+      assert_equal counts.keys, Fixture.hashes_bump(counts, words.first).keys
+      set = words.reduce(Set.new) { |s, w| Fixture.sets_add(s, w) }
+      assert_equal set.to_a, Fixture.sets_add(set, words.first).to_a
+      ints = Fixture.sets_of_list(Array.new(n) { _1 * 7 })
+      assert_equal ints.to_a, Fixture.sets_same(ints).to_a
+    end
+  end
+
   def test_io_function_runs_when_called_and_raises_on_failure
     assert_output("hello wörld\n") { assert_nil Fixture.effects_hello("wörld") }
     assert_output("0 1 2 ", "done\n") { assert_equal 3, Fixture.effects_count(3) }

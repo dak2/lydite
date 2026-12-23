@@ -1857,6 +1857,11 @@ def grid (ps : List Pt) : Std.HashMap Pt Bool := ps.foldl (fun m p => m.insert p
 def nested (m : Std.HashMap String (Std.HashMap Nat String)) : Option (Std.HashMap Nat String) := m.get? "a"
 def Inv.add (i : Inv) (k : String) : Inv := { i with stock := i.stock.insert k 1 }
 
+-- Not the instances of `Nat`: keys that are equal modulo 10 are one key.
+def lastBEq : BEq Nat := ⟨fun a b => a % 10 == b % 10⟩
+def lastHash : Hashable Nat := ⟨fun a => hash (a % 10)⟩
+def byLast (m : @Std.HashMap Nat String lastBEq lastHash) (k : Nat) : Option String := @Std.HashMap.get? Nat String lastBEq lastHash m k
+
 structure Index (α : Type) where
   entries : Std.HashMap String α
 
@@ -1878,6 +1883,7 @@ structure Tags where
 def size (s : Std.HashSet Nat) : Nat := s.size
 def add (s : Std.HashSet String) (x : String) : Std.HashSet String := s.insert x
 def ofList (xs : List Int) : Std.HashSet Int := Std.HashSet.ofList xs
+def same (s : Std.HashSet Int) : Std.HashSet Int := s
 def has (s : Option (Std.HashSet Nat)) (k : Nat) : Bool := s.any (·.contains k)
 def Tags.count (t : Tags) : Nat := t.names.size
 def nested (ss : List (Std.HashSet Nat)) : Nat := ss.foldl (· + ·.size) 0
