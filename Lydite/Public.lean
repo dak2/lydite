@@ -450,7 +450,9 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
   match t, v with
   -- Not a second copy of what `decode` built: at every level of a deep value it would take quadratic time.
   | .generic _ _ _ copy _, v => if decoded then v else v ++ copy
-  | .string, v | .char, v | .slice, v => s!"-{v}"
+  -- Not the String in its own encoding: a kept Data comes back from Lean as it is, and results are UTF-8.
+  | .string, v | .char, v | .slice, v =>
+    if decoded then s!"-{v}" else s!"-({v}.encoding == ::Encoding::UTF_8 ? {v} : {v}.encode(::Encoding::UTF_8))"
   | .bytes, v => s!"{v}.b.freeze"
   | .list e, v | .array e, v | .vector e _, v =>
     let x := e.frozen "e" none decoded
@@ -1351,7 +1353,27 @@ def stackRescue (error what ind : String) : String :=
   s!"{ind}rescue ::SystemStackError\n{ind}  raise {error}, \"{what} ran out of Ruby's stack (deep recursion or deeply nested data); " ++
     "set RUBY_THREAD_VM_STACK_SIZE (bytes), or RUBY_FIBER_VM_STACK_SIZE in a Fiber, to raise the limit\"\n"
 
-def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
+-- Not every type: Lean may give back another value than Ruby passed (a Float32 rounded, a map in its own order),
+-- and a parameterized structure's class does not freeze its fields.
+-- Not an Array, though it is safe: a kept value counts as shared, so Lean would copy the Array on its first write.
+def PubType.keeps (kept : List String) : PubType → Bool
+  | .float32 | .array _ | .vector .. | .map .. | .set .. | .generic .. | .param _ => false
+  | .struct r => kept.contains r
+  | .option e | .list e | .subtype e .. => e.keeps kept
+  | .prod a b => a.keeps kept && b.keeps kept
+  | _ => true
+
+def Api.kept (a : Api) : List String := Id.run do
+  let mut kept := (a.structs.filter (·.generic.isNone)).toList.map (·.ruby) ++ a.variants.toList.map (·.ruby)
+  repeat
+    let next := kept.filter fun r =>
+      a.structs.all (fun s => s.ruby != r || s.fields.all (·.ty.keeps kept)) &&
+      a.variants.all (fun v => v.ruby != r || v.ctors.all (kept.contains ·.1))
+    if next.length == kept.length then break
+    kept := next
+  return kept
+
+def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.run do
   let r := s.ruby
   let id := s.ident
   let names := s.flat.map (·.name)
@@ -1412,7 +1434,9 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
   let decodeArgs := ", ".intercalate (s.fields.map fun f =>
     if f.inherited.isEmpty then s!"{f.name}: {decoded f}" else s!"**{decoded f}.to_h").toList
   out := out ++ s!"\n  private def decode_{id}(c) = {if names.isEmpty then s!"{r}.new"
-    else if s.generic.isSome then s!"{r}.new({decodeArgs})" else s!"Lydite.build({r}, {decodeArgs})"}\n"
+    else if s.generic.isSome then s!"{r}.new({decodeArgs})"
+    else if kept && !s.trivial then s!"(v = c.origin).is_a?({r}) ? v : Lydite.build({r}, \{ {decodeArgs} })"
+    else s!"Lydite.build({r}, \{ {decodeArgs} })"}\n"
   let field (f : PubField) := f.ty.toLean (if f.inherited.isEmpty then s!"v.{f.name}" else f.parentNew "v.")
   if s.trivial then
     return out ++ s!"\n  private def encode_{id}(v) = {field s.fields[0]!}\n"
@@ -1423,11 +1447,11 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) : String := Id.run do
     return out ++ s!"\n  private def encode_{id}(_v) = {s.tag}\n"
   let ctor := newCtor (toString s.tag) objs.toList
   if scalars.isEmpty then
-    return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
+    return out ++ s!"\n  private def encode_{id}(v) = {ctor}{if kept then ".keep(v)" else ""}\n"
   out := out ++ s!"\n  private def encode_{id}(v)\n    c = {ctor}\n"
   for (k, e) in scalars do
     out := out ++ s!"    c.scalars![{k}] = {e}\n"
-  return out ++ "    c\n  end\n"
+  return out ++ s!"    c{if kept then ".keep(v)" else ""}\n  end\n"
 
 def PubVariant.ruby' (v : PubVariant) (mod : Name) : String :=
   let id := v.ident
@@ -1514,8 +1538,9 @@ def Api.containerParams (a : Api) (c : String) : String :=
 
 -- Not all containers first: `module Account::Billing` needs the `Account` class above it, so both go by depth.
 def Api.ruby (a : Api) : String :=
+  let kept := a.kept
   let items := (a.containers.map fun c => ((c.splitOn "::").length, "\n" ++ comment (a.containerDoc c) "  " ++ s!"  module {c}; end\n")).toArray ++
-    a.sortedStructs.map fun s => (s.path.length, "\n" ++ comment (if s.emitClass then s.doc else none) "  " ++ s.ruby' a.mod)
+    a.sortedStructs.map fun s => (s.path.length, "\n" ++ comment (if s.emitClass then s.doc else none) "  " ++ s.ruby' a.mod (kept.contains s.ruby))
   String.join (items.insertionSort (·.1 < ·.1) |>.map (·.2)).toList ++
     String.join (a.variants.map (fun v => "\n" ++ v.ruby' a.mod)).toList ++
     String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod)).toList

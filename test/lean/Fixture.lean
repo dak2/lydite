@@ -2261,4 +2261,62 @@ def pay (r : Receipt) (s : Ledger.Status) : Receipt × Ledger.Status :=
   | .draft => ({ r with note := r.note ++ " paid" }, .paid)
   | .paid => (r, .paid)
 
+namespace Kept
+
+structure Entry where
+  name : String
+  count : Nat
+  level : UInt8
+
+structure Sheet where
+  title : String
+  entries : List Entry
+
+def Sheet.bump (s : Sheet) (i : Nat) : Sheet :=
+  { s with entries := s.entries.map fun e =>
+      if e.count == i then { e with level := e.level + 1 } else e }
+
+def Sheet.same (s : Sheet) : Sheet := s
+
+def Entry.stamp (e : Entry) (n : Nat) : Entry :=
+  (List.range n).foldl (fun e i => { e with count := e.count + 1, level := e.level + 1, name := e.name ++ toString (i % 10) }) e
+
+structure Reading where
+  level : Float32
+
+structure Rough where
+  id : Nat
+  reading : Reading
+  limit : Float32
+
+structure Log where
+  id : Nat
+  last : Rough
+
+def Log.same (l : Log) : Log := l
+
+structure Rows where
+  title : String
+  rows : Array Nat
+
+def Rows.add (r : Rows) (n : Nat) : Rows := { r with rows := r.rows.push n }
+
+structure Stock where
+  id : Nat
+  counts : Std.HashMap String Nat
+
+def Stock.same (s : Stock) : Stock := s
+
+inductive Plan where
+  | step (name : String) (rest : Plan)
+  | both (a b : Plan)
+  | done (n : Nat) (last : Bool)
+
+def Plan.finish : Plan → Plan
+  | .step n p => .step n p.finish
+  | .both a b => .both a b.finish
+  | .done n _ => .done n true
+
+end Kept
+
 end Fixture
