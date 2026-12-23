@@ -7,7 +7,9 @@ open Lean IR
 namespace Lydite
 
 structure SpecCall where
+  -- Not filled in: `args` may hold a String literal, whose text is not code.
   ruby : String
+  args : List String
   helpers : List Helper
 
 -- Not Lean's record of what each specialization is: 4.38 keeps it private to the module being compiled.
@@ -174,8 +176,9 @@ def specCall (env : Environment) (refs : SpecRefs) (n : Name) : Option SpecCall 
   let args ← r.args.mapM fun
     | .inl k => do return s!"x_{(← xs[k]?).x.idx}"
     | .inr s => some s
-  let pat ← args.getLast?
-  return { ruby := expandExternPattern r.intrinsic.ruby (args.dropLast ++ [expandExternPattern r.wrap [pat]]),
-           helpers := r.intrinsic.helpers }
+  let holes := (List.range args.length).map fun k => s!"#{k + 1}"
+  let pat ← holes.getLast?
+  return { ruby := expandExternPattern r.intrinsic.ruby (holes.dropLast ++ [expandExternPattern r.wrap [pat]]),
+           args, helpers := r.intrinsic.helpers }
 
 end Lydite

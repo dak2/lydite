@@ -146,7 +146,21 @@ def code : Helper → String
 "
   -- Not counting Strings, closures or thunks: freezing them still marks them shared for good.
   -- Not a count on a frozen value: it is shared for good (a constant, or Ruby's own).
-  | .rc => "    def inc(x, n = 1)
+  | .rc => "    # Not a `case`: YJIT gives up in one that meets an Array first, and stops its callers too.
+    # Not `inc_by(x, 1)`: the extra call made code that shares Strings 40% slower.
+    def inc(x)
+      if Ctor === x
+        rc = x.rc
+        x.rc = rc + 1 if rc != 0
+      elsif ::Array === x
+        x.instance_variable_set(:@rc, (x.instance_variable_get(:@rc) || 1) + 1) unless x.frozen?
+      elsif !(::Integer === x || x.nil?)
+        x.freeze
+      end
+      x
+    end
+
+    def inc_by(x, n)
       case x
       when Ctor
         rc = x.rc
