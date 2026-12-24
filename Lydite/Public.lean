@@ -24,8 +24,9 @@ inductive PubType where
   | subtype (base : PubType) (check : Name) (prop : String)
   | bytes
   -- Not the buckets themselves: Lean code compiled alongside turns pairs into the map and back.
-  | map (key val : PubType) (ofPairs toPairs : Name)
-  | set (elem : PubType) (ofElems toElems : Name)
+  -- `fresh` tells whether a map is the one its pairs would give; none for a map that cannot tell.
+  | map (key val : PubType) (ofPairs toPairs : Name) (fresh : Option Name := none)
+  | set (elem : PubType) (ofElems toElems : Name) (fresh : Option Name := none)
   -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
   -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
   | generic (ruby ident rbs copy : String) (tupleEnds : List String := [])
@@ -492,6 +493,13 @@ def ofHashed (ty : Expr) (empty insertMany : Name) (xs : Expr) : MetaM Expr := d
   let table ← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some size))
   Meta.mkAppM insertMany #[table, ← Meta.mkAppM ``Array.reverse #[xs]]
 
+-- Not true after an erase, or with a capacity of its own: Ruby's copy would give a smaller table, in another order.
+def freshHashed (ty : Expr) (empty size buckets : Name) : MetaM Expr :=
+  Meta.withLocalDeclD `m ty fun m => do
+    let capacity ← Meta.mkAppM ``max #[← Meta.mkAppM size #[m], mkNatLit 8]
+    let table ← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some capacity))
+    Meta.mkLambdaFVars #[m] (← Meta.mkAppM ``Nat.beq #[← Meta.mkAppM buckets #[m], ← Meta.mkAppM buckets #[table]])
+
 -- Not always `A`, `B`: in RBS a parameter `A` would hide a type of the module that is also named `A`.
 def typeParamNames (n : Nat) : PubM (List String) := do
   let env ← getEnv
@@ -552,9 +560,9 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``Vector _) t) n =>
     let some n ← try (natValue? n).run' catch _ => pure none | return none
     return (← pubType t).map (.vector · n)
-  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size
+  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
   | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size
-  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size
+  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size (freshHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.size ``Std.HashSet.Internal.numBuckets)
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
     let some (check, prop) ← pubCheck ty α p | return none
@@ -670,7 +678,7 @@ partial def pubGenericVariant (ty : Expr) (i : InductiveVal) (args : Array Expr)
   modify fun a => { a with variants := a.variants.map fun v => if v.ident == ident then { v with ctors } else v }
   return some t
 
-partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) : PubM (Option PubType) := do
+partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
   let some key ← pubType α | return none
   let some val ← pubType β | return none
   let params := (← get).typeParams
@@ -680,7 +688,7 @@ partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray si
   let keys := #[mkApp (mkConst `ofPairs) ty, mkApp (mkConst `toPairs) ty]
   let checks := (← get).checks
   let found := keys.filterMap fun k => (checks.find? (·.1 == k)).map (·.2)
-  if let #[a, b] := found then return some (.map key val a b)
+  if let #[a, b] := found then return some (.map key val a b ((checks.find? (·.1 == mkApp (mkConst `fresh) ty)).map (·.2)))
   let values ← try
       (do
         let pairs ← Meta.mkAppM ``Array #[← Meta.mkAppM ``Prod #[α, β]]
@@ -695,10 +703,10 @@ partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray si
   let some (ofPairs, toPairs) := values | return none
   let some a ← addCheck keys[0]! ofPairs | return none
   let some b ← addCheck keys[1]! toPairs | return none
-  return some (.map key val a b)
+  return some (.map key val a b (← addFresh ty fresh))
 
 -- Not a Hash of `true`s: Ruby's own `Set` says what the value is, and checks each element once.
-partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) : PubM (Option PubType) := do
+partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
   let some elem ← pubType α | return none
   let params := (← get).typeParams
   if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then return some (.set elem .anonymous .anonymous)
@@ -706,7 +714,7 @@ partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size 
   let keys := #[mkApp (mkConst `ofElems) ty, mkApp (mkConst `toElems) ty]
   let checks := (← get).checks
   let found := keys.filterMap fun k => (checks.find? (·.1 == k)).map (·.2)
-  if let #[a, b] := found then return some (.set elem a b)
+  if let #[a, b] := found then return some (.set elem a b ((checks.find? (·.1 == mkApp (mkConst `fresh) ty)).map (·.2)))
   let values ← try
       (do
         let ofElems ← Meta.withLocalDeclD `xs (← Meta.mkAppM ``Array #[α]) fun xs => do
@@ -720,7 +728,11 @@ partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size 
   let some (ofElems, toElems) := values | return none
   let some a ← addCheck keys[0]! ofElems | return none
   let some b ← addCheck keys[1]! toElems | return none
-  return some (.set elem a b)
+  return some (.set elem a b (← addFresh ty fresh))
+
+partial def addFresh (ty : Expr) (fresh : Option (MetaM Expr)) : PubM (Option Name) := do
+  let some value := fresh | return none
+  addCheck (mkApp (mkConst `fresh) ty) (← (do instantiateMVars (← value) : MetaM _).run')
 
 partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
@@ -1213,9 +1225,9 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .option e, v => s!"({v}.nil? ? 0 : {newCtor "1" [e.toLean v]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
-  | .map k e f _, v => s!"(Lydite.some({methodName f}({v}.map \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })) || " ++
+  | .map k e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
-  | .set e f _, v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
+  | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
   | .list e, v =>
     let x := e.toLean "e"
@@ -1316,10 +1328,10 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   -- Not `dup`: it would copy the internal holder count to the caller's Array.
   | .array e, v | .vector e _, v => let x := e.ofLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   -- Not a silent `to_h`: keys distinct in Lean can be equal in Ruby (`0.0` and `-0.0` under a bitwise order).
-  | .map k e _ g, v =>
+  | .map k e _ g _, v =>
     s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.f0"}, {e.ofLean "t.f1"}] }" ++
       ".tap { |h| raise ::RangeError, \"map has keys that are distinct in Lean but equal in Ruby\" if h.size != a.size } }"
-  | .set e _ g, v =>
+  | .set e _ g _, v =>
     s!"{methodName g}({v}).then \{ |a| ::Set.new(a) \{ |e| {e.ofLean "e"} }" ++
       ".tap { |s| raise ::RangeError, \"set has elements that are distinct in Lean but equal in Ruby\" if s.size != a.size } }"
   | .list e, v =>
@@ -1373,6 +1385,19 @@ def PubType.keeps (kept : List String) (slices : Bool) : PubType → Bool
   | .prod a b => a.keeps kept slices && b.keeps kept slices
   | _ => true
 
+-- Not a Float: `0.0` and `-0.0` are equal in Ruby but not in Lean. Not a Slice: it has hidden text around it.
+-- Not a Data: a class may be given its own `eql?`.
+def PubType.plain : PubType → Bool
+  | .nat | .int | .bool | .string | .char | .unit | .uint .. | .sint .. | .fin _ | .bitvec _ | .enum .. | .bytes => true
+  | .option e | .subtype e .. => e.plain
+  | _ => false
+
+-- The name a map or set is remembered by, and how to tell whether a result may be.
+def PubType.table : PubType → Option (String × Option Name)
+  | .map k e f _ fresh => if k.plain && e.plain then some (methodName f, fresh) else none
+  | .set e f _ fresh => if e.plain then some (methodName f, fresh) else none
+  | _ => none
+
 def PubType.flat (known : List String) : PubType → Bool
   | .list _ => false
   | .struct r => known.contains r
@@ -1404,7 +1429,8 @@ def Api.recalled (a : Api) : List String := Id.run do
     flat := next
   let taken := a.fns.toList.flatMap fun f => f.params.toList.filterMap fun p =>
     match p.ty with | .struct r => some r | _ => none
-  return kept.filter fun r => !flat.contains r && taken.contains r
+  return kept.filter (fun r => !flat.contains r && taken.contains r) ++
+    (a.fns.toList.flatMap fun f => f.params.toList.filterMap (·.ty.table.map (·.1))).eraseDups
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.run do
   let r := s.ruby
@@ -1516,6 +1542,7 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.fns.isEmpty then [] else [.trace]) ++
     (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
     (if a.recalled.isEmpty then [] else [.recall]) ++
+    (if a.fns.any (fun f => f.params.any (·.ty.table.isSome)) then [.recallTable] else []) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) (recalled : List String) : String :=
@@ -1523,13 +1550,21 @@ def PubFn.ruby (f : PubFn) (mod : Name) (recalled : List String) : String :=
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
   -- Not a fixed name: a parameter may have it.
   let memo := (List.range (f.params.size + 1)).map ("memo" ++ "".pushn '_' ·) |>.find? (fun m => f.params.all (·.name != m)) |>.getD "memo"
-  let usesMemo := (name f.result).isSome || f.params.any (name ·.ty |>.isSome)
+  let table (t : PubType) := t.table.filter (recalled.contains ·.1)
+  let usesMemo := (name f.result).isSome || (table f.result).any (·.2.isSome) ||
+    f.params.any fun p => (name p.ty).isSome || (table p.ty).isSome
   let lean := f.params.map fun p => match name p.ty with
     | some r => s!"Lydite.recall({memo}, :\"{r}\", {p.name}) \{ {p.ty.toLean p.name} }"
-    | none => p.ty.toLean p.name
+    | none => match table p.ty with
+      -- Not `p.name` in the block: another thread may change the Hash after its contents were noted.
+      | some (r, _) => s!"Lydite.recall_table({memo}, :{r}, {p.name}) \{ |{p.name}| {p.ty.toLean p.name} }"
+      | none => p.ty.toLean p.name
   let result (v : String) := match name f.result with
     | some r => s!"{v}.then \{ |c| Lydite.remember({memo}, :\"{r}\", c) \{ {f.result.ofLean "c"} } }"
-    | none => f.result.ofLean v
+    | none => match table f.result with
+      | some (r, some fresh) =>
+        s!"{v}.then \{ |c| Lydite.remember_table({memo}, :{r}, c.freeze, {methodName fresh}(c)) \{ {f.result.ofLean "c"} } }"
+      | _ => f.result.ofLean v
   let conds := f.bounds ++ f.proofs.map (·.2)
   let checks := conds.foldl (init := checks) fun out (check, prop, arity) =>
     out ++ s!"    raise ::ArgumentError, \"arguments must satisfy {((rubyStr prop).drop 1).dropEnd 1}\" unless {methodName check}({", ".intercalate (lean.extract 0 arity).toList}) == 1\n"
