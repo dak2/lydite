@@ -1852,6 +1852,9 @@ def Shadow.size (x : Shadow) : Nat := x.h.size + x.m.size + x.c.size
 def count (ws : List String) : Std.HashMap String Nat := ws.foldl (fun m w => m.insert w (m.getD w 0 + 1)) {}
 def total (m : Std.HashMap String Nat) : Nat := m.fold (fun n _ v => n + v) 0
 def bump (m : Std.HashMap String Nat) (k : String) : Std.HashMap String Nat := m.insert k (m.getD k 0 + 1)
+def shrink (m : Std.HashMap Nat Nat) (n : Nat) : Std.HashMap Nat Nat := (List.range n).foldl (·.erase ·) m
+def order (m : Std.HashMap Nat Nat) : List Nat := m.fold (fun ks k _ => k :: ks) []
+def names (m : Std.HashMap Nat String) : List String := m.fold (fun ns _ n => n :: ns) []
 def sorted (m : Std.TreeMap Int (List String)) : Std.TreeMap Int (List String) := m.insert 0 ["zero"]
 def grid (ps : List Pt) : Std.HashMap Pt Bool := ps.foldl (fun m p => m.insert p (p.x == p.y)) {}
 def nested (m : Std.HashMap String (Std.HashMap Nat String)) : Option (Std.HashMap Nat String) := m.get? "a"
@@ -1884,6 +1887,8 @@ def size (s : Std.HashSet Nat) : Nat := s.size
 def add (s : Std.HashSet String) (x : String) : Std.HashSet String := s.insert x
 def ofList (xs : List Int) : Std.HashSet Int := Std.HashSet.ofList xs
 def same (s : Std.HashSet Int) : Std.HashSet Int := s
+def shrink (s : Std.HashSet Int) (n : Nat) : Std.HashSet Int := (List.range n).foldl (fun s k => s.erase (Int.ofNat k)) s
+def order (s : Std.HashSet Int) : List Int := s.fold (fun ks k => k :: ks) []
 def has (s : Option (Std.HashSet Nat)) (k : Nat) : Bool := s.any (·.contains k)
 def Tags.count (t : Tags) : Nat := t.names.size
 def nested (ss : List (Std.HashSet Nat)) : Nat := ss.foldl (· + ·.size) 0

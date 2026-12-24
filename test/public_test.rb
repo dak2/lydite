@@ -1348,6 +1348,57 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_the_same_hash_or_set_is_converted_once
+    converted = 0
+    trace = TracePoint.new(:call) { converted += 1 if _1.method_id == :note }
+    counts = { "a" => 1, "b" => 2 }
+    set = Set[1, 2]
+    trace.enable(target_thread: Thread.current) do
+      3.times { assert_equal 3, Fixture.hashes_total(counts.dup) }
+      3.times { assert_equal set, Fixture.sets_same(set) }
+    end
+    # Not 2: `sets_same` also notes each of its results.
+    assert_equal 5, converted
+  end
+
+  def test_a_change_to_a_hash_reaches_the_next_call
+    names = { 1 => +"a", 2 => Class.new(String) { def eql?(_) = true }.new("b") }
+    assert_equal %w[a b], Fixture.hashes_names(names).sort
+    names[1] << "x"
+    names[2] << "y"
+    assert_equal %w[ax by], Fixture.hashes_names(names).sort
+    result = Fixture.hashes_bump({ "a" => 1 }, "a")
+    result["a"] = 10
+    assert_equal 10, Fixture.hashes_total(result)
+    assert_raises(ArgumentError) { Fixture.hashes_total({ "a" => 10.0 }) }
+  end
+
+  # Not one thread for both: a new thread remembers nothing.
+  def test_a_remembered_hash_or_set_acts_like_a_new_one
+    random = Random.new(1)
+    map = {}
+    set = Set.new
+    200.times do
+      random.rand(40).times { map[random.rand(300) * 7] = set.add(random.rand(300) * 7).size }
+      map = map.to_a.shuffle(random:).to_h if random.rand(4).zero?
+      gone = random.rand(3).zero? ? random.rand(2100) : 0
+      map = Fixture.hashes_shrink(map, gone)
+      set = Fixture.sets_shrink(set, gone)
+      known = [Fixture.hashes_order(map), Fixture.sets_order(set)]
+      assert_equal Thread.new { [Fixture.hashes_order(map), Fixture.sets_order(set)] }.value, known
+    end
+  end
+
+  def test_a_huge_hash_is_not_remembered
+    [100_000, 100_001].each do |n|
+      Thread.new do
+        Fixture.hashes_order(Array.new(n) { [_1, 0] }.to_h)
+        kept = Thread.current[:"Fixture::Lydite.memo"].values.flatten(1).compact
+        assert_equal n == 100_000 ? 1 : 0, kept.size
+      end.join
+    end
+  end
+
   def test_a_result_is_not_remembered_with_text_ruby_cannot_see
     quote = Fixture.kept_quote_trim(Fixture::Kept::Quote.new(lines: [1], text: " abc "))
     assert_equal "abc", quote.text

@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,7 +28,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -49,6 +49,7 @@ def deps : Helper → List Helper
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
   | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall => []
+  | .recallTable => [.recall]
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
   let fs := (List.range n).map (s!"f{·}")
@@ -412,6 +413,46 @@ def code : Helper → String
     end
     MEMO = :\"#{name}.memo\"
     private_constant :MEMO
+"
+  | .recallTable => "    # Not the Hash itself: the caller may change it, or a String in it, after the call.
+    # Not `==`: `1 == 1.0`, and it ignores the order, which Lean code can see.
+    def recall_table(memo, type, table)
+      return yield(table) unless table.size <= MEMO_SIZE && (table.instance_of?(::Hash) || table.instance_of?(::Set))
+
+      parts = contents(table)
+      last = memo[type] ||= [nil, nil]
+      known, c = last[0]
+      return c if known.eql?(parts)
+
+      known, c = last[1]
+      if known.eql?(parts)
+        last[0] = last[1]
+        return c
+      end
+
+      note(parts)
+      c = yield(::Hash === table ? parts.each_slice(2) : parts).freeze
+      last[0] = [parts, c]
+      c
+    end
+
+    def remember_table(memo, type, c, fresh)
+      table = yield
+      (memo[type] ||= [nil, nil])[1] = [note(contents(table)), c] if fresh == 1 && table.size <= MEMO_SIZE
+      table
+    end
+
+    # Not `keys` and `values`: another thread may change the Hash between the two.
+    def contents(table) = ::Hash === table ? table.flatten : table.to_a
+
+    # Not `dup`: it keeps a String subclass, which may have its own `eql?`.
+    def note(parts)
+      parts.map! { |e| ::String === e && !(e.frozen? && e.instance_of?(::String)) ? ::String.new(e).freeze : e }
+    end
+
+    # Not without a limit: a value stays in memory until another replaces it, up to 200 bytes an entry plus its text twice.
+    MEMO_SIZE = 100_000
+    private_constant :MEMO_SIZE
 "
   -- Not `new`: Lean already proved a result, and running its conditions again can cost more than the call.
   | .build => "    INITIALIZE = ::Data.instance_method(:initialize)
