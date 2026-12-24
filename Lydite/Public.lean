@@ -483,6 +483,15 @@ def distinct (ty xs c : Expr) (size : Name) : MetaM Expr :=
     let body ← Meta.mkAppM ``cond #[same, ← Meta.mkAppM ``Option.some #[v], ← Meta.mkAppOptM ``Option.none #[ty]]
     Meta.mkLetFVars #[v] body
 
+-- Not `ofList`: it starts at 8 and hashes every key again each time the table grows.
+-- Not first to last: an insert puts its entry first in its bucket, so the order would turn around on each trip through
+-- Ruby. It can still change for a table made with its own capacity, or after entries were removed.
+def ofHashed (ty : Expr) (empty insertMany : Name) (xs : Expr) : MetaM Expr := do
+  -- Not less than 8: that is what an empty map starts with, and the order of the entries depends on it.
+  let size ← Meta.mkAppM ``max #[← Meta.mkAppM ``Array.size #[xs], mkNatLit 8]
+  let table ← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some size))
+  Meta.mkAppM insertMany #[table, ← Meta.mkAppM ``Array.reverse #[xs]]
+
 -- Not always `A`, `B`: in RBS a parameter `A` would hide a type of the module that is also named `A`.
 def typeParamNames (n : Nat) : PubM (List String) := do
   let env ← getEnv
@@ -543,9 +552,9 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``Vector _) t) n =>
     let some n ← try (natValue? n).run' catch _ => pure none | return none
     return (← pubType t).map (.vector · n)
-  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β ``Std.HashMap.ofList ``Std.HashMap.toArray ``Std.HashMap.size #[]
-  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β ``Std.TreeMap.ofList ``Std.TreeMap.toArray ``Std.TreeMap.size #[cmp]
-  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α ``Std.HashSet.ofList ``Std.HashSet.toArray ``Std.HashSet.size
+  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size
+  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size
+  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
     let some (check, prop) ← pubCheck ty α p | return none
@@ -661,7 +670,7 @@ partial def pubGenericVariant (ty : Expr) (i : InductiveVal) (args : Array Expr)
   modify fun a => { a with variants := a.variants.map fun v => if v.ident == ident then { v with ctors } else v }
   return some t
 
-partial def pubMap (ty α β : Expr) (ofList toArray size : Name) (extra : Array Expr) : PubM (Option PubType) := do
+partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) : PubM (Option PubType) := do
   let some key ← pubType α | return none
   let some val ← pubType β | return none
   let params := (← get).typeParams
@@ -676,7 +685,7 @@ partial def pubMap (ty α β : Expr) (ofList toArray size : Name) (extra : Array
       (do
         let pairs ← Meta.mkAppM ``Array #[← Meta.mkAppM ``Prod #[α, β]]
         let ofPairs ← Meta.withLocalDeclD `xs pairs fun xs => do
-          let m ← Meta.mkAppM ofList (#[← Meta.mkAppM ``Array.toList #[xs]] ++ extra)
+          let m ← ofArray xs
           -- Not any instances: the map must be the type in the signature, hashed and compared its way.
           unless ← Meta.isDefEq (← Meta.inferType m) ty do throwError "instances differ"
           Meta.mkLambdaFVars #[xs] (← distinct ty xs m size)
@@ -689,7 +698,7 @@ partial def pubMap (ty α β : Expr) (ofList toArray size : Name) (extra : Array
   return some (.map key val a b)
 
 -- Not a Hash of `true`s: Ruby's own `Set` says what the value is, and checks each element once.
-partial def pubSet (ty α : Expr) (ofList toArray size : Name) : PubM (Option PubType) := do
+partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) : PubM (Option PubType) := do
   let some elem ← pubType α | return none
   let params := (← get).typeParams
   if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then return some (.set elem .anonymous .anonymous)
@@ -701,7 +710,7 @@ partial def pubSet (ty α : Expr) (ofList toArray size : Name) : PubM (Option Pu
   let values ← try
       (do
         let ofElems ← Meta.withLocalDeclD `xs (← Meta.mkAppM ``Array #[α]) fun xs => do
-          let s ← Meta.mkAppM ofList #[← Meta.mkAppM ``Array.toList #[xs]]
+          let s ← ofArray xs
           -- Not any instances: the set must be the type in the signature, hashed and compared its way.
           unless ← Meta.isDefEq (← Meta.inferType s) ty do throwError "instances differ"
           Meta.mkLambdaFVars #[xs] (← distinct ty xs s size)
