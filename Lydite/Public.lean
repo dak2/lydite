@@ -1386,16 +1386,33 @@ def PubType.keeps (kept : List String) (slices : Bool) : PubType → Bool
   | _ => true
 
 -- Not a Float: `0.0` and `-0.0` are equal in Ruby but not in Lean. Not a Slice: it has hidden text around it.
--- Not a Data: a class may be given its own `eql?`.
 def PubType.plain : PubType → Bool
   | .nat | .int | .bool | .string | .char | .unit | .uint .. | .sint .. | .fin _ | .bitvec _ | .enum .. | .bytes => true
   | .option e | .subtype e .. => e.plain
   | _ => false
 
--- The name a map or set is remembered by, and how to tell whether a result may be.
-def PubType.table : PubType → Option (String × Option Name)
-  | .map k e f _ fresh => if k.plain && e.plain then some (methodName f, fresh) else none
-  | .set e f _ fresh => if e.plain then some (methodName f, fresh) else none
+-- Not a Data that is built anew on the way out: a result would never be found again.
+def PubType.keptData (kept : List String) : PubType → Bool
+  | .struct r => kept.contains r
+  | .option e | .subtype e .. => e.keptData kept
+  | _ => false
+
+structure Table where
+  name : String
+  -- Tells whether a result may be remembered.
+  fresh : Option Name
+  -- The values are Data, or `nil`.
+  data : Bool := false
+
+-- How a map or set is remembered.
+-- Not with a Data as a key or element: it is found again only as the same object, and apps build keys anew.
+def PubType.table (kept : List String) : PubType → Option Table
+  | .map k e f _ fresh =>
+    if !k.plain then none
+    else if e.plain then some { name := methodName f, fresh }
+    else if e.keptData kept then some { name := methodName f, fresh, data := true }
+    else none
+  | .set e f _ fresh => if e.plain then some { name := methodName f, fresh } else none
   | _ => none
 
 def PubType.flat (known : List String) : PubType → Bool
@@ -1430,7 +1447,7 @@ def Api.recalled (a : Api) : List String := Id.run do
   let taken := a.fns.toList.flatMap fun f => f.params.toList.filterMap fun p =>
     match p.ty with | .struct r => some r | _ => none
   return kept.filter (fun r => !flat.contains r && taken.contains r) ++
-    (a.fns.toList.flatMap fun f => f.params.toList.filterMap (·.ty.table.map (·.1))).eraseDups
+    (a.fns.toList.flatMap fun f => f.params.toList.filterMap (·.ty.table kept |>.map (·.name))).eraseDups
 
 def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.run do
   let r := s.ruby
@@ -1534,6 +1551,7 @@ def PubVariant.ruby' (v : PubVariant) (mod : Name) : String :=
     s!"    else raise ::ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"
 
 def Api.helpers (a : Api) : List Helper :=
+  let kept := a.kept (slices := false)
   let types := a.structs.flatMap (·.fields.map (·.ty)) ++
     a.fns.flatMap fun f => f.params.map (·.ty) ++ f.error.toArray |>.push f.result
   (if a.structs.any (fun s => !s.trivial && !s.fields.isEmpty) then [.ctor] else []) ++
@@ -1542,28 +1560,28 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.fns.isEmpty then [] else [.trace]) ++
     (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
     (if a.recalled.isEmpty then [] else [.recall]) ++
-    (if a.fns.any (fun f => f.params.any (·.ty.table.isSome)) then [.recallTable] else []) ++
+    (if a.fns.any (fun f => f.params.any (·.ty.table kept |>.isSome)) then [.recallTable] else []) ++
     types.toList.flatMap (·.helpers)
 
-def PubFn.ruby (f : PubFn) (mod : Name) (recalled : List String) : String :=
+def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :=
   let name (t : PubType) := match t with | .struct r => if recalled.contains r then some r else none | _ => none
   let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
   -- Not a fixed name: a parameter may have it.
   let memo := (List.range (f.params.size + 1)).map ("memo" ++ "".pushn '_' ·) |>.find? (fun m => f.params.all (·.name != m)) |>.getD "memo"
-  let table (t : PubType) := t.table.filter (recalled.contains ·.1)
-  let usesMemo := (name f.result).isSome || (table f.result).any (·.2.isSome) ||
+  let table (t : PubType) := t.table kept |>.filter (recalled.contains ·.name)
+  let usesMemo := (name f.result).isSome || (table f.result).any (·.fresh.isSome) ||
     f.params.any fun p => (name p.ty).isSome || (table p.ty).isSome
   let lean := f.params.map fun p => match name p.ty with
     | some r => s!"Lydite.recall({memo}, :\"{r}\", {p.name}) \{ {p.ty.toLean p.name} }"
     | none => match table p.ty with
       -- Not `p.name` in the block: another thread may change the Hash after its contents were noted.
-      | some (r, _) => s!"Lydite.recall_table({memo}, :{r}, {p.name}) \{ |{p.name}| {p.ty.toLean p.name} }"
+      | some t => s!"Lydite.recall_table({memo}, :{t.name}, {p.name}{if t.data then ", true" else ""}) \{ |{p.name}| {p.ty.toLean p.name} }"
       | none => p.ty.toLean p.name
   let result (v : String) := match name f.result with
     | some r => s!"{v}.then \{ |c| Lydite.remember({memo}, :\"{r}\", c) \{ {f.result.ofLean "c"} } }"
     | none => match table f.result with
-      | some (r, some fresh) =>
-        s!"{v}.then \{ |c| Lydite.remember_table({memo}, :{r}, c.freeze, {methodName fresh}(c)) \{ {f.result.ofLean "c"} } }"
+      | some { name, fresh := some fresh, .. } =>
+        s!"{v}.then \{ |c| Lydite.remember_table({memo}, :{name}, c.freeze, {methodName fresh}(c)) \{ {f.result.ofLean "c"} } }"
       | _ => f.result.ofLean v
   let conds := f.bounds ++ f.proofs.map (·.2)
   let checks := conds.foldl (init := checks) fun out (check, prop, arity) =>
@@ -1621,12 +1639,13 @@ def Api.containerParams (a : Api) (c : String) : String :=
 -- Not all containers first: `module Account::Billing` needs the `Account` class above it, so both go by depth.
 def Api.ruby (a : Api) : String :=
   let kept := a.kept
+  let known := a.kept (slices := false)
   let recalled := a.recalled
   let items := (a.containers.map fun c => ((c.splitOn "::").length, "\n" ++ comment (a.containerDoc c) "  " ++ s!"  module {c}; end\n")).toArray ++
     a.sortedStructs.map fun s => (s.path.length, "\n" ++ comment (if s.emitClass then s.doc else none) "  " ++ s.ruby' a.mod (kept.contains s.ruby))
   String.join (items.insertionSort (·.1 < ·.1) |>.map (·.2)).toList ++
     String.join (a.variants.map (fun v => "\n" ++ v.ruby' a.mod)).toList ++
-    String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod recalled)).toList
+    String.join (a.fns.map (fun f => "\n" ++ comment f.doc "  " ++ f.ruby a.mod known recalled)).toList
 
 -- Not every default by position: Ruby fills positional arguments from the first field on.
 def PubStruct.optionalAt (s : PubStruct) (i : Nat) : String :=
