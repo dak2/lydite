@@ -453,26 +453,29 @@ def code : Helper → String
 "
   | .recallTable => "    # Not the Hash itself: the caller may change it, or a String in it, after the call.
     # Not `==`: `1 == 1.0`, and it ignores the order, which Lean code can see.
-    def recall_table(memo, type, table, data = false)
+    def recall_table(memo, type, table, convert = nil)
       parts = contents(table)
       # Not `table.size`: another thread may have shrunk the Hash since.
-      return yield(parts) if parts.size > (::Hash === table ? 2 * MEMO_SIZE : MEMO_SIZE)
+      return yield(convert ? values(nil, parts, convert) : parts) if parts.size > (::Hash === table ? 2 * MEMO_SIZE : MEMO_SIZE)
 
       last = memo[type] ||= [nil, nil]
       known, c = last[0]
-      return c if same_table?(known, parts, data)
+      return c if same_table?(known, parts, convert)
 
       known, c = last[1]
-      if same_table?(known, parts, data)
+      if same_table?(known, parts, convert)
         last[0] = last[1]
         return c
       end
 
       # Not checked after converting: another thread may change a Data and then freeze it.
-      return yield(parts) if data && !fixed_data?(parts)
+      return yield(values(nil, parts, convert)) if convert && !fixed_data?(parts)
 
-      c = yield(note(parts)).freeze
-      last[0] = [parts, c]
+      note(parts)
+      converted = values(last[0], parts, convert) if convert
+      c = yield(converted || parts).freeze
+      # Not kept apart: a Hash that Lean refuses, or an old one, would stay in memory.
+      last[0] = [parts, c, converted]
       c
     end
 
@@ -508,6 +511,43 @@ def code : Helper → String
 
     # Not `keys` and `values`: another thread may change the Hash between the two.
     def contents(table) = ::Hash === table ? table.flatten : table.to_a
+
+    # Not from the converted table: it holds the values out of order.
+    # Not by position alone: one added or removed entry shifts all that follow.
+    # Not an index from the start: most calls keep the keys in order, and it costs a Hash of all keys.
+    def values(last, parts, convert)
+      old, _, known = last
+      n = known ? old.size : 0
+      out = ::Array.new(parts.size)
+      index = nil
+      i = j = 0
+      while i < parts.size
+        out[i] = k = parts[i]
+        e = parts[i + 1]
+        unless j < n && old[j].eql?(k)
+          index ||= positions(old) if j < n
+          j = index[k] || j if index
+        end
+        if j < n && old[j].eql?(k)
+          out[i + 1] = SAME.bind_call(e, old[j + 1]) ? known[j + 1] : convert.(e).freeze
+          j += 2
+        else
+          out[i + 1] = convert.(e).freeze
+        end
+        i += 2
+      end
+      out
+    end
+
+    def positions(parts)
+      out = {}
+      i = 0
+      while i < parts.size
+        out[parts[i]] = i
+        i += 2
+      end
+      out
+    end
 
     # Not `each_slice`: it takes twice as long.
     def pairs(parts)
