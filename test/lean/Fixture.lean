@@ -1865,6 +1865,17 @@ def lastBEq : BEq Nat := ⟨fun a b => a % 10 == b % 10⟩
 def lastHash : Hashable Nat := ⟨fun a => hash (a % 10)⟩
 def byLast (m : @Std.HashMap Nat String lastBEq lastHash) (k : Nat) : Option String := @Std.HashMap.get? Nat String lastBEq lastHash m k
 
+structure Item where
+  price : Float
+  tags : List String
+  deriving BEq
+
+def restock (m : Std.HashMap Nat Item) (k : Nat) (t : String) : Std.HashMap Nat Item := m.modify k fun i => { i with tags := t :: i.tags }
+def discard (m : Std.HashMap Nat Item) (n : Nat) : Std.HashMap Nat Item := (List.range n).foldl (·.erase ·) m
+def tags (m : Std.HashMap Nat Item) : List String := m.fold (fun ts _ i => i.tags ++ ts) []
+def negative (m : Std.HashMap Nat Item) : Nat := m.fold (fun n _ i => if (1 / i.price) < 0 then n + 1 else n) 0
+def held (m : Std.TreeMap String (Option Item)) : Nat := m.foldl (fun n _ i => if i.isSome then n + 1 else n) 0
+
 structure Index (α : Type) where
   entries : Std.HashMap String α
 

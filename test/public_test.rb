@@ -1389,6 +1389,77 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def item(price = 1.0, *tags) = Fixture::Hashes::Item.new(price:, tags:)
+
+  def test_the_same_data_in_a_hash_is_converted_once
+    converted = 0
+    items = { 1 => item(1.0, "a"), 2 => item(2.0) }
+    TracePoint.new(:call) { converted += 1 if _1.method_id == :encode_Hashes_Item }.enable(target_thread: Thread.current) do
+      3.times { assert_equal ["a"], Fixture.hashes_tags(items.dup) }
+      assert_equal 2, converted
+      result = Fixture.hashes_restock(items, 2, "b")
+      assert_same items[1], result[1]
+      assert_equal %w[a b], Fixture.hashes_tags(result).sort
+      assert_equal 2, converted
+      2.times { assert_equal 1, Fixture.hashes_held({ "a" => items[1], "b" => nil }) }
+      assert_equal 3, converted
+    end
+  end
+
+  def test_equal_data_in_a_hash_is_not_taken_for_the_last_one
+    assert_equal 0, Fixture.hashes_negative({ 1 => item(0.0) })
+    assert_equal 1, Fixture.hashes_negative({ 1 => item(-0.0) })
+    items = { 1 => item(1.0, "a"), 2 => item(1.0, "b") }
+    assert_equal %w[a b], Fixture.hashes_tags(items).sort
+    items[2] = item(1.0, "c")
+    assert_equal %w[a c], Fixture.hashes_tags(items).sort
+    items[3] = items.delete(1)
+    assert_equal %w[a c], Fixture.hashes_tags(items).sort
+    assert_equal [2, 3], Fixture.hashes_discard(items, 0).keys.sort
+    assert_equal [2, 4], Fixture.hashes_discard(items.transform_keys { _1 == 3 ? 4 : _1 }, 0).keys.sort
+    Fixture.hashes_tags(items)
+    assert_equal ["c"], Fixture.hashes_tags(items.slice(2))
+  end
+
+  def test_data_in_a_hash_that_can_still_change_is_converted_each_time
+    items = { 1 => item, 2 => Marshal.load(Marshal.dump(item(1.0, "a"))) }
+    assert_equal ["a"], Fixture.hashes_tags(items)
+    items[2].tags << "b"
+    assert_equal %w[a b], Fixture.hashes_tags(items)
+  end
+
+  def test_data_frozen_while_its_hash_was_converted_is_converted_again
+    items = { 1 => Marshal.load(Marshal.dump(item(1.0, "a"))) }
+    TracePoint.new(:return) do |tp|
+      next unless tp.method_id == :encode_Hashes_Item
+
+      items[1].tags << "b"
+      Ractor.make_shareable(items[1])
+    end.enable(target_thread: Thread.current) { assert_equal ["a"], Fixture.hashes_tags(items) }
+    assert_equal %w[a b], Fixture.hashes_tags(items)
+  end
+
+  # Not one thread for both: a new thread remembers nothing.
+  def test_a_remembered_hash_of_data_acts_like_a_new_one
+    random = Random.new(2)
+    items = {}
+    200.times do |i|
+      random.rand(20).times { items[random.rand(100)] = item(1.0, _1.to_s) }
+      items = items.to_a.shuffle(random:).to_h if random.rand(4).zero?
+      key = random.rand(100)
+      n = random.rand(3).zero? ? random.rand(100) : 0
+      act = lambda do
+        kept = Fixture.hashes_restock(items, key, i.to_s)
+        [kept, Fixture.hashes_discard(kept, n), Fixture.hashes_tags(kept), Fixture.hashes_tags(items)]
+      end
+      fresh = Thread.new(&act).value
+      known = act.call
+      assert_equal fresh, known
+      assert_equal fresh.first(2).map(&:to_a), known.first(2).map(&:to_a)
+      items = known[1]
+    end
+  end
+
   def test_a_huge_hash_is_not_remembered
     [100_000, 100_001].each do |n|
       Thread.new do

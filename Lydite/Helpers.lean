@@ -416,19 +416,22 @@ def code : Helper → String
 "
   | .recallTable => "    # Not the Hash itself: the caller may change it, or a String in it, after the call.
     # Not `==`: `1 == 1.0`, and it ignores the order, which Lean code can see.
-    def recall_table(memo, type, table)
+    def recall_table(memo, type, table, data = false)
       return yield(table) unless table.size <= MEMO_SIZE && (table.instance_of?(::Hash) || table.instance_of?(::Set))
 
       parts = contents(table)
       last = memo[type] ||= [nil, nil]
       known, c = last[0]
-      return c if known.eql?(parts)
+      return c if same_table?(known, parts, data)
 
       known, c = last[1]
-      if known.eql?(parts)
+      if same_table?(known, parts, data)
         last[0] = last[1]
         return c
       end
+
+      # Not checked after converting: another thread may change a Data and then freeze it.
+      return yield(table) if data && !fixed_data?(parts)
 
       note(parts)
       c = yield(::Hash === table ? parts.each_slice(2) : parts).freeze
@@ -442,15 +445,46 @@ def code : Helper → String
       table
     end
 
+    # Not `eql?` for a Data: its class may define its own, and it takes `0.0` for `-0.0`.
+    def same_table?(known, parts, data)
+      return known.eql?(parts) unless data
+      return false unless known && known.size == parts.size
+
+      i = 0
+      while i < parts.size
+        return false unless known[i].eql?(parts[i]) && known[i + 1].equal?(parts[i + 1])
+
+        i += 2
+      end
+      true
+    end
+
+    def fixed_data?(parts)
+      i = 1
+      while i < parts.size
+        return false unless ::Ractor.shareable?(parts[i])
+
+        i += 2
+      end
+      true
+    end
+
     # Not `keys` and `values`: another thread may change the Hash between the two.
     def contents(table) = ::Hash === table ? table.flatten : table.to_a
 
     # Not `dup`: it keeps a String subclass, which may have its own `eql?`.
+    # Not `map!`: YJIT runs a `while` several times faster, and a call with a new Hash pays for this.
     def note(parts)
-      parts.map! { |e| ::String === e && !(e.frozen? && e.instance_of?(::String)) ? ::String.new(e).freeze : e }
+      i = 0
+      while i < parts.size
+        e = parts[i]
+        parts[i] = ::String.new(e).freeze if ::String === e && !(e.frozen? && e.instance_of?(::String))
+        i += 1
+      end
+      parts
     end
 
-    # Not without a limit: a value stays in memory until another replaces it, up to 200 bytes an entry plus its text twice.
+    # Not without a limit: a value stays in memory until another replaces it: up to 200 bytes an entry plus its text twice, and any Data with its converted form.
     MEMO_SIZE = 100_000
     private_constant :MEMO_SIZE
 "
