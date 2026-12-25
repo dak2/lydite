@@ -1201,7 +1201,7 @@ def utf8Copy (v : String) : String :=
   s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
-def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : String :=
+def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (ofContents := false) : String :=
   match t, v with
   | .nat, v | .int, v | .uint .., v | .fin _, v | .bitvec _, v | .float, v => v
   -- Not rejecting a Float that single precision cannot hold: C rounds it the same way when it converts.
@@ -1225,7 +1225,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) : Stri
   | .option e, v => s!"({v}.nil? ? 0 : {newCtor "1" [e.toLean v]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
-  | .map k e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })) || " ++
+  | .map k e f .., v => s!"(Lydite.some({methodName f}({if ofContents then s!"Lydite.pairs({v})" else s!"{v}.map"} \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
   | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
@@ -1397,6 +1397,17 @@ def PubType.keptData (kept : List String) : PubType → Bool
   | .option e | .subtype e .. => e.keptData kept
   | _ => false
 
+def PubType.shape (t : PubType) (tail := false) : String :=
+  match t with
+  | .list e | .array e | .vector e _ => s!"[::Array, {e.shape}]"
+  | .set e .. => s!"[::Set, {e.shape}]"
+  | .map k e .. => s!"[::Hash, {k.shape}, {e.shape}]"
+  | .prod a b =>
+    let parts := s!"{a.shape}, {b.shape (b matches .prod ..)}"
+    if tail then parts else s!"[::Array, {parts}]"
+  | .option e | .subtype e .. => e.shape
+  | _ => "nil"
+
 structure Table where
   name : String
   -- Tells whether a result may be remembered.
@@ -1561,11 +1572,16 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
     (if a.recalled.isEmpty then [] else [.recall]) ++
     (if a.fns.any (fun f => f.params.any (·.ty.table kept |>.isSome)) then [.recallTable] else []) ++
+    (if a.fns.any (fun f => f.params.any (·.ty.reprBase matches .map .. | .set ..)) then [.snapshot] else []) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :=
   let name (t : PubType) := match t with | .struct r => if recalled.contains r then some r else none | _ => none
-  let checks := String.join (f.params.map fun p => p.ty.check mod p.name "    ").toList
+  let checks := String.join (f.params.map fun p =>
+    (match p.ty.reprBase with
+      | .map .. => s!"    {p.name} = Lydite.snapshot({p.name}, ::Hash) \{ {p.ty.shape} }\n"
+      | .set .. => s!"    {p.name} = Lydite.snapshot({p.name}, ::Set) \{ {p.ty.shape} }\n"
+      | _ => "") ++ p.ty.check mod p.name "    ").toList
   -- Not a fixed name: a parameter may have it.
   let memo := (List.range (f.params.size + 1)).map ("memo" ++ "".pushn '_' ·) |>.find? (fun m => f.params.all (·.name != m)) |>.getD "memo"
   let table (t : PubType) := t.table kept |>.filter (recalled.contains ·.name)
@@ -1575,7 +1591,7 @@ def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :
     | some r => s!"Lydite.recall({memo}, :\"{r}\", {p.name}) \{ {p.ty.toLean p.name} }"
     | none => match table p.ty with
       -- Not `p.name` in the block: another thread may change the Hash after its contents were noted.
-      | some t => s!"Lydite.recall_table({memo}, :{t.name}, {p.name}{if t.data then ", true" else ""}) \{ |{p.name}| {p.ty.toLean p.name} }"
+      | some t => s!"Lydite.recall_table({memo}, :{t.name}, {p.name}{if t.data then ", true" else ""}) \{ |{p.name}| {p.ty.toLean p.name (ofContents := true)} }"
       | none => p.ty.toLean p.name
   let result (v : String) := match name f.result with
     | some r => s!"{v}.then \{ |c| Lydite.remember({memo}, :\"{r}\", c) \{ {f.result.ofLean "c"} } }"

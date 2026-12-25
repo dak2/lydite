@@ -1351,8 +1351,9 @@ class PublicTest < Minitest::Test
   def test_the_same_hash_or_set_is_converted_once
     converted = 0
     trace = TracePoint.new(:call) { converted += 1 if _1.method_id == :note }
-    counts = { "a" => 1, "b" => 2 }
-    set = Set[1, 2]
+    # Not values another test passes: this thread may still remember those.
+    counts = { "once" => 1, "twice" => 2 }
+    set = Set[11, 12]
     trace.enable(target_thread: Thread.current) do
       3.times { assert_equal 3, Fixture.hashes_total(counts.dup) }
       3.times { assert_equal set, Fixture.sets_same(set) }
@@ -1421,6 +1422,73 @@ class PublicTest < Minitest::Test
     assert_equal ["c"], Fixture.hashes_tags(items.slice(2))
   end
 
+  def test_methods_the_caller_overrides_do_not_change_what_is_converted
+    counts = { "a" => 1 }
+    def counts.flatten(*) = ["a", 99]
+    def counts.singleton_methods(*) = []
+    assert_equal 1, Fixture.hashes_total(counts)
+    set = Set[3, 4]
+    def set.to_a = [7]
+    assert_equal [3, 4], Fixture.sets_order(set).sort
+    negative = { "a" => -1 }
+    def negative.each = yield("a", 1)
+    assert_equal 1, Fixture.hashes_total(negative)
+    doubled = Class.new(Hash) do
+      def each = super { |k, v| yield k, v * 2 }
+      def flat_map = ["a", 50]
+    end
+    assert_equal 2, Fixture.hashes_total(doubled["a", 1])
+    assert_equal [1, 2], Fixture.sets_order(Class.new(Set) { def map = [7] }.new([1, 2])).sort
+  end
+
+  def test_each_is_read_once
+    changing = Module.new { define_method(:each) { |&b| b.call("a", (@reads = @reads.to_i + 1) == 1 ? 1 : -1) } }
+    assert_equal 1, Fixture.hashes_total({}.extend(changing))
+    assert_equal 1, Fixture.hashes_total(Class.new(Hash) { define_method(:each, changing.instance_method(:each)) }.new)
+    set = Set[1]
+    def set.each = yield((@reads = @reads.to_i + 1) == 1 ? 1 : "x")
+    assert_equal [1], Fixture.sets_order(set)
+    signs = Class.new(Hash).new.compare_by_identity
+    [0.0, -0.0].each { signs[_1] = 1 }
+    assert_equal 2, Fixture.hashes_signs(signs)
+    twice = {}
+    def twice.each = 2.times { yield 1, "a" }
+    assert_equal "Hash yields 1 twice", assert_raises(ArgumentError) { Fixture.hashes_names(twice) }.message
+    def twice.each = 2.times { yield "a", _1 }
+    assert_raises(ArgumentError) { Fixture.hashes_total(twice) }
+    unread = Class.new(Set) { def each = raise("read") }.new
+    assert_raises(ArgumentError) { Fixture.hashes_total(unread) }
+    [[1, unread], [unread, ["a"]]].each { |k, v| assert_raises(ArgumentError) { Fixture.hashes_sorted(Class.new(Hash)[k, v]) } }
+    cyclic = [].tap { _1 << _1 }
+    [cyclic, Class.new(Hash)["a", cyclic]].each { |v| assert_raises(ArgumentError) { Fixture.hashes_total(v) } }
+    assert_raises(ArgumentError) { Fixture.hashes_total(Class.new(Hash)["a", -1]) }
+    keys = Class.new(Hash).new.compare_by_identity
+    keys["a"] = 1
+    keys[Class.new(String) { def eql?(_) = false }.new("a")] = 2
+    assert_raises(ArgumentError) { Fixture.hashes_total(keys) }
+  end
+
+  def test_a_string_reused_by_each_is_converted_before_it_changes
+    reused = Module.new do
+      def each
+        s = +""
+        %w[a b].each_with_index { |t, i| is_a?(Hash) ? yield(s.replace(t), i + 1) : yield(s.replace(t)) }
+      end
+    end
+    assert_equal 3, Fixture.hashes_total(Class.new(Hash) { define_method(:each, reused.instance_method(:each)) }.new)
+    assert_equal Set["a", "b", "c"], Fixture.sets_add(Class.new(Set) { define_method(:each, reused.instance_method(:each)) }.new, "c")
+    nested = Class.new(Hash) { def each = (s = +"").then { yield 1, [s.replace("a")]; yield 2, [s.replace("b")] } }.new
+    assert_equal({ 0 => ["zero"], 1 => ["a"], 2 => ["b"] }, Fixture.hashes_sorted(nested))
+  end
+
+  def test_data_whose_class_overrides_equal_is_not_taken_for_the_last_one
+    same = Module.new { def equal?(_) = true }
+    items = %w[a b].map { |t| Class.new(Fixture::Hashes::Item) { include same }.new(price: 1.0, tags: [t]) }
+    items.each { |i| assert_equal i.tags, Fixture.hashes_tags({ 1 => i }) }
+    lits = [1, 2].map { |n| Class.new(Fixture::Variants::Expr::Num) { include same }.new(n) }
+    assert_equal [1, 2], lits.map { Fixture.variants_expr_eval(_1) }
+  end
+
   def test_data_in_a_hash_that_can_still_change_is_converted_each_time
     items = { 1 => item, 2 => Marshal.load(Marshal.dump(item(1.0, "a"))) }
     assert_equal ["a"], Fixture.hashes_tags(items)
@@ -1463,7 +1531,7 @@ class PublicTest < Minitest::Test
   def test_a_huge_hash_is_not_remembered
     [100_000, 100_001].each do |n|
       Thread.new do
-        Fixture.hashes_order(Array.new(n) { [_1, 0] }.to_h)
+        assert_equal (0...n).to_a, Fixture.hashes_order(Array.new(n) { [_1, 0] }.to_h).sort
         kept = Thread.current[:"Fixture::Lydite.memo"].values.flatten(1).compact
         assert_equal n == 100_000 ? 1 : 0, kept.size
       end.join

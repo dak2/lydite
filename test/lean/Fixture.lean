@@ -1886,6 +1886,7 @@ def lastDigit (a b : Nat) : Ordering := compare (a % 10) (b % 10)
 def digits (m : Std.TreeMap Nat String lastDigit) : Nat := m.size
 
 def zeros (n : Nat) : Std.TreeMap Float Nat bitsCmp := (({} : Std.TreeMap Float Nat bitsCmp).insert 0.0 n).insert (-0.0) (n + 1)
+def signs (m : Std.TreeMap Float Nat bitsCmp) : Nat := m.size
 
 end Hashes
 
