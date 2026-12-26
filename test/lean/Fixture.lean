@@ -644,6 +644,18 @@ def relisted (n : Nat) : List (Array Nat) × List (Array Nat) :=
 
 def sortedBoth (xs : Array Nat) : Array Nat × Array Nat := (xs.qsort (· < ·), xs)
 
+def Either : Bool → Type
+  | true => Nat
+  | false => Array Nat
+
+-- Not a number on every path: `x` is an Array in the second branch, where its holders still count.
+@[noinline] def growEither : (b : Bool) → Either b → Nat → List (Array Nat)
+  | true, (x : Nat), n => [#[x + n, x]]
+  | false, (x : Array Nat), n => [x.push n, x]
+
+def eitherWay (n : Nat) : List (List (Array Nat)) :=
+  [growEither true n 2, growEither false (Array.range n) 2]
+
 structure Three where
   a : Array Nat
   b : Array Nat
