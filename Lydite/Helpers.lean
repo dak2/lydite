@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,7 +28,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -48,7 +48,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot => []
   | .recallTable => [.recall]
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
@@ -389,10 +389,10 @@ def code : Helper → String
     def recall(memo, type, data)
       last = memo[type] ||= [nil, nil]
       known, c = last[0]
-      return c if data.equal?(known)
+      return c if SAME.bind_call(data, known)
 
       known, c = last[1]
-      if data.equal?(known)
+      if SAME.bind_call(data, known)
         last[0] = last[1]
         return c
       end
@@ -412,14 +412,52 @@ def code : Helper → String
       pair[0]
     end
     MEMO = :\"#{name}.memo\"
-    private_constant :MEMO
+    # Not `data.equal?`: a class may define its own.
+    SAME = ::BasicObject.instance_method(:equal?)
+    private_constant :MEMO, :SAME
+"
+  | .snapshot => "    # Not the caller's object: an `each` of its own may yield other entries once the checks are done.
+    def snapshot(table, type) = type === table && !plain?(table, type) ? copy(table, yield) : table
+
+    # Not `dup`: `each` may reuse one String, at any depth, for all of its entries.
+    # Not a value of another type than `shape`: its `each` must not run before the checks refuse it.
+    # Not a table by `eql?`: keys equal in Ruby (`0.0` and `-0.0`) may differ in Lean.
+    def copy(v, shape)
+      return ::String.new(v) if ::String === v
+
+      type, first, second = shape
+      return v unless type && type === v
+
+      if type == ::Array
+        ::Array.new(v).map.with_index(1) { |e, i| copy(e, shape.size == 2 ? first : shape[i]) }
+      elsif type == ::Hash
+        out = {}.compare_by_identity
+        v.each do |k, e|
+          raise ::ArgumentError, \"Hash yields #{k.inspect} twice\" if out.key?(k = copy(k, first))
+
+          out[k] = copy(e, second)
+        end
+        out
+      else
+        out = ::Set.new.compare_by_identity
+        v.each { |e| out.add?(copy(e, first)) || raise(::ArgumentError, \"Set yields #{e.inspect} twice\") }
+        out
+      end
+    end
+
+    # Not `table.instance_of?` or `table.singleton_methods`: the caller may define those too.
+    def plain?(table, type) = INSTANCE_OF.bind_call(table, type) && SINGLETON_METHODS.bind_call(table).empty?
+    INSTANCE_OF = ::Kernel.instance_method(:instance_of?)
+    SINGLETON_METHODS = ::Kernel.instance_method(:singleton_methods)
+    private_constant :INSTANCE_OF, :SINGLETON_METHODS
 "
   | .recallTable => "    # Not the Hash itself: the caller may change it, or a String in it, after the call.
     # Not `==`: `1 == 1.0`, and it ignores the order, which Lean code can see.
     def recall_table(memo, type, table, data = false)
-      return yield(table) unless table.size <= MEMO_SIZE && (table.instance_of?(::Hash) || table.instance_of?(::Set))
-
       parts = contents(table)
+      # Not `table.size`: another thread may have shrunk the Hash since.
+      return yield(parts) if parts.size > (::Hash === table ? 2 * MEMO_SIZE : MEMO_SIZE)
+
       last = memo[type] ||= [nil, nil]
       known, c = last[0]
       return c if same_table?(known, parts, data)
@@ -431,10 +469,9 @@ def code : Helper → String
       end
 
       # Not checked after converting: another thread may change a Data and then freeze it.
-      return yield(table) if data && !fixed_data?(parts)
+      return yield(parts) if data && !fixed_data?(parts)
 
-      note(parts)
-      c = yield(::Hash === table ? parts.each_slice(2) : parts).freeze
+      c = yield(note(parts)).freeze
       last[0] = [parts, c]
       c
     end
@@ -452,7 +489,7 @@ def code : Helper → String
 
       i = 0
       while i < parts.size
-        return false unless known[i].eql?(parts[i]) && known[i + 1].equal?(parts[i + 1])
+        return false unless known[i].eql?(parts[i]) && SAME.bind_call(parts[i + 1], known[i + 1])
 
         i += 2
       end
@@ -471,6 +508,17 @@ def code : Helper → String
 
     # Not `keys` and `values`: another thread may change the Hash between the two.
     def contents(table) = ::Hash === table ? table.flatten : table.to_a
+
+    # Not `each_slice`: it takes twice as long.
+    def pairs(parts)
+      out = ::Array.new(parts.size / 2)
+      i = 0
+      while i < out.size
+        out[i] = yield(parts[2 * i], parts[2 * i + 1])
+        i += 1
+      end
+      out
+    end
 
     # Not `dup`: it keeps a String subclass, which may have its own `eql?`.
     # Not `map!`: YJIT runs a `while` several times faster, and a call with a new Hash pays for this.
