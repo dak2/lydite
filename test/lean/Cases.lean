@@ -401,6 +401,7 @@ def ownedCases : List Case := [
   ⟨``Owned.grow, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.grow (#[1], 2))⟩,
   ⟨``Owned.unpacked, [v 3], v (Owned.unpacked 3)⟩,
   ⟨``Owned.unpacked, [v 0], v (Owned.unpacked 0)⟩,
+  ⟨``Owned.eitherWay, [v 3], v (Owned.eitherWay 3)⟩,
   ⟨``Owned.growTwice, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.growTwice (#[1], 2))⟩,
   ⟨``Owned.relisted, [v 7], v (Owned.relisted 7)⟩,
   ⟨``Owned.sieve, [v 60], v (Owned.sieve 60)⟩,

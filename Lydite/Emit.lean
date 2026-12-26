@@ -48,14 +48,6 @@ partial def boundCount : FnBody → Nat
   | .case _ _ _ alts => alts.foldl (· + boundCount ·.body) 0
   | b => if b.isTerminal then 0 else (if b matches .vdecl .. then 1 else 0) + boundCount b.body
 
--- Not kept: a number never has a holder count in Ruby.
-partial def dropCounts (numbers : Std.HashSet Nat) : FnBody → FnBody
-  | .inc x n c p b => if numbers.contains x.idx then dropCounts numbers b else .inc x n c p (dropCounts numbers b)
-  | .dec x n c p b => if numbers.contains x.idx then dropCounts numbers b else .dec x n c p (dropCounts numbers b)
-  | .jdecl j ps v b => .jdecl j ps (dropCounts numbers v) (dropCounts numbers b)
-  | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (dropCounts numbers)))
-  | b => if b.isTerminal then b else b.setBody (dropCounts numbers b.body)
-
 abbrev Live := Std.TreeSet Nat
 
 structure LiveAfter where
@@ -392,19 +384,36 @@ def numberExtern (n : String) : Bool :=
   n.startsWith "lean_nat_" || n.startsWith "lean_int_" || n.endsWith "_to_nat" || n.endsWith "_to_int" ||
     [`lean_string_length, `lean_string_utf8_byte_size, `lean_array_get_size, `lean_array_size].contains (.mkSimple n))
 
-partial def numbers (decls : Std.HashMap Name Decl) (b : FnBody) (s : Std.HashSet Nat := {}) : Std.HashSet Nat :=
+-- Not by the result: `lean_array_size` gives a number but takes an Array.
+def numberArgs (n : String) : Bool := n.startsWith "lean_nat_" || n.startsWith "lean_int_"
+
+-- Not kept: a number never has a holder count in Ruby.
+-- Not one set for the whole body: with dependent types a variable can be a number in one branch and an Array in another.
+partial def dropCounts (decls : Std.HashMap Name Decl) (b : FnBody) (numbers : Std.HashSet Nat := {}) : FnBody :=
   match b with
-  | .vdecl x _ e b =>
-    let num := match e with
-      | .lit (.num _) => true
-      | .fap c .. => match decls.get? c with
-        | some (.extern f _ _ ext) => numberExtern (externName f ext)
-        | _ => false
-      | _ => false
-    numbers decls b (if num then s.insert x.idx else s)
-  | .jdecl _ _ v b => numbers decls b (numbers decls v s)
-  | .case _ _ _ alts => alts.foldl (fun s a => numbers decls a.body s) s
-  | b => if b.isTerminal then s else numbers decls b.body s
+  | .vdecl x t e b =>
+    let numbers := match e with
+      | .lit (.num _) => numbers.insert x.idx
+      | .fap c ys .. => match decls.get? c with
+        | some (.extern f ps _ ext) => Id.run do
+          let n := externName f ext
+          let mut s := if numberExtern n then numbers.insert x.idx else numbers
+          if numberArgs n then
+            for p in ps, y in ys do
+              if let .var y := y then unless p.ty.isErased do s := s.insert y.idx
+          return s
+        | _ => numbers
+      | _ => numbers
+    .vdecl x t e (dropCounts decls b numbers)
+  | .inc x n c p b =>
+    let b := dropCounts decls b numbers
+    if numbers.contains x.idx then b else .inc x n c p b
+  | .dec x n c p b =>
+    let b := dropCounts decls b numbers
+    if numbers.contains x.idx then b else .dec x n c p b
+  | .jdecl j ps v b => .jdecl j ps (dropCounts decls v numbers) (dropCounts decls b numbers)
+  | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (dropCounts decls · numbers)))
+  | b => if b.isTerminal then b else b.setBody (dropCounts decls b.body numbers)
 
 def layout (f : Name) (bodies : Array FnBody) : FnM (Array (JoinPointId × Array Param × FnBody) × Bool) := do
   let counts := bodies.foldl (fun m b => jumpCounts b m) {}
@@ -486,7 +495,7 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
   let header (name : String) := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
   let ctx : Ctx := { decls, self := f, params := xs, loop := false, inlined := {}, states := {}, ret := ([·]) }
   let lean := body
-  let body := dropCounts (numbers decls lean) lean
+  let body := dropCounts decls lean
   let count := boundCount body
   let body := if xs.size + count ≤ maxVars then body else
     reuseNames ((live body).run {}).run.2 (xs.foldl (·.insert ·.x.idx) {}) {} body
