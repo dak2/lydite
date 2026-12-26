@@ -126,6 +126,12 @@ def ctorCode : String :=
 " ++ "\n".intercalate ((List.range (ctorWidth + 1)).map (fun n => ctorClass s!"Ctor{n}" n false) ++ [ctorClass "CtorN" ctorWidth true]) ++
   "\n    Ctor::WIDTHS = [" ++ ", ".intercalate ((List.range (ctorWidth + 1)).map (s!"Ctor{·}")) ++ "].freeze\n"
 
+-- Not a Ruby method: it would return both halves of the product in an Array.
+def mulHash (hi lo ind : String) : String :=
+  s!"{ind}a = {lo} * 0xe995\n{ind}b = {lo} * 0x5bd1 + (a >> 16)\n" ++
+  s!"{ind}{hi} = {hi} * 0xe995 + ({hi} * 0x5bd1 + {lo} * 0xc6a4 & 0xffff) * 0x10000 + {lo} * 0xa793 + (b >> 16) & 0xffffffff\n" ++
+  s!"{ind}{lo} = (b & 0xffff) << 16 | a & 0xffff\n"
+
 -- Not a separate runtime file: generated Ruby carries only the helpers it uses.
 def code : Helper → String
   | .ctor => ctorCode
@@ -658,22 +664,39 @@ def code : Helper → String
       s
     end
 "
-  | .stringHash => "    def string_hash(s)
-      m = 0xc6a4a7935bd1e995
+  | .stringHash => s!"    # Not whole 64-bit Integers: Ruby allocates one for each step, about 3 times slower under YJIT.
+    def string_hash(s)
       n = s.bytesize
-      h = 11 ^ (n * m & 0xffffffffffffffff)
-      if n >= 8
-        s.unpack(\"Q<*\").each do |k|
-          k = k * m & 0xffffffffffffffff
-          k = (k ^ (k >> 47)) * m & 0xffffffffffffffff
-          h = (h ^ k) * m & 0xffffffffffffffff
+      a = n * 0x5bd1e995
+      lo = a & 0xffffffff ^ 11
+      hi = (a >> 32) + n * 0xc6a4a793 & 0xffffffff
+      e = n & ~7
+      if e > 0
+        words = s.unpack(\"L<*\")
+        i = 0
+        while i < e >> 2
+          l = words[i]
+          h = words[i + 1]
+{mulHash "h" "l" "          "}          l ^= h >> 15
+{mulHash "h" "l" "          "}          lo ^= l
+          hi ^= h
+{mulHash "hi" "lo" "          "}          i += 2
         end
       end
-      r = n & 7
-      # Not summing the tail bytes one by one: padding them to a word reads them in one unpack.
-      h = (h ^ [s.byteslice(n - r, r)].pack(\"a8\").unpack1(\"Q<\")) * m & 0xffffffffffffffff unless r.zero?
-      h = (h ^ (h >> 47)) * m & 0xffffffffffffffff
-      h ^ (h >> 47)
+      if e < n
+        shift = 0
+        while e < n
+          if shift < 32
+            lo ^= s.getbyte(e) << shift
+          else
+            hi ^= s.getbyte(e) << (shift - 32)
+          end
+          shift += 8
+          e += 1
+        end
+{mulHash "hi" "lo" "        "}      end
+      lo ^= hi >> 15
+{mulHash "hi" "lo" "      "}      hi << 32 | lo ^ hi >> 15
     end
 "
   | .mixHash => "    def mix_hash(h, k)
