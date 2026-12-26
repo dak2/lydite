@@ -1525,6 +1525,56 @@ class PublicTest < Minitest::Test
     assert_operator updated, :>, 100
   end
 
+  def test_an_updated_set_is_the_one_a_new_conversion_gives
+    random = Random.new(1)
+    # Not any elements: multiples of 8 share a few buckets, where the order shows.
+    sets = [(0...60).to_set { _1 * 8 }]
+    updated = 0
+    TracePoint.new(:return) { updated += 1 if _1.method_id == :replace && _1.return_value }.enable(target_thread: Thread.current) do
+      400.times do
+        set = sets.sample(random:)
+        set = set - set.to_a.sample(random.rand(3), random:)
+        random.rand(4).times { set << random.rand(200) * 8 }
+        sets = [set, *sets.first(2)]
+        assert_equal Thread.new { Fixture.sets_order(set) }.value, Fixture.sets_order(set)
+      end
+    end
+    assert_operator updated, :>, 100
+  end
+
+  def test_only_changed_elements_are_put_into_the_kept_set
+    set = (0...60).to_set { _1 * 8 }
+    odd = Array.new(21) { _1 * 2 + 1 }
+    # Not in this thread: it may remember a Set of another test.
+    Thread.new do
+      Fixture.sets_order(set)
+      [[set | [1], true], [set, true], [set - [472], true], [set, true], [set - [0], true], [set, false], [set | odd.first(20), true],
+        [set, false], [set | odd, false], [set, false], [Set[1, *set], false], [set, true], [set.to_a.reverse.to_set, false]].each do |given, kept|
+        updates = []
+        TracePoint.new(:return) { updates << !_1.return_value.nil? if _1.method_id == :replace }.enable(target_thread: Thread.current) { Fixture.sets_order(given) }
+        assert_equal [kept], updates
+      end
+    end.join
+  end
+
+  def test_an_added_element_goes_by_the_hash_of_its_set
+    set = (0...20).to_set
+    (20...28).each do |k|
+      Fixture.sets_eighths(set, 100)
+      set |= [k]
+      assert_equal Thread.new { Fixture.sets_eighths(set, 100) }.value, Fixture.sets_eighths(set, 100)
+    end
+  end
+
+  def test_an_added_element_that_lean_already_has_is_refused
+    names = %w[a b c d e f g h].to_set.compare_by_identity
+    twice = names.dup << +"a"
+    assert_equal 9, Fixture.sets_add(names, "i").size
+    assert_raises(ArgumentError) { Fixture.sets_add(twice, "i") }
+    assert_raises(ArgumentError) { Fixture.sets_add(twice.dup.delete_if { _1 == "b" }, "i") }
+    assert_equal names.to_a.sort, Fixture.sets_add(names, "a").to_a.sort
+  end
+
   def test_an_updated_table_leaves_the_other_arguments_alone
     map = (1..8).to_h { [_1, _1] }
     assert_equal 136, Fixture.hashes_total_plus(map, 100)

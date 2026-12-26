@@ -1457,7 +1457,7 @@ def publicRoots : List Name :=
    ``Init.useSlow, ``Init.useOff, ``Init.runCount, ``Init.forced, ``Init.brittle,
    ``Tasks.jobs, ``Tasks.failing, ``Tasks.mapped,
    ``Hashes.count, ``Hashes.total, ``Hashes.bump, ``Hashes.shrink, ``Hashes.order, ``Hashes.names, ``Hashes.restock, ``Hashes.discard, ``Hashes.tags, ``Hashes.negative, ``Hashes.held, ``Hashes.sorted, ``Hashes.grid, ``Hashes.nested, ``Hashes.Inv.add, ``Hashes.lookup, ``Hashes.zeros, ``Hashes.signs, ``Hashes.digits, ``Hashes.byLast, ``Hashes.eighths, ``Hashes.totalPlus, ``Hashes.neverTotal, ``Hashes.charTotal, ``Hashes.maybeTotal, ``Hashes.bytesTotal, ``Hashes.Shadow.size,
-   ``Sets.size, ``Sets.add, ``Sets.ofList, ``Sets.same, ``Sets.shrink, ``Sets.order, ``Sets.has, ``Sets.Tags.count, ``Sets.nested,
+   ``Sets.size, ``Sets.add, ``Sets.ofList, ``Sets.same, ``Sets.shrink, ``Sets.order, ``Sets.eighths, ``Sets.has, ``Sets.Tags.count, ``Sets.nested,
    ``Fixture.pay, ``Fixture.settle, ``Docs.distance, ``Docs.goal, ``Docs.metres, ``Docs.label, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
