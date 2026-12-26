@@ -1865,6 +1865,12 @@ def lastBEq : BEq Nat := ⟨fun a b => a % 10 == b % 10⟩
 def lastHash : Hashable Nat := ⟨fun a => hash (a % 10)⟩
 def byLast (m : @Std.HashMap Nat String lastBEq lastHash) (k : Nat) : Option String := @Std.HashMap.get? Nat String lastBEq lastHash m k
 
+def neverBEq : BEq Nat := ⟨fun _ _ => false⟩
+def neverTotal (m : @Std.HashMap Nat Nat neverBEq inferInstance) : Nat := m.fold (fun n _ v => n + v) 0
+def charTotal (m : Std.HashMap Char Nat) : Nat := m.fold (fun n _ v => n + v) 0
+def maybeTotal (m : Std.HashMap (Option String) Nat) : Nat := m.fold (fun n _ v => n + v) 0
+def bytesTotal (m : Std.TreeMap ByteArray Nat fun a b => compare a.toList b.toList) : Nat := m.foldl (fun n _ v => n + v) 0
+
 structure Item where
   price : Float
   tags : List String

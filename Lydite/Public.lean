@@ -25,7 +25,7 @@ inductive PubType where
   | bytes
   -- Not the buckets themselves: Lean code compiled alongside turns pairs into the map and back.
   -- `fresh` tells whether a map is the one its pairs would give; none for a map that cannot tell.
-  | map (key val : PubType) (ofPairs toPairs : Name) (fresh : Option Name := none)
+  | map (key val : PubType) (ofPairs toPairs : Name) (update fresh : Option Name := none)
   | set (elem : PubType) (ofElems toElems : Name) (fresh : Option Name := none)
   -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
   -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
@@ -464,7 +464,7 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
     "raise ::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
   | .set e .., v => s!"{v}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e" none decoded} }.tap \{ |c| " ++
     "raise ::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
-  | .option e, v => let x := e.frozen v none decoded; if x == v then v else s!"({v}.nil? ? nil : {x})"
+  | .option e, v => let x := e.frozen v none decoded; if x == v then v else s!"(nil.equal?({v}) ? nil : {x})"
   | .subtype b .., v => b.frozen v none decoded
   | .prod a b, v =>
     let k := tail.getD 0
@@ -492,6 +492,15 @@ def ofHashed (ty : Expr) (empty insertMany : Name) (xs : Expr) : MetaM Expr := d
   let size ← Meta.mkAppM ``max #[← Meta.mkAppM ``Array.size #[xs], mkNatLit 8]
   let table ← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some size))
   Meta.mkAppM insertMany #[table, ← Meta.mkAppM ``Array.reverse #[xs]]
+
+-- Not for keys compared in a way of their own: an insert might add an entry, or replace another one.
+def updated (ty α β : Expr) (insertMany : Name) (laws : List Name) (eq : Expr) : MetaM (Option (MetaM Expr)) := do
+  for law in laws do
+    let lawful ← try pure (← Meta.synthInstance? (← Meta.mkAppOptM law #[α, eq])).isSome catch _ => pure false
+    unless lawful do return none
+  return some do
+    let pairs ← Meta.mkAppM ``Array #[← Meta.mkAppM ``Prod #[α, β]]
+    Meta.withLocalDeclsDND #[(`m, ty), (`xs, pairs)] fun vs => do Meta.mkLambdaFVars vs (← Meta.mkAppM insertMany vs)
 
 -- Not true after an erase, or with a capacity of its own: Ruby's copy would give a smaller table, in another order.
 def freshHashed (ty : Expr) (empty size buckets : Name) : MetaM Expr :=
@@ -560,8 +569,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``Vector _) t) n =>
     let some n ← try (natValue? n).run' catch _ => pure none | return none
     return (← pubType t).map (.vector · n)
-  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) _) _ => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
-  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size
+  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) beq) _ => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (← (updated ty α β ``Std.HashMap.insertMany [``LawfulBEq] beq).run') (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
+  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size (← (updated ty α β ``Std.TreeMap.insertMany [``Std.TransCmp, ``Std.LawfulEqCmp] cmp).run')
   | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size (freshHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.size ``Std.HashSet.Internal.numBuckets)
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
@@ -678,17 +687,18 @@ partial def pubGenericVariant (ty : Expr) (i : InductiveVal) (args : Array Expr)
   modify fun a => { a with variants := a.variants.map fun v => if v.ident == ident then { v with ctors } else v }
   return some t
 
-partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
+partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (update : Option (MetaM Expr)) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
   let some key ← pubType α | return none
   let some val ← pubType β | return none
   let params := (← get).typeParams
   -- Not compiling conversions over a class's type parameters: they are open terms, and the declaration needs only the RBS.
   if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then return some (.map key val .anonymous .anonymous)
-  -- Not real terms: they only tell the two conversions of one map type apart in `checks`.
+  -- Not real terms: they only tell the conversions of one map type apart in `checks`.
   let keys := #[mkApp (mkConst `ofPairs) ty, mkApp (mkConst `toPairs) ty]
   let checks := (← get).checks
   let found := keys.filterMap fun k => (checks.find? (·.1 == k)).map (·.2)
-  if let #[a, b] := found then return some (.map key val a b ((checks.find? (·.1 == mkApp (mkConst `fresh) ty)).map (·.2)))
+  let known (kind : Name) := (checks.find? (·.1 == mkApp (mkConst kind) ty)).map (·.2)
+  if let #[a, b] := found then return some (.map key val a b (known `update) (known `fresh))
   let values ← try
       (do
         let pairs ← Meta.mkAppM ``Array #[← Meta.mkAppM ``Prod #[α, β]]
@@ -703,7 +713,7 @@ partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray si
   let some (ofPairs, toPairs) := values | return none
   let some a ← addCheck keys[0]! ofPairs | return none
   let some b ← addCheck keys[1]! toPairs | return none
-  return some (.map key val a b (← addFresh ty fresh))
+  return some (.map key val a b (← addExtra `update ty update) (← addExtra `fresh ty fresh))
 
 -- Not a Hash of `true`s: Ruby's own `Set` says what the value is, and checks each element once.
 partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
@@ -728,11 +738,11 @@ partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size 
   let some (ofElems, toElems) := values | return none
   let some a ← addCheck keys[0]! ofElems | return none
   let some b ← addCheck keys[1]! toElems | return none
-  return some (.set elem a b (← addFresh ty fresh))
+  return some (.set elem a b (← addExtra `fresh ty fresh))
 
-partial def addFresh (ty : Expr) (fresh : Option (MetaM Expr)) : PubM (Option Name) := do
-  let some value := fresh | return none
-  addCheck (mkApp (mkConst `fresh) ty) (← (do instantiateMVars (← value) : MetaM _).run')
+partial def addExtra (kind : Name) (ty : Expr) (value : Option (MetaM Expr)) : PubM (Option Name) := do
+  let some value := value | return none
+  addCheck (mkApp (mkConst kind) ty) (← (do instantiateMVars (← value) : MetaM _).run')
 
 partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
@@ -1197,11 +1207,12 @@ def utf8 (v : String) : String :=
 
 def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" ++ ·))
 
-def utf8Copy (v : String) : String :=
-  s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
-
 inductive Source where
   | table | contents | converted
+
+def mapPairs (k e v : String) (source : Source) : String :=
+  let pairs := if source matches .table then s!"{v}.map" else s!"Lydite.pairs({v})"
+  s!"{pairs} \{ |k, e| {newCtor "0" [k, if source matches .converted then "e" else e]} }"
 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (source : Source := .table) : String :=
@@ -1211,13 +1222,14 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
   | .float32, v => s!"[{v}.abs < 3.4028235677973366e38 ? {v}.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : {v}].pack(\"f\").unpack1(\"f\")"
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
-  | .string, v => utf8Copy v
-  | .bytes, v => s!"{v}.b"
+  | .string, v => s!"Lydite.text({v})"
+  -- Not `v.b`: a String may define its own.
+  | .bytes, v => s!"\"#\{{v}}\".force_encoding(::Encoding::BINARY)"
   | .rat, v => newCtor "0" [s!"{v}.numerator", s!"{v}.denominator"]
-  | .slice, v => s!"{utf8Copy v}.then \{ |s| {newCtor "0" ["s", "0", "s.bytesize"]} }"
+  | .slice, v => s!"Lydite.text({v}).then \{ |s| {newCtor "0" ["s", "0", "s.bytesize"]} }"
   -- Not the Integer itself: generated code holds a signed value as its two's complement bits.
   | .sint _ b, v => s!"({v} & (2**{b} - 1))"
-  | .char, v => s!"{v}.ord"
+  | .char, v => s!"\"#\{{v}}\".ord"
   | .bool, v => s!"{v} ? 1 : 0"
   | .unit, _ => "0"
   | .struct r, v => s!"encode_{structIdent r}({v})"
@@ -1225,15 +1237,12 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
   | .param _, v => v
   | .subtype b .., v => b.toLean v
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
-  | .option e, v => s!"({v}.nil? ? 0 : {newCtor "1" [e.toLean v]})"
+  -- Not `v.nil?`: a String may define its own.
+  | .option e, v => s!"(nil.equal?({v}) ? 0 : {newCtor "1" [e.toLean v]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   | .map k e f .., v =>
-    let (pairs, x) := match source with
-      | .table => (s!"{v}.map", e.toLean "e")
-      | .contents => (s!"Lydite.pairs({v})", e.toLean "e")
-      | .converted => (s!"Lydite.pairs({v})", "e")
-    s!"(Lydite.some({methodName f}({pairs} \{ |k, e| {newCtor "0" [k.toLean "k", x]} })) || " ++
+    s!"(Lydite.some({methodName f}({mapPairs (k.toLean "k") (e.toLean "e") v source})) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
   | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
@@ -1250,7 +1259,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
     (orNil := false) (tail : Option Nat := none) : String :=
   let fail (cond what : String) :=
-    let (cond, what) := if orNil then (s!"{v}.nil? || ({cond})", what ++ " or nil") else (cond, what)
+    let (cond, what) := if orNil then (s!"nil.equal?({v}) || ({cond})", what ++ " or nil") else (cond, what)
     s!"{ind}raise ::ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
   let (x, i) := (s!"e{depth}", s!"i{depth}")
   let each (what elem : String) :=
@@ -1267,7 +1276,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   -- Not `{v} < 2**{n}`: a wide BitVec would build a huge bound on every call.
   | .bitvec n => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v}.bit_length <= {n}" s!"an Integer in 0...2**{n} (BitVec {n})"
   | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
-  | .unit => fail s!"{v}.nil?" "nil (Unit)"
+  | .unit => fail s!"nil.equal?({v})" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
   | .float => fail s!"{v}.is_a?(::Float)" "a Float"
   | .float32 => fail s!"{v}.is_a?(::Float)" "a Float (Float32)"
@@ -1278,12 +1287,12 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
   | .generic r id .. =>
     fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}" ++
-      s!"{ind}check_{id}({v}, \"{label}\"){if orNil then s!" unless {v}.nil?" else ""}\n"
+      s!"{ind}check_{id}({v}, \"{label}\"){if orNil then s!" unless nil.equal?({v})" else ""}\n"
   | .param _ => ""
   -- Not the converted argument itself: the condition may take ownership of what it is given.
   | .subtype b c prop =>
     b.check mod v ind label depth orNil ++
-      s!"{ind}raise ::ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"{v}.nil? || " else ""}{methodName c}({b.toLean v}) == 1\n"
+      s!"{ind}raise ::ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"nil.equal?({v}) || " else ""}{methodName c}({b.toLean v}) == 1\n"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
   | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
@@ -1311,7 +1320,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
     let elems := a.check mod s!"{v}[{k}]" pad s!"{label}[{k}]" depth ++ rest
     if tail.isSome then elems else
       fail s!"{v}.is_a?(::Array) && {v}.size == {t.arity}" s!"an Array of {t.arity} elements" ++
-        if orNil then s!"{ind}unless {v}.nil?\n{elems}{ind}end\n" else elems
+        if orNil then s!"{ind}unless nil.equal?({v})\n{elems}{ind}end\n" else elems
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
@@ -1336,7 +1345,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   -- Not `dup`: it would copy the internal holder count to the caller's Array.
   | .array e, v | .vector e _, v => let x := e.ofLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   -- Not a silent `to_h`: keys distinct in Lean can be equal in Ruby (`0.0` and `-0.0` under a bitwise order).
-  | .map k e _ g _, v =>
+  | .map k e _ g .., v =>
     s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.f0"}, {e.ofLean "t.f1"}] }" ++
       ".tap { |h| raise ::RangeError, \"map has keys that are distinct in Lean but equal in Ruby\" if h.size != a.size } }"
   | .set e _ g _, v =>
@@ -1358,7 +1367,8 @@ def PubType.helpers : PubType → List Helper
   | .set e .. => .some :: e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
-  | .slice => [.ctor, .sliceText]
+  | .string => [.text]
+  | .slice => [.ctor, .sliceText, .text]
   | .rat => [.ctor]
   | _ => []
 
@@ -1422,14 +1432,16 @@ structure Table where
   fresh : Option Name
   -- The values are Data, or `nil`.
   data : Option PubType := none
+  update : Option String := none
 
 -- How a map or set is remembered.
 -- Not with a Data as a key or element: it is found again only as the same object, and apps build keys anew.
 def PubType.table (kept : List String) : PubType → Option Table
-  | .map k e f _ fresh =>
+  | .map k e f _ update fresh =>
+    let put (source : Source) := update.map fun f => s!"->(c, m) \{ {methodName f}(c, {mapPairs (k.toLean "k") (e.toLean "e") "m" source}) }"
     if !k.plain then none
-    else if e.plain then some { name := methodName f, fresh }
-    else if e.keptData kept then some { name := methodName f, fresh, data := some e }
+    else if e.plain then some { name := methodName f, fresh, update := put .contents }
+    else if e.keptData kept then some { name := methodName f, fresh, data := some e, update := put .converted }
     else none
   | .set e f _ fresh => if e.plain then some { name := methodName f, fresh } else none
   | _ => none
@@ -1599,10 +1611,9 @@ def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :
     | some r => s!"Lydite.recall({memo}, :\"{r}\", {p.name}) \{ {p.ty.toLean p.name} }"
     | none => match table p.ty with
       -- Not `p.name` in the block: another thread may change the Hash after its contents were noted.
-      | some { name, data, .. } =>
-        let (arg, source) := match data with
-          | some e => (s!", ->(e) \{ {e.toLean "e"} }", Source.converted)
-          | none => ("", .contents)
+      | some { name, data, update, .. } =>
+        let source := if data.isSome then Source.converted else .contents
+        let arg := (data.elim "" fun e => s!", convert: ->(e) \{ {e.toLean "e"} }") ++ (update.elim "" (", update: " ++ ·))
         s!"Lydite.recall_table({memo}, :{name}, {p.name}{arg}) \{ |{p.name}| {p.ty.toLean p.name (source := source)} }"
       | none => p.ty.toLean p.name
   let result (v : String) := match name f.result with

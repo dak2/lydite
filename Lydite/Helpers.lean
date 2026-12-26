@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,7 +28,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -48,7 +48,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text => []
   | .recallTable => [.recall]
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
@@ -459,7 +459,7 @@ def code : Helper → String
 "
   | .recallTable => "    # Not the Hash itself: the caller may change it, or a String in it, after the call.
     # Not `==`: `1 == 1.0`, and it ignores the order, which Lean code can see.
-    def recall_table(memo, type, table, convert = nil)
+    def recall_table(memo, type, table, convert: nil, update: nil)
       parts = contents(table)
       # Not `table.size`: another thread may have shrunk the Hash since.
       return yield(convert ? values(nil, parts, convert) : parts) if parts.size > (::Hash === table ? 2 * MEMO_SIZE : MEMO_SIZE)
@@ -479,11 +479,36 @@ def code : Helper → String
 
       note(parts)
       converted = values(last[0], parts, convert) if convert
-      c = yield(converted || parts).freeze
+      c = update && replace(last, parts, converted || parts, convert, update)
+      c = (c || yield(converted || parts)).freeze
       # Not kept apart: a Hash that Lean refuses, or an old one, would stay in memory.
       last[0] = [parts, c, converted]
       c
     end
+
+    # Not for a new or moved key: its place in the bucket would differ from a new conversion's.
+    # Not for more than half of the values: a new table costs less then.
+    def replace(last, parts, converted, data, update)
+      last.each do |known, c|
+        next unless known && known.size == parts.size
+
+        changed = []
+        i = 0
+        while i < parts.size && same_plain?(known[i], parts[i]) && changed.size <= parts.size / 2
+          unless data ? SAME.bind_call(parts[i + 1], known[i + 1]) : same_plain?(known[i + 1], parts[i + 1])
+            changed << converted[i] << converted[i + 1]
+          end
+          i += 2
+        end
+        return update.(c, changed) if i == parts.size && changed.size <= parts.size / 2
+      end
+      nil
+    end
+
+    # Not `a.eql?(b)` for a String: one with its own `eql?` would hide a change.
+    def same_plain?(a, b) = ::String === a ? STRING_EQL.bind_call(a, b) : a.eql?(b)
+    STRING_EQL = ::String.instance_method(:eql?)
+    private_constant :STRING_EQL
 
     def remember_table(memo, type, c, fresh)
       table = yield
@@ -567,12 +592,13 @@ def code : Helper → String
     end
 
     # Not `dup`: it keeps a String subclass, which may have its own `eql?`.
+    # Not `e.frozen?`: a String may define its own. Not a bound `frozen?`: it takes three times as long.
     # Not `map!`: YJIT runs a `while` several times faster, and a call with a new Hash pays for this.
     def note(parts)
       i = 0
       while i < parts.size
         e = parts[i]
-        parts[i] = ::String.new(e).freeze if ::String === e && !(e.frozen? && e.instance_of?(::String))
+        parts[i] = ::String.new(e).freeze if ::String === e && !(::Ractor.shareable?(e) && e.instance_of?(::String))
         i += 1
       end
       parts
@@ -581,6 +607,13 @@ def code : Helper → String
     # Not without a limit: a value stays in memory until another replaces it: up to 200 bytes an entry plus its text twice, and any Data with its converted form.
     MEMO_SIZE = 100_000
     private_constant :MEMO_SIZE
+"
+  | .text => "    # Not `v.dup` or `v.encoding`: a String may define its own.
+    # Not `String.new(v)`: it takes twice as long.
+    def text(v)
+      s = \"#{v}\"
+      s.encoding == ::Encoding::UTF_8 ? s : s.encode(::Encoding::UTF_8)
+    end
 "
   -- Not `new`: Lean already proved a result, and running its conditions again can cost more than the call.
   | .build => "    INITIALIZE = ::Data.instance_method(:initialize)
