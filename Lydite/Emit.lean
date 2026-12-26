@@ -225,6 +225,10 @@ def hoist (template : String) : FnM String :=
     if t != s then modify fun st => { st with used := c.name :: st.used }
     return t
 
+def constant (name : String) : FnM String := do
+  modify fun st => { st with used := name :: st.used }
+  return name
+
 def withConstants (emit : FnM String) : FnM String := do
   modify ({ · with used := [] })
   let code ← emit
@@ -311,6 +315,19 @@ partial def dropsNext (p : VarId) : FnBody → Bool
   | .vdecl x _ (.proj ..) b => x != p && dropsNext p b
   | _ => false
 
+-- Not with anything in between: until the `dec` the fields have one holder more than their counts say.
+partial def unpacks (p : VarId) (b : FnBody) (fields : Array (VarId × Nat) := #[]) (counted : List Nat := []) :
+    Option (Array (VarId × Nat) × FnBody) :=
+  match b with
+  | .vdecl x _ (.proj i q) b =>
+    if p == q && x != p && !fields.any (fun (y, j) => y == x || j == i) then unpacks p b (fields.push (x, i)) counted else none
+  | .inc x 1 _ _ b =>
+    if fields.any (·.1 == x) && !counted.contains x.idx then unpacks p b fields (x.idx :: counted) else none
+  | .dec q 1 _ _ b =>
+    if p == q && 2 ≤ fields.size && fields.size ≤ ctorWidth && counted.length == fields.size &&
+      fields.all (·.2 < fields.size) then some (fields, b) else none
+  | _ => none
+
 partial def emitBody (ind : Nat) : FnBody → EmitM String
   | .vdecl x _ (.fap c ys ..) (.ret (.var r)) => do
     let ctx ← read
@@ -318,6 +335,14 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
     if r == x then return ← retStr ind (← callStr c ys)
     return s!"{pad ind}{varName x} = {← callStr c ys}\n" ++ (← retStr ind (varName r))
   | .vdecl x _ (.proj i p) (.inc y 1 c q b) => do
+    if let some (fields, rest) := unpacks p (.vdecl x .tobject (.proj i p) (.inc y 1 c q b)) then
+      for h in [Helper.ctor, .rc] do need h
+      let src := varName p
+      let reads := fields.toList.map fun (x, i) => s!"{pad ind}{varName x} = {fieldOf src i}\n"
+      let takes ← fields.toList.mapM fun (x, _) => hoist s!"{pad ind}  Lydite.take({varName x}, {src})\n"
+      -- Not always counting: when all its fields move out of a constructor nothing else holds, no count changes.
+      return String.join reads ++ s!"{pad ind}unless {src}.rc == 1 && {← constant s!"c{fields.size}"} === {src}\n" ++
+        String.join takes ++ (← hoist s!"{pad ind}  Lydite.dec({src})\n") ++ s!"{pad ind}end\n" ++ (← emitBody ind rest)
     if x == y && x != p && dropsNext p b then
       need .rc
       return s!"{pad ind}{varName x} = {← hoist s!"Lydite.take({fieldOf (varName p) i}, {varName p})"}\n" ++ (← emitBody ind b)

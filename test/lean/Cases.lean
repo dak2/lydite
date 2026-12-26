@@ -399,6 +399,8 @@ def ownedCases : List Case := [
   ⟨``Owned.join, [v "ab", v "語"], v (Owned.join "ab" "語")⟩,
   ⟨``Owned.mapped, [v ""], v (Owned.mapped "")⟩,
   ⟨``Owned.grow, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.grow (#[1], 2))⟩,
+  ⟨``Owned.unpacked, [v 3], v (Owned.unpacked 3)⟩,
+  ⟨``Owned.unpacked, [v 0], v (Owned.unpacked 0)⟩,
   ⟨``Owned.growTwice, [v ((#[1], 2) : Array Nat × Nat)], v (Owned.growTwice (#[1], 2))⟩,
   ⟨``Owned.relisted, [v 7], v (Owned.relisted 7)⟩,
   ⟨``Owned.sieve, [v 60], v (Owned.sieve 60)⟩,
