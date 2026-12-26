@@ -1200,8 +1200,11 @@ def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" 
 def utf8Copy (v : String) : String :=
   s!"({v}.encoding == ::Encoding::UTF_8 ? {v}.dup : {v}.encode(::Encoding::UTF_8))"
 
+inductive Source where
+  | table | contents | converted
+
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
-def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (ofContents := false) : String :=
+def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (source : Source := .table) : String :=
   match t, v with
   | .nat, v | .int, v | .uint .., v | .fin _, v | .bitvec _, v | .float, v => v
   -- Not rejecting a Float that single precision cannot hold: C rounds it the same way when it converts.
@@ -1225,7 +1228,12 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (ofCon
   | .option e, v => s!"({v}.nil? ? 0 : {newCtor "1" [e.toLean v]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
   | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
-  | .map k e f .., v => s!"(Lydite.some({methodName f}({if ofContents then s!"Lydite.pairs({v})" else s!"{v}.map"} \{ |k, e| {newCtor "0" [k.toLean "k", e.toLean "e"]} })) || " ++
+  | .map k e f .., v =>
+    let (pairs, x) := match source with
+      | .table => (s!"{v}.map", e.toLean "e")
+      | .contents => (s!"Lydite.pairs({v})", e.toLean "e")
+      | .converted => (s!"Lydite.pairs({v})", "e")
+    s!"(Lydite.some({methodName f}({pairs} \{ |k, e| {newCtor "0" [k.toLean "k", x]} })) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
   | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
@@ -1413,7 +1421,7 @@ structure Table where
   -- Tells whether a result may be remembered.
   fresh : Option Name
   -- The values are Data, or `nil`.
-  data : Bool := false
+  data : Option PubType := none
 
 -- How a map or set is remembered.
 -- Not with a Data as a key or element: it is found again only as the same object, and apps build keys anew.
@@ -1421,7 +1429,7 @@ def PubType.table (kept : List String) : PubType → Option Table
   | .map k e f _ fresh =>
     if !k.plain then none
     else if e.plain then some { name := methodName f, fresh }
-    else if e.keptData kept then some { name := methodName f, fresh, data := true }
+    else if e.keptData kept then some { name := methodName f, fresh, data := some e }
     else none
   | .set e f _ fresh => if e.plain then some { name := methodName f, fresh } else none
   | _ => none
@@ -1591,7 +1599,11 @@ def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :
     | some r => s!"Lydite.recall({memo}, :\"{r}\", {p.name}) \{ {p.ty.toLean p.name} }"
     | none => match table p.ty with
       -- Not `p.name` in the block: another thread may change the Hash after its contents were noted.
-      | some t => s!"Lydite.recall_table({memo}, :{t.name}, {p.name}{if t.data then ", true" else ""}) \{ |{p.name}| {p.ty.toLean p.name (ofContents := true)} }"
+      | some { name, data, .. } =>
+        let (arg, source) := match data with
+          | some e => (s!", ->(e) \{ {e.toLean "e"} }", Source.converted)
+          | none => ("", .contents)
+        s!"Lydite.recall_table({memo}, :{name}, {p.name}{arg}) \{ |{p.name}| {p.ty.toLean p.name (source := source)} }"
       | none => p.ty.toLean p.name
   let result (v : String) := match name f.result with
     | some r => s!"{v}.then \{ |c| Lydite.remember({memo}, :\"{r}\", c) \{ {f.result.ofLean "c"} } }"

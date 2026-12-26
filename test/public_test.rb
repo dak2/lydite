@@ -1407,6 +1407,48 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_only_changed_data_in_a_hash_is_converted
+    items = (1..8).to_h { [_1, item(_1.to_f, _1.to_s)] }
+    fresh = item(9.0, "9")
+    # Not a Hash of Hashes: those that differ only in order are the same key.
+    [[items, 8], [items.merge(4 => fresh), 1], [items.merge(9 => fresh), 2], [items.except(2, 3, 4), 0],
+      [{ 0 => fresh }.merge(items), 4], [items.to_a.reverse.to_h, 0], [items.transform_keys { _1 + 1 }, 8]].each do |hash, count|
+      converted = 0
+      TracePoint.new(:call) { converted += 1 if _1.method_id == :encode_Hashes_Item }.enable(target_thread: Thread.current) do
+        assert_equal hash.values.flat_map(&:tags).sort, Fixture.hashes_tags(hash).sort
+      end
+      assert_equal count, converted
+    end
+  end
+
+  def test_data_of_an_older_hash_is_not_kept
+    items = { 1 => item(1.0, "a"), 2 => item(2.0, "b") }
+    result = Fixture.hashes_restock(items, 2, "c")
+    converted = 0
+    TracePoint.new(:call) { converted += 1 if _1.method_id == :encode_Hashes_Item }.enable(target_thread: Thread.current) do
+      assert_equal %w[a b c], Fixture.hashes_tags(result).sort
+      assert_equal 0, converted
+      assert_equal %w[a b], Fixture.hashes_tags(items).sort
+    end
+    assert_equal 2, converted
+  end
+
+  def test_data_of_a_refused_hash_is_not_kept
+    kept, refused = item(1.0, "a"), item(2.0, "b")
+    assert_equal 1, Fixture.hashes_held({ "a" => kept })
+    twice = {}.compare_by_identity
+    2.times { twice[+"b"] = refused }
+    converted = 0
+    TracePoint.new(:call) { converted += 1 if _1.method_id == :encode_Hashes_Item }.enable(target_thread: Thread.current) do
+      assert_match "distinct in Ruby but equal in Lean", assert_raises(ArgumentError) { Fixture.hashes_held(twice) }.message
+      assert_equal 2, converted
+      assert_equal 1, Fixture.hashes_held({ "a" => kept })
+      assert_equal 2, converted
+      assert_equal 1, Fixture.hashes_held({ "b" => refused })
+    end
+    assert_equal 3, converted
+  end
+
   def test_equal_data_in_a_hash_is_not_taken_for_the_last_one
     assert_equal 0, Fixture.hashes_negative({ 1 => item(0.0) })
     assert_equal 1, Fixture.hashes_negative({ 1 => item(-0.0) })
