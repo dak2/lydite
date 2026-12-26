@@ -1421,6 +1421,114 @@ class PublicTest < Minitest::Test
     end
   end
 
+  def test_only_changed_values_are_put_into_the_kept_table
+    names = (1..8).to_h { [_1, _1.to_s] }
+    items = (1..8).to_h { [_1.to_s, item(_1.to_f, _1.to_s)] }
+    calls = [[-> { Fixture.hashes_names(_1) }, names, "new"], [-> { Fixture.hashes_held(_1) }, items, item(9.0, "9")]]
+    # Not in this thread: it may remember a Hash of another test.
+    Thread.new do
+      calls.each do |call, hash, new|
+        a, b, c, d, e = hash.keys
+        [[hash, 8], [hash.merge(d => new), 1], [hash, 1], [hash.merge([a, b, c, d].to_h { [_1, new] }), 4], [hash, 4],
+          [hash.merge([a, b, c, d, e].to_h { [_1, new] }), 8], [hash.except(a), 7], [hash.to_a.reverse.to_h, 8]].each do |given, count|
+          put = 0
+          TracePoint.new(:call) { put += _1.binding.local_variable_get(:parts).size / 2 if _1.method_id == :pairs }.enable(target_thread: Thread.current) { call.(given) }
+          assert_equal count, put
+        end
+      end
+    end.join
+  end
+
+  def test_a_changed_string_with_its_own_equality_is_seen
+    names = (1..8).to_h { [_1, _1.to_s] }
+    same = +"new"
+    def same.eql?(_) = true
+    changed = names.merge(2 => same.freeze)
+    Fixture.hashes_names(names)
+    assert_equal changed.values.sort, Fixture.hashes_names(changed).sort
+    changed = names.merge(3 => "three")
+    assert_equal changed.values.sort, Fixture.hashes_names(changed).sort
+  end
+
+  def test_strings_with_their_own_copy_methods_are_the_text_they_hold
+    copies = 0
+    odd = ->(text) do
+      s = +text
+      s.define_singleton_method(:dup) { "x#{copies += 1}" }
+      s.define_singleton_method(:encoding) { Encoding::UTF_8 }
+      s.define_singleton_method(:to_s) { "y" }
+      s.freeze
+    end
+    plain, a = { "a" => 1, "b" => 2 }, odd.("a")
+    [[plain, plain], [{ a => 3, "b" => 2 }, { "a" => 3, "b" => 2 }], [{ a => 4, "b" => 2 }, { "a" => 4, "b" => 2 }]].each do |given, same|
+      assert_equal same.merge("b" => 3), Fixture.hashes_bump(given, "b")
+    end
+    assert_equal %w[a b], Fixture.hashes_names({ 1 => "a", 2 => "b" }).sort
+    assert_equal %w[a d], Fixture.hashes_names({ 1 => a, 2 => "d" }).sort
+    assert_equal 0, copies
+  end
+
+  def test_a_map_whose_keys_never_equal_themselves_is_built_anew
+    [{ 1 => 1, 2 => 2 }, { 1 => 5, 2 => 2 }].each { assert_equal _1.values.sum, Fixture.hashes_never_total(_1) }
+  end
+
+  def test_char_and_byte_keys_with_their_own_methods_are_the_text_they_hold
+    key = +"a"
+    def key.ord = 120
+    def key.b = "x".b
+    [{ "a" => 1, "b" => 2 }, { key.freeze => 5, "b" => 2 }].each do |hash|
+      assert_equal hash.values.sum, Fixture.hashes_char_total(hash)
+      assert_equal hash.values.sum, Fixture.hashes_bytes_total(hash.transform_keys { _1.equal?(key) ? key : _1.b })
+    end
+  end
+
+  def test_a_key_that_claims_to_be_nil_is_the_text_it_holds
+    key = +"a"
+    def key.nil? = true
+    [{ "a" => 1, "b" => 2 }, { key.freeze => 3, "b" => 2 }].each { assert_equal _1.values.sum, Fixture.hashes_maybe_total(_1) }
+  end
+
+  def test_a_value_that_claims_to_be_nil_is_checked
+    text = +"text"
+    def text.nil? = true
+    assert_equal 0, Fixture.containers_or_zero(nil)
+    assert_raises(ArgumentError) { Fixture.containers_or_zero(text) }
+  end
+
+  def test_a_string_that_claims_to_be_frozen_is_copied
+    text = +"a"
+    def text.frozen? = true
+    names = { 1 => text, 2 => "b" }
+    assert_equal %w[a b], Fixture.hashes_names(names).sort
+    text << "z"
+    assert_equal %w[az b], Fixture.hashes_names(names).sort
+    text << "z"
+    assert_equal %w[azz c], Fixture.hashes_names(names.merge(2 => "c")).sort
+  end
+
+  def test_an_updated_table_is_the_one_a_new_conversion_gives
+    random = Random.new(1)
+    hashes = [(0...40).to_h { [_1 * 32, _1.to_s] }]
+    200.times do |i|
+      hash = hashes.sample(random:)
+      hash = hash.merge(hash.keys.sample(random.rand(30), random:).to_h { [_1, "#{i}-#{_1}"] })
+      hashes << hash
+      expected = Thread.new { Fixture.hashes_names(hash) }.value
+      assert_equal expected, Fixture.hashes_names(hash)
+    end
+  end
+
+  def test_a_returned_hash_with_one_value_changed_is_updated
+    result = Fixture.hashes_bump({ "a" => 1, "b" => 2, "c" => 3 }, "a")
+    changed = result.merge("b" => 7)
+    put = 0
+    TracePoint.new(:call) { put += _1.binding.local_variable_get(:parts).size / 2 if _1.method_id == :pairs }.enable(target_thread: Thread.current) do
+      assert_equal 12, Fixture.hashes_total(changed)
+      assert_equal 1, put
+      assert_equal 7, Fixture.hashes_total(result)
+    end
+  end
+
   def test_data_of_an_older_hash_is_not_kept
     items = { 1 => item(1.0, "a"), 2 => item(2.0, "b") }
     result = Fixture.hashes_restock(items, 2, "c")
