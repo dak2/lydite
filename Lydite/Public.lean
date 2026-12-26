@@ -493,14 +493,52 @@ def ofHashed (ty : Expr) (empty insertMany : Name) (xs : Expr) : MetaM Expr := d
   let table ← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some size))
   Meta.mkAppM insertMany #[table, ← Meta.mkAppM ``Array.reverse #[xs]]
 
+-- Not the instances of the key's type: the map may have a hash of its own.
+-- Not a bare insert: it puts the key first in its bucket, where a new conversion puts the last key last.
+-- Not for a table that grew: that turns its buckets around.
+-- Not for a long bucket: a poor hash would make each added key take quadratic time.
+-- Not for a map of another size than the Hash: two of its keys are equal in Lean.
+-- Not `fresh` for a map of the old size: it makes and frees a table, which takes as long as the update.
+def updateHashed (beq hashable : Expr) (fresh : MetaM Expr) : Elab.TermElabM (TSyntax `term) := do
+  let fresh ← Elab.Term.exprToSyntax (← fresh)
+  let beq ← Elab.Term.exprToSyntax beq
+  let hashable ← Elab.Term.exprToSyntax hashable
+  `(letI := $beq; letI := $hashable; fun m removed changed added =>
+  let old := m
+  let m := Array.foldl (fun m k => Std.HashMap.erase m k) m removed
+  let m := Std.HashMap.insertMany m changed
+  let m := Array.foldl (fun m e => Option.bind m fun m =>
+    let buckets := m.inner.inner.buckets
+    let mates := dite (LT.lt 0 buckets.size)
+      (fun h =>
+        let i := Std.DHashMap.Internal.mkIdx buckets.size h (hash e.1)
+        Std.DHashMap.Internal.AssocList.toList (Array.uget buckets i.1 i.2))
+      (fun _ => List.nil)
+    cond (Nat.ble (List.length mates) 8)
+      (Option.some (List.foldl (fun m x => Std.HashMap.insert (Std.HashMap.erase m x.1) x.1 x.2) (Std.HashMap.insert m e.1 e.2) (List.reverse mates)))
+      Option.none) (Option.some m) added
+  Option.bind m fun m => cond (and (Nat.beq (Nat.add m.size removed.size) (Nat.add old.size added.size))
+      (and (Nat.beq (Std.HashMap.Internal.numBuckets m) (Std.HashMap.Internal.numBuckets old))
+        (or (Nat.beq m.size old.size) ($fresh m))))
+    (Option.some m) Option.none)
+
+def updateTree : Elab.TermElabM (TSyntax `term) := `(fun m removed changed added =>
+  let size := Nat.add m.size added.size
+  let m := Std.TreeMap.insertMany (Std.TreeMap.insertMany (Std.TreeMap.eraseMany m removed) changed) added
+  cond (Nat.beq (Nat.add m.size removed.size) size) (Option.some m) Option.none)
+
 -- Not for keys compared in a way of their own: an insert might add an entry, or replace another one.
-def updated (ty α β : Expr) (insertMany : Name) (laws : List Name) (eq : Expr) : MetaM (Option (MetaM Expr)) := do
+def updated (ty α β : Expr) (update : Elab.TermElabM (TSyntax `term)) (laws : List Name) (eq : Expr) : MetaM (Option (MetaM Expr)) := do
   for law in laws do
     let lawful ← try pure (← Meta.synthInstance? (← Meta.mkAppOptM law #[α, eq])).isSome catch _ => pure false
     unless lawful do return none
   return some do
     let pairs ← Meta.mkAppM ``Array #[← Meta.mkAppM ``Prod #[α, β]]
-    Meta.withLocalDeclsDND #[(`m, ty), (`xs, pairs)] fun vs => do Meta.mkLambdaFVars vs (← Meta.mkAppM insertMany vs)
+    let type ← mkArrow ty <| ← mkArrow (← Meta.mkAppM ``Array #[α]) <| ← mkArrow pairs <| ← mkArrow pairs (← Meta.mkAppM ``Option #[ty])
+    Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      let e ← Elab.Term.elabTermEnsuringType (← update) type
+      Elab.Term.synthesizeSyntheticMVarsNoPostponing
+      instantiateMVars e
 
 -- Not true after an erase, or with a capacity of its own: Ruby's copy would give a smaller table, in another order.
 def freshHashed (ty : Expr) (empty size buckets : Name) : MetaM Expr :=
@@ -569,8 +607,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.const ``Vector _) t) n =>
     let some n ← try (natValue? n).run' catch _ => pure none | return none
     return (← pubType t).map (.vector · n)
-  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) beq) _ => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (← (updated ty α β ``Std.HashMap.insertMany [``LawfulBEq] beq).run') (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
-  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size (← (updated ty α β ``Std.TreeMap.insertMany [``Std.TransCmp, ``Std.LawfulEqCmp] cmp).run')
+  | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) beq) hashable => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (← (updated ty α β (updateHashed beq hashable (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)) [``LawfulBEq] beq).run') (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
+  | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size (← (updated ty α β updateTree [``Std.TransCmp, ``Std.LawfulEqCmp] cmp).run')
   | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size (freshHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.size ``Std.HashSet.Internal.numBuckets)
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
@@ -742,7 +780,8 @@ partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size 
 
 partial def addExtra (kind : Name) (ty : Expr) (value : Option (MetaM Expr)) : PubM (Option Name) := do
   let some value := value | return none
-  addCheck (mkApp (mkConst kind) ty) (← (do instantiateMVars (← value) : MetaM _).run')
+  let some value ← try some <$> (do instantiateMVars (← value) : MetaM _).run' catch _ => pure none | return none
+  addCheck (mkApp (mkConst kind) ty) value
 
 partial def pubCheck (ty α p : Expr) : PubM (Option (Name × String)) := do
   let binder := if let .lam n .. := p then n.eraseMacroScopes else `x
@@ -1438,7 +1477,10 @@ structure Table where
 -- Not with a Data as a key or element: it is found again only as the same object, and apps build keys anew.
 def PubType.table (kept : List String) : PubType → Option Table
   | .map k e f _ update fresh =>
-    let put (source : Source) := update.map fun f => s!"->(c, m) \{ {methodName f}(c, {mapPairs (k.toLean "k") (e.toLean "e") "m" source}) }"
+    let put (source : Source) := update.map fun f =>
+      let key := k.toLean "k"
+      let removed := if key == "k" then "r" else s!"r.map \{ |k| {key} }"
+      s!"->(c, r, *m; a) \{ m, a = m.map \{ |m| {mapPairs key (e.toLean "e") "m" source} }; Lydite.some({methodName f}(c, {removed}, m, a)) }"
     if !k.plain then none
     else if e.plain then some { name := methodName f, fresh, update := put .contents }
     else if e.keptData kept then some { name := methodName f, fresh, data := some e, update := put .converted }

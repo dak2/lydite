@@ -1865,6 +1865,10 @@ def lastBEq : BEq Nat := ⟨fun a b => a % 10 == b % 10⟩
 def lastHash : Hashable Nat := ⟨fun a => hash (a % 10)⟩
 def byLast (m : @Std.HashMap Nat String lastBEq lastHash) (k : Nat) : Option String := @Std.HashMap.get? Nat String lastBEq lastHash m k
 
+def eighthHash : Hashable Nat := ⟨fun a => hash (a / 8)⟩
+def eighths (m : @Std.HashMap Nat Nat instBEqOfDecidableEq eighthHash) : List Nat := m.fold (fun ks k _ => k :: ks) []
+def totalPlus (m : Std.HashMap Nat Nat) (a : Nat) : Nat := m.fold (fun n _ v => n + v) a
+
 def neverBEq : BEq Nat := ⟨fun _ _ => false⟩
 def neverTotal (m : @Std.HashMap Nat Nat neverBEq inferInstance) : Nat := m.fold (fun n _ v => n + v) 0
 def charTotal (m : Std.HashMap Char Nat) : Nat := m.fold (fun n _ v => n + v) 0

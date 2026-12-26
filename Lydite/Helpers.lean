@@ -486,23 +486,40 @@ def code : Helper → String
       c
     end
 
-    # Not for a new or moved key: its place in the bucket would differ from a new conversion's.
-    # Not for more than half of the values: a new table costs less then.
     def replace(last, parts, converted, data, update)
       last.each do |known, c|
-        next unless known && known.size == parts.size
-
-        changed = []
-        i = 0
-        while i < parts.size && same_plain?(known[i], parts[i]) && changed.size <= parts.size / 2
-          unless data ? SAME.bind_call(parts[i + 1], known[i + 1]) : same_plain?(known[i + 1], parts[i + 1])
-            changed << converted[i] << converted[i + 1]
-          end
-          i += 2
-        end
-        return update.(c, changed) if i == parts.size && changed.size <= parts.size / 2
+        diff = known && changes(known, parts, converted, data)
+        c = diff && update.(c, *diff)
+        return c if c
       end
       nil
+    end
+
+    # Not for a new key before a known one: it would have to go into the middle of a bucket.
+    # Not for more than half of the values, or a quarter of the keys: a new table costs less then.
+    def changes(known, parts, converted, data)
+      room = parts.size / 2
+      return if (parts.size - known.size).abs * 2 > room
+
+      removed = []
+      changed = []
+      i = j = 0
+      while j < known.size
+        if i < parts.size && same_plain?(known[j], parts[i])
+          unless data ? SAME.bind_call(parts[i + 1], known[j + 1]) : same_plain?(known[j + 1], parts[i + 1])
+            changed << converted[i] << converted[i + 1]
+            room -= 2
+          end
+          i += 2
+        else
+          removed << known[j]
+          room -= 4
+        end
+        return if room < 0
+
+        j += 2
+      end
+      [removed, changed, converted[i..]] if (parts.size - i) * 2 <= room
     end
 
     # Not `a.eql?(b)` for a String: one with its own `eql?` would hide a change.
