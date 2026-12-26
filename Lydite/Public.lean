@@ -453,7 +453,7 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
   | .generic _ _ _ copy _, v => if decoded then v else v ++ copy
   -- Not the String in its own encoding: a kept Data comes back from Lean as it is, and results are UTF-8.
   | .string, v | .char, v | .slice, v =>
-    if decoded then s!"-{v}" else s!"-({v}.encoding == ::Encoding::UTF_8 ? {v} : {v}.encode(::Encoding::UTF_8))"
+    if decoded then s!"-{v}" else s!"-({v}.encoding == ::Encoding::UTF_8 ? Lydite.bare({v}) : {v}.encode(::Encoding::UTF_8))"
   | .bytes, v => s!"{v}.b.freeze"
   | .list e, v | .array e, v | .vector e _, v =>
     let x := e.frozen "e" none decoded
@@ -1272,14 +1272,16 @@ def mapPairs (k e v : String) (source : Source) : String :=
   s!"{pairs} \{ |k, e| {newCtor "0" [k, if source matches .converted then "e" else e]} }"
 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
-def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (source : Source := .table) : String :=
+-- Not always copying the text of a Data (`held`): `new` left it frozen and plain, unless the Ruby variable `held` is false.
+def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (source : Source := .table)
+    (held := false) : String :=
   match t, v with
   | .nat, v | .int, v | .uint .., v | .fin _, v | .bitvec _, v | .float, v => v
   -- Not rejecting a Float that single precision cannot hold: C rounds it the same way when it converts.
   | .float32, v => s!"[{v}.abs < 3.4028235677973366e38 ? {v}.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : {v}].pack(\"f\").unpack1(\"f\")"
   -- Not passing an ASCII-only String in another encoding through: results would inherit that encoding.
   -- Not the caller's String: generated code freezes a value it shares and appends to one it owns.
-  | .string, v => s!"Lydite.text({v})"
+  | .string, v => if held then s!"Lydite.held_text({v}, held)" else s!"Lydite.text({v})"
   -- Not `v.b`: a String may define its own.
   | .bytes, v => s!"\"#\{{v}}\".force_encoding(::Encoding::BINARY)"
   | .rat, v => newCtor "0" [s!"{v}.numerator", s!"{v}.denominator"]
@@ -1292,36 +1294,39 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
   | .struct r, v => s!"encode_{structIdent r}({v})"
   | .generic _ id .., v => s!"encode_{id}({v})"
   | .param _, v => v
-  | .subtype b .., v => b.toLean v
+  | .subtype b .., v => b.toLean v (held := held)
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   -- Not `v.nil?`: a String may define its own.
-  | .option e, v => s!"(nil.equal?({v}) ? 0 : {newCtor "1" [e.toLean v]})"
+  | .option e, v => s!"(nil.equal?({v}) ? 0 : {newCtor "1" [e.toLean v (held := held)]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
-  | .array e, v | .vector e _, v => let x := e.toLean "e"; if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .array e, v | .vector e _, v => let x := e.toLean "e" (held := held); if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
   | .map k e f .., v =>
-    s!"(Lydite.some({methodName f}({mapPairs (k.toLean "k") (e.toLean "e") v source})) || " ++
+    s!"(Lydite.some({methodName f}({mapPairs (k.toLean "k" (held := held)) (e.toLean "e" (held := held)) v source})) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
-  | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e"} })) || " ++
+  | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e" (held := held)} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
   | .list e, v =>
-    let x := e.toLean "e"
+    let x := e.toLean "e" (held := held)
     s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
   | .prod a b, v =>
     let k := tail.getD 0
     let rest := match b with
-      | .prod .. => b.toLean v (some (k + 1))
-      | _ => b.toLean s!"{v}[{k + 1}]"
-    newCtor "0" [a.toLean s!"{v}[{k}]", rest]
+      | .prod .. => b.toLean v (some (k + 1)) (held := held)
+      | _ => b.toLean s!"{v}[{k + 1}]" (held := held)
+    newCtor "0" [a.toLean s!"{v}[{k}]" (held := held), rest]
 
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
     (orNil := false) (tail : Option Nat := none) : String :=
   let fail (cond what : String) :=
     let (cond, what) := if orNil then (s!"nil.equal?({v}) || ({cond})", what ++ " or nil") else (cond, what)
     s!"{ind}raise ::ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
-  let (x, i) := (s!"e{depth}", s!"i{depth}")
-  let each (what elem : String) :=
-    fail s!"{v}.is_a?(::Array)" what ++
-      s!"{ind}{v}{if orNil then "&" else ""}.each_with_index do |{x}, {i}|\n{elem}{ind}end\n"
+  let x := s!"e{depth}"
+  -- Not always the same name: it would hide a parameter or field `i0` that is the Array itself.
+  let i := if v == s!"i{depth}" || v.startsWith s!"i{depth}[" then s!"i{depth}_" else s!"i{depth}"
+  -- Not `each_with_index`: YJIT does not inline it, and the check took as long as converting the elements.
+  -- Not a plain local for the index: a parameter or a field may have its name.
+  let each (elem : String) :=
+    s!"{ind}0.then do |{i}|\n{ind}  {v}{if orNil then "&" else ""}.each do |{x}|\n{elem}{ind}    {i} += 1\n{ind}  end\n{ind}end\n"
   match t with
   | .nat => fail s!"{v}.is_a?(::Integer) && {v} >= 0" "a non-negative Integer (Nat)"
   | .int => fail s!"{v}.is_a?(::Integer)" "an Integer (Int)"
@@ -1352,12 +1357,11 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
       s!"{ind}raise ::ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"nil.equal?({v}) || " else ""}{methodName c}({b.toLean v}) == 1\n"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
-  | .list e => each "an Array (List)" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
-  | .array e => each "an Array" (e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .list e => fail s!"{v}.is_a?(::Array)" "an Array (List)" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .array e => fail s!"{v}.is_a?(::Array)" "an Array" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .vector e n =>
     fail s!"{v}.is_a?(::Array) && {v}.size == {n}" s!"an Array of size {n} (Vector)" ++
-      s!"{ind}{v}{if orNil then "&" else ""}.each_with_index do |{x}, {i}|\n" ++
-      e.check mod x (ind ++ "  ") s!"{label}[#\{{i}}]" (depth + 1) ++ s!"{ind}end\n"
+      each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .set e .. =>
     fail s!"{v}.is_a?(::Set)" "a Set" ++
       s!"{ind}{v}{if orNil then "&" else ""}.each do |{x}|\n" ++
@@ -1424,10 +1428,17 @@ def PubType.helpers : PubType → List Helper
   | .set e .. => .some :: e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
-  | .string => [.text]
-  | .slice => [.ctor, .sliceText, .text]
+  | .string => [.text, .heldText, .bare]
+  | .slice => [.ctor, .sliceText, .text, .bare]
+  | .char => [.bare]
   | .rat => [.ctor]
   | _ => []
+
+def PubType.hasText : PubType → Bool
+  | .string => true
+  | .option e | .list e | .array e | .vector e _ | .set e .. | .subtype e .. => e.hasText
+  | .prod a b | .map a b .. => a.hasText || b.hasText
+  | _ => false
 
 def PubType.hasCondition : PubType → Bool
   -- Not only subtypes: the field checks of a parameterized structure are a method of the module too.
@@ -1443,6 +1454,10 @@ def PubStruct.flat (s : PubStruct) : Array PubField := s.fields.flatMap (·.flat
 def PubField.parentNew (f : PubField) (v : String) : String :=
   let r := match f.ty with | .struct r => r | _ => ""
   s!"{r}.new({", ".intercalate (f.inherited.map fun g => s!"{g.name}: {v}{g.name}").toList})"
+
+def PubField.parentBuild (f : PubField) (v : String) : String :=
+  let r := match f.ty with | .struct r => r | _ => ""
+  s!"Lydite.build({r}, \{ {", ".intercalate (f.inherited.map fun g => s!"{g.name}: {v}{g.name}").toList} })"
 
 -- Not Ruby's own message: it names neither what ran nor the setting that helps.
 def stackRescue (error what ind : String) : String :=
@@ -1607,21 +1622,33 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
     else if s.generic.isSome then s!"{r}.new({decodeArgs})"
     else if kept && !s.trivial then s!"(v = c.origin).is_a?({r}) ? v : c.adopt(Lydite.build({r}, \{ {decodeArgs} }))"
     else s!"Lydite.build({r}, \{ {decodeArgs} })"}\n"
-  let field (f : PubField) := f.ty.toLean (if f.inherited.isEmpty then s!"v.{f.name}" else f.parentNew "v.")
+  let useHeld := s.generic.isNone && s.fields.any fun f => !f.inherited.isEmpty || f.ty.hasText
+  let field (f : PubField) :=
+    let v := if f.inherited.isEmpty then s!"v.{f.name}"
+      -- Not always `new`: the parent's fields were checked when `v` was made.
+      else if useHeld then s!"(held ? {f.parentBuild "v."} : {f.parentNew "v."})"
+      else f.parentNew "v."
+    f.ty.toLean v (held := useHeld)
+  let shareable := if kept && !s.trivial then "fixed" else "::Ractor.shareable?(v)"
+  -- Not a subclass: its readers may return any String.
+  -- Not one that can still change, such as one from `Marshal.load`: it may have been given other Strings since.
+  let held := if useHeld then s!"    held = {shareable} && v.instance_of?({r})\n" else ""
   if s.trivial then
-    return out ++ s!"\n  private def encode_{id}(v) = {field s.fields[0]!}\n"
+    let value := field s.fields[0]!
+    return out ++ if useHeld then s!"\n  private def encode_{id}(v)\n{held}    {value}\n  end\n"
+      else s!"\n  private def encode_{id}(v) = {value}\n"
   let objs := s.fields.filterMap fun f => match f.slot with | .obj i => some (i, field f) | _ => none
   let objs := objs.qsort (·.1 < ·.1) |>.map (·.2)
   let scalars := s.fields.filterMap fun f => match f.slot with | .scalar k => some (k, field f) | _ => none
   if objs.isEmpty && scalars.isEmpty then
     return out ++ s!"\n  private def encode_{id}(_v) = {s.tag}\n"
   let ctor := newCtor (toString s.tag) objs.toList
-  if scalars.isEmpty && !kept then
+  if scalars.isEmpty && !kept && !useHeld then
     return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
   -- Not kept if it can still change, such as one from `Marshal.load`: a result would change with it.
   -- Not checked after reading the fields: another thread may change it and then freeze it.
   let fixed := if kept then "    fixed = ::Ractor.shareable?(v)\n" else ""
-  out := out ++ s!"\n  private def encode_{id}(v)\n{fixed}    c = {ctor}\n"
+  out := out ++ s!"\n  private def encode_{id}(v)\n{fixed}{held}    c = {ctor}\n"
   for (k, e) in scalars do
     out := out ++ s!"    c.scalars![{k}] = {e}\n"
   return out ++ s!"    {if kept then "fixed ? c.keep(v) : c" else "c"}\n  end\n"
