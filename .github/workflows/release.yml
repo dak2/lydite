@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Not on tags alone: a broken package would show only after tagging.
+  pull_request:
+    paths: [.github/workflows/release.yml, Rakefile, lakefile.toml, "licenses/**", "**/lean-toolchain"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - run: bundle exec rake package
+      - name: Check that the tag names this version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(.lake/build/bin/lydite --version | cut -d ' ' -f 2)"
+      - name: Check the oldest macOS the binary claims to run on
+        if: runner.os == 'macOS'
+        run: otool -l tmp/package/lydite-*/lydite | grep "minos 14.0"
+      - name: Compile and run the examples with the packed compiler
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xJf tmp/package/*.tar.xz -C "$RUNNER_TEMP/unpacked" --strip-components 1
+          LYDITE="$RUNNER_TEMP/unpacked/lydite" bundle exec ruby -EUTF-8 -Itest test/examples_test.rb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: tmp/package/*.tar.xz
+          compression-level: 0
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: sha256sum *.tar.xz | tee SHA256SUMS
+      # Not published at once: a person reads the notes and publishes the draft.
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes *.tar.xz SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
