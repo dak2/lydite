@@ -1430,7 +1430,8 @@ class PublicTest < Minitest::Test
       calls.each do |call, hash, new|
         a, b, c, d, e = hash.keys
         [[hash, 8], [hash.merge(d => new), 1], [hash, 1], [hash.merge([a, b, c, d].to_h { [_1, new] }), 4], [hash, 4],
-          [hash.merge([a, b, c, d, e].to_h { [_1, new] }), 8], [hash.except(a), 7], [hash.to_a.reverse.to_h, 8]].each do |given, count|
+          [hash.merge([a, b, c, d, e].to_h { [_1, new] }), 8], [hash, 8], [hash.except(a), 0], [hash.except(a).merge(a => new), 1],
+          [hash.except(a, b), 6], [hash, 8], [hash.to_a.reverse.to_h, 8]].each do |given, count|
           put = 0
           TracePoint.new(:call) { put += _1.binding.local_variable_get(:parts).size / 2 if _1.method_id == :pairs }.enable(target_thread: Thread.current) { call.(given) }
           assert_equal count, put
@@ -1508,14 +1509,45 @@ class PublicTest < Minitest::Test
 
   def test_an_updated_table_is_the_one_a_new_conversion_gives
     random = Random.new(1)
-    hashes = [(0...40).to_h { [_1 * 32, _1.to_s] }]
-    200.times do |i|
-      hash = hashes.sample(random:)
-      hash = hash.merge(hash.keys.sample(random.rand(30), random:).to_h { [_1, "#{i}-#{_1}"] })
-      hashes << hash
-      expected = Thread.new { Fixture.hashes_names(hash) }.value
-      assert_equal expected, Fixture.hashes_names(hash)
+    # Not any keys: multiples of 8 share a few buckets, where the order shows.
+    hashes = [(0...40).to_h { [_1 * 8, _1.to_s] }]
+    updated = 0
+    TracePoint.new(:return) { updated += 1 if _1.method_id == :replace && _1.return_value }.enable(target_thread: Thread.current) do
+      400.times do |i|
+        hash = hashes.sample(random:)
+        hash = hash.except(*hash.keys.sample(random.rand(3), random:))
+        hash = hash.merge(hash.keys.sample(random.rand(5), random:).to_h { [_1, "#{i}-#{_1}"] })
+        random.rand(4).times { hash[random.rand(200) * 8] = "new #{i}" }
+        hashes = [hash, *hashes.first(2)]
+        assert_equal Thread.new { Fixture.hashes_names(hash) }.value, Fixture.hashes_names(hash)
+      end
     end
+    assert_operator updated, :>, 100
+  end
+
+  def test_an_updated_table_leaves_the_other_arguments_alone
+    map = (1..8).to_h { [_1, _1] }
+    assert_equal 136, Fixture.hashes_total_plus(map, 100)
+    assert_equal 137, Fixture.hashes_total_plus(map.merge(1 => 2), 100)
+    assert_equal 145, Fixture.hashes_total_plus(map.merge(9 => 9), 100)
+  end
+
+  def test_an_added_key_goes_by_the_hash_of_its_map
+    map = (0...20).to_h { [_1, _1] }
+    (20...28).each do |k|
+      Fixture.hashes_eighths(map)
+      map = map.merge(k => k)
+      assert_equal Thread.new { Fixture.hashes_eighths(map) }.value, Fixture.hashes_eighths(map)
+    end
+  end
+
+  def test_an_added_key_that_lean_already_has_is_refused
+    names = (1..8).to_h { [_1.to_s, _1] }.compare_by_identity
+    assert_equal 36, Fixture.hashes_total(names)
+    names[+"1"] = 9
+    assert_raises(ArgumentError) { Fixture.hashes_total(names) }
+    assert_raises(ArgumentError) { Fixture.hashes_total(names.reject { |k, _| k == "2" }) }
+    assert_equal 28, Fixture.hashes_total(names.reject { |_, v| [8, 9].include?(v) })
   end
 
   def test_a_returned_hash_with_one_value_changed_is_updated
