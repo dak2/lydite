@@ -699,6 +699,27 @@ class CompileTest < Minitest::Test
     assert_equal 19_999_800_000, Timeout.timeout(10) { Fixture.l_Fixture_Owned_peeked(400_000) }
   end
 
+  def test_unpacking_moves_fields_out_only_when_nothing_else_holds_them
+    require File.join(OUT_DIR, "fixture.rb")
+    lib = Fixture::Lydite
+    grown = ->(name, c) { Fixture.send(name, c).fields.first(2) }
+    a, b = [1], [2]
+    moved = grown.(:l_Fixture_Owned_bothGrown, lib::Ctor2.new(0, a, b))
+    assert_same a, moved[0]
+    assert_same b, moved[1]
+
+    a, b = [1], [2]
+    pair = lib.inc(lib::Ctor2.new(0, a, b))
+    assert_equal [[1, 1], [2, 2]], grown.(:l_Fixture_Owned_bothGrown, pair)
+    assert_equal [[1], [2]], [a, b]
+    assert_equal 1, pair.rc
+
+    # Not only the two fields it reads: the third loses a holder too, so its next write is in place.
+    c = lib.inc([3])
+    grown.(:l_Fixture_Owned_twoGrown, lib::Ctor3.new(0, [1], [2], c))
+    refute lib.shared?(c)
+  end
+
   def test_tail_call_runs_in_constant_stack
     require File.join(OUT_DIR, "fixture.rb")
     assert_equal 500_000_500_000, Fixture.l_Fixture_sumTo(1_000_000, 0)
@@ -747,7 +768,7 @@ class CompileTest < Minitest::Test
       reads = code.scan(/Lydite(?:::(?:Ctor\w+|Closure|Thunk))?(?=[.\n])|::Integer\b|::Encoding::UTF_8/)
       assert_equal reads.uniq, reads, m.lines.first
       set = code.scan(/^    (\w+) = (?:Lydite(?:::\w+)?|::Integer|::Encoding::UTF_8)$/).flatten
-      used = code.scan(/(?<![\w.])(?:(?:lib|c[\dN]|closure|thunk)(?=\.)|int(?= ===)|utf8(?=\)))/)
+      used = code.scan(/(?<![\w.])(?:(?:lib|c[\dN]|closure|thunk)(?=\.)|(?:int|c\d)(?= ===)|utf8(?=\)))/)
       assert_equal set.sort, used.uniq.sort, m.lines.first
     end
   end

@@ -644,6 +644,22 @@ def relisted (n : Nat) : List (Array Nat) × List (Array Nat) :=
 
 def sortedBoth (xs : Array Nat) : Array Nat × Array Nat := (xs.qsort (· < ·), xs)
 
+structure Three where
+  a : Array Nat
+  b : Array Nat
+  c : Array Nat
+
+@[noinline] def bothGrown : Array Nat × Array Nat → Three
+  | (a, b) => ⟨a.push 1, b.push 2, #[]⟩
+@[noinline] def twoGrown : Three → Array Nat × Array Nat
+  | { a, b, c := _ } => (a.push 1, b.push 2)
+
+def unpacked (n : Nat) : List (Array Nat × Array Nat) × (Array Nat × Array Nat) × Array Nat :=
+  let xs := Array.range n
+  let kept := (Array.range n, xs)
+  ([twoGrown (bothGrown (Array.range n, #[n])), twoGrown (bothGrown (xs, xs)), twoGrown (bothGrown kept),
+    twoGrown ⟨xs, Array.range n, xs⟩], kept, xs)
+
 def rows (n : Nat) : Array (Array Nat) := Id.run do
   let mut grid := Array.replicate n #[]
   for i in [0:n] do
