@@ -479,16 +479,16 @@ def code : Helper → String
 
       note(parts)
       converted = values(last[0], parts, convert) if convert
-      c = update && replace(last, parts, converted || parts, convert, update)
+      c = update && replace(table, last, parts, converted || parts, convert, update)
       c = (c || yield(converted || parts)).freeze
       # Not kept apart: a Hash that Lean refuses, or an old one, would stay in memory.
       last[0] = [parts, c, converted]
       c
     end
 
-    def replace(last, parts, converted, data, update)
+    def replace(table, last, parts, converted, data, update)
       last.each do |known, c|
-        diff = known && changes(known, parts, converted, data)
+        diff = known && (::Set === table ? set_changes(known, parts) : changes(known, parts, converted, data))
         c = diff && update.(c, *diff)
         return c if c
       end
@@ -520,6 +520,23 @@ def code : Helper → String
         j += 2
       end
       [removed, changed, converted[i..]] if (parts.size - i) * 2 <= room
+    end
+
+    def set_changes(known, parts)
+      room = parts.size / 4
+      return if (parts.size - known.size).abs > room
+
+      removed = []
+      i = 0
+      known.each do |e|
+        if i < parts.size && same_plain?(e, parts[i])
+          i += 1
+        else
+          removed << e
+          return if removed.size > room
+        end
+      end
+      [removed, parts[i..]] if removed.size + parts.size - i <= room
     end
 
     # Not `a.eql?(b)` for a String: one with its own `eql?` would hide a change.

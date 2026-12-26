@@ -26,7 +26,7 @@ inductive PubType where
   -- Not the buckets themselves: Lean code compiled alongside turns pairs into the map and back.
   -- `fresh` tells whether a map is the one its pairs would give; none for a map that cannot tell.
   | map (key val : PubType) (ofPairs toPairs : Name) (update fresh : Option Name := none)
-  | set (elem : PubType) (ofElems toElems : Name) (fresh : Option Name := none)
+  | set (elem : PubType) (ofElems toElems : Name) (update fresh : Option Name := none)
   -- Not `struct`: one Ruby class serves every instance of a parameterized structure, so the checks
   -- and conversions of `Box Nat` live in helpers named by `ident`, not in the class.
   | generic (ruby ident rbs copy : String) (tupleEnds : List String := [])
@@ -547,6 +547,23 @@ def freshHashed (ty : Expr) (empty size buckets : Name) : MetaM Expr :=
     let table ← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some capacity))
     Meta.mkLambdaFVars #[m] (← Meta.mkAppM ``Nat.beq #[← Meta.mkAppM buckets #[m], ← Meta.mkAppM buckets #[table]])
 
+-- Not an update of its own: a set is a map to `Unit`, with the same buckets.
+def updatedSet (ty α beq hashable : Expr) : MetaM (Option (MetaM Expr)) := do
+  let map ← Meta.mkAppOptM ``Std.HashMap #[α, mkConst ``Unit, beq, hashable]
+  let fresh := freshHashed map ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets
+  let some update ← updated map α (mkConst ``Unit) (updateHashed beq hashable fresh) [``LawfulBEq] beq | return none
+  return some do
+    let elems ← Meta.mkAppM ``Array #[α]
+    let type ← mkArrow ty <| ← mkArrow elems <| ← mkArrow elems (← Meta.mkAppM ``Option #[ty])
+    Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      let update ← Elab.Term.exprToSyntax (← update)
+      let beq ← Elab.Term.exprToSyntax beq
+      let hashable ← Elab.Term.exprToSyntax hashable
+      let e ← Elab.Term.elabTermEnsuringType (← `(letI := $beq; letI := $hashable; fun s removed added =>
+        Option.map Std.HashSet.mk ($update s.inner removed Array.empty (Array.map (fun x => (x, Unit.unit)) added)))) type
+      Elab.Term.synthesizeSyntheticMVarsNoPostponing
+      instantiateMVars e
+
 -- Not always `A`, `B`: in RBS a parameter `A` would hide a type of the module that is also named `A`.
 def typeParamNames (n : Nat) : PubM (List String) := do
   let env ← getEnv
@@ -609,7 +626,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     return (← pubType t).map (.vector · n)
   | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) beq) hashable => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (← (updated ty α β (updateHashed beq hashable (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)) [``LawfulBEq] beq).run') (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
   | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size (← (updated ty α β updateTree [``Std.TransCmp, ``Std.LawfulEqCmp] cmp).run')
-  | .app (.app (.app (.const ``Std.HashSet _) α) _) _ => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size (freshHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.size ``Std.HashSet.Internal.numBuckets)
+  | .app (.app (.app (.const ``Std.HashSet _) α) beq) hashable => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size (← (updatedSet ty α beq hashable).run') (freshHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.size ``Std.HashSet.Internal.numBuckets)
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
     let some (check, prop) ← pubCheck ty α p | return none
@@ -754,7 +771,7 @@ partial def pubMap (ty α β : Expr) (ofArray : Expr → MetaM Expr) (toArray si
   return some (.map key val a b (← addExtra `update ty update) (← addExtra `fresh ty fresh))
 
 -- Not a Hash of `true`s: Ruby's own `Set` says what the value is, and checks each element once.
-partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
+partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size : Name) (update : Option (MetaM Expr)) (fresh : Option (MetaM Expr) := none) : PubM (Option PubType) := do
   let some elem ← pubType α | return none
   let params := (← get).typeParams
   if ty.hasAnyFVar (fun f => params.any (·.1 == .fvar f)) then return some (.set elem .anonymous .anonymous)
@@ -762,7 +779,8 @@ partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size 
   let keys := #[mkApp (mkConst `ofElems) ty, mkApp (mkConst `toElems) ty]
   let checks := (← get).checks
   let found := keys.filterMap fun k => (checks.find? (·.1 == k)).map (·.2)
-  if let #[a, b] := found then return some (.set elem a b ((checks.find? (·.1 == mkApp (mkConst `fresh) ty)).map (·.2)))
+  let known (kind : Name) := (checks.find? (·.1 == mkApp (mkConst kind) ty)).map (·.2)
+  if let #[a, b] := found then return some (.set elem a b (known `update) (known `fresh))
   let values ← try
       (do
         let ofElems ← Meta.withLocalDeclD `xs (← Meta.mkAppM ``Array #[α]) fun xs => do
@@ -776,7 +794,7 @@ partial def pubSet (ty α : Expr) (ofArray : Expr → MetaM Expr) (toArray size 
   let some (ofElems, toElems) := values | return none
   let some a ← addCheck keys[0]! ofElems | return none
   let some b ← addCheck keys[1]! toElems | return none
-  return some (.set elem a b (← addExtra `fresh ty fresh))
+  return some (.set elem a b (← addExtra `update ty update) (← addExtra `fresh ty fresh))
 
 partial def addExtra (kind : Name) (ty : Expr) (value : Option (MetaM Expr)) : PubM (Option Name) := do
   let some value := value | return none
@@ -1387,7 +1405,7 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .map k e _ g .., v =>
     s!"{methodName g}({v}).then \{ |a| a.to_h \{ |t| [{k.ofLean "t.f0"}, {e.ofLean "t.f1"}] }" ++
       ".tap { |h| raise ::RangeError, \"map has keys that are distinct in Lean but equal in Ruby\" if h.size != a.size } }"
-  | .set e _ g _, v =>
+  | .set e _ g .., v =>
     s!"{methodName g}({v}).then \{ |a| ::Set.new(a) \{ |e| {e.ofLean "e"} }" ++
       ".tap { |s| raise ::RangeError, \"set has elements that are distinct in Lean but equal in Ruby\" if s.size != a.size } }"
   | .list e, v =>
@@ -1485,7 +1503,10 @@ def PubType.table (kept : List String) : PubType → Option Table
     else if e.plain then some { name := methodName f, fresh, update := put .contents }
     else if e.keptData kept then some { name := methodName f, fresh, data := some e, update := put .converted }
     else none
-  | .set e f _ fresh => if e.plain then some { name := methodName f, fresh } else none
+  | .set e f _ update fresh =>
+    let elems (v : String) := let x := e.toLean "e"; if x == "e" then v else s!"{v}.map \{ |e| {x} }"
+    let put := update.map fun f => s!"->(c, r, a) \{ Lydite.some({methodName f}(c, {elems "r"}, {elems "a"})) }"
+    if e.plain then some { name := methodName f, fresh, update := put } else none
   | _ => none
 
 def PubType.flat (known : List String) : PubType → Bool

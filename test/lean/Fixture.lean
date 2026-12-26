@@ -1911,6 +1911,7 @@ def ofList (xs : List Int) : Std.HashSet Int := Std.HashSet.ofList xs
 def same (s : Std.HashSet Int) : Std.HashSet Int := s
 def shrink (s : Std.HashSet Int) (n : Nat) : Std.HashSet Int := (List.range n).foldl (fun s k => s.erase (Int.ofNat k)) s
 def order (s : Std.HashSet Int) : List Int := s.fold (fun ks k => k :: ks) []
+def eighths (s : @Std.HashSet Nat instBEqOfDecidableEq Hashes.eighthHash) (a : Nat) : List Nat := s.fold (fun ks k => k :: ks) [a]
 def has (s : Option (Std.HashSet Nat)) (k : Nat) : Bool := s.any (·.contains k)
 def Tags.count (t : Tags) : Nat := t.names.size
 def nested (ss : List (Std.HashSet Nat)) : Nat := ss.foldl (· + ·.size) 0
