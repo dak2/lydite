@@ -888,7 +888,11 @@ def code : Helper → String
   | .quote => "    QUOTED = [*0..31, 127].to_h { |b| [b.chr, ::Kernel.format(\"\\\\x%02x\", b)] }
       .merge(\"\\n\" => \"\\\\n\", \"\\t\" => \"\\\\t\", \"\\\\\" => \"\\\\\\\\\", \"\\\"\" => \"\\\\\\\"\").freeze
 
-    def quote(s) = \"\\\"#{s.gsub(/[\\x00-\\x1f\\x7f\\\\\"]/, QUOTED)}\\\"\"
+    # Not `gsub` for every String: most have nothing to escape, and it takes 3 times as long as the check.
+    def quote(s)
+      s = s.gsub(/[\\x00-\\x1f\\x7f\\\\\"]/, QUOTED) if s.match?(/[\\x00-\\x1f\\x7f\\\\\"]/)
+      \"\\\"#{s}\\\"\"
+    end
 "
   -- Not recursive: the `Format` of a list is as deep as the list is long, and Lean's code overflows Ruby's stack.
   -- Not lists of groups and items: `todo` holds the group, indent and format of each item, the next one last,
@@ -903,6 +907,7 @@ def code : Helper → String
         f = todo.pop
         indent = todo.pop
         g = todo.pop
+        wide = false
         while true
           if int === f
             break if f == {formatTag .nil}
@@ -912,7 +917,7 @@ def code : Helper → String
               column += 1
             else
               column = indent.clamp(0..)
-              out << \"\n\" << \" \" * column
+              out << \"\\n\" << \" \" * column
               flat[g] = fits?(todo, flat, g, false, width, column) if fill[g]
             end
             break
@@ -922,9 +927,10 @@ def code : Helper → String
           when {formatTag (.append .nil .nil)}
             todo.push(g, indent, f.f1)
             f = f.f0
+            wide = false
           when {formatTag (.text "")}
             s = f.f0
-            unless (i = s.byteindex(\"\n\"))
+            unless (i = s.byteindex(\"\\n\"))
               out << s
               column += s.length
               break
@@ -932,7 +938,7 @@ def code : Helper → String
 
             out << s.byteslice(0, i)
             column = indent.clamp(0..)
-            out << \"\n\" << \" \" * column
+            out << \"\\n\" << \" \" * column
             f = Ctor1.new({formatTag (.text "")}, s.byteslice(i + 1, s.bytesize))
             next if g.zero?
 
@@ -944,9 +950,22 @@ def code : Helper → String
             unless flat[g]
               g += 1
               fill[g] = f.scalars[{scalarKey 1 0}] == {Std.Format.FlattenBehavior.fill.ctorIdx}
-              todo.push(g, indent, f0)
-              flat[g] = fits?(todo, flat, g, !fill[g], width, column)
-              break
+              # Not measured and then walked again: most groups fit, and their text is known once measured.
+              # Not measured when `wide`: this group is all there is in one that did not fit.
+              line = fill[g] ? nil : !wide && flat_text(f0, (width - column).clamp(0..))
+              if line && fits?(todo, flat, nil, false, width - line.length, column)
+                out << line
+                column += line.length
+                break
+              end
+
+              if line.nil?
+                todo.push(g, indent, f0)
+                flat[g] = fits?(todo, flat, g, !fill[g], width, column)
+                break
+              end
+              flat[g] = false
+              wide = !line
             end
             f = f0
           when {formatTag (.nest 0 .nil)}
@@ -962,7 +981,7 @@ def code : Helper → String
               column = indent
             else
               column = indent.clamp(0..)
-              out << \"\n\" << \" \" * column
+              out << \"\\n\" << \" \" * column
             end
             break
           end
@@ -971,10 +990,48 @@ def code : Helper → String
       out
     end
 
+    # Not a String when the text is over `room` or has a line break, and nil when an `align` needs the column.
+    def flat_text(f, room)
+      int = ::Integer
+      out = +\"\"
+      rest = []
+      while true
+        if int === f
+          if f != {formatTag .nil}
+            out << \" \"
+            room -= 1
+          end
+        else
+          case f.tag
+          when {formatTag (.append .nil .nil)}
+            rest << f.f1
+            f = f.f0
+            next
+          when {formatTag (.text "")}
+            s = f.f0
+            out << s
+            room -= s.length
+          when {formatTag (.group .nil)}
+            f = f.f0
+            next
+          when {formatTag (.nest 0 .nil)}, {formatTag (.tag 0 .nil)}
+            f = f.f1
+            next
+          else
+            return if f.scalars[{scalarKey 0 0}] != 0
+          end
+        end
+        return false if room < 0
+        return !out.include?(\"\\n\") && out if rest.empty?
+
+        f = rest.pop
+      end
+    end
+
     # Not the whole rest: as in Lean, it is enough to reach a line break or run out of columns.
     def fits?(todo, flat, group, flatten, width, column)
       int = ::Integer
-      flat[group] = flatten
+      flat[group] = flatten if group
       room = width > column ? width - column : 0
       top = todo.size
       rest = []
@@ -1000,7 +1057,7 @@ def code : Helper → String
               next
             when {formatTag (.text "")}
               s = f.f0
-              if (i = s.byteindex(\"\n\"))
+              if (i = s.byteindex(\"\\n\"))
                 return !(flatten && g == group) && s.byteslice(0, i).length <= room
               end
               room -= s.length

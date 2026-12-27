@@ -387,7 +387,7 @@ def numberExtern (n : String) : Bool :=
 -- Not by the result: `lean_array_size` gives a number but takes an Array.
 def numberArgs (n : String) : Bool := n.startsWith "lean_nat_" || n.startsWith "lean_int_"
 
--- Not kept: a number never has a holder count in Ruby.
+-- Not kept: a number never has a holder count in Ruby, and a module constant is shared for good (`persist`).
 -- Not one set for the whole body: with dependent types a variable can be a number in one branch and an Array in another.
 partial def dropCounts (decls : Std.HashMap Name Decl) (b : FnBody) (numbers : Std.HashSet Nat := {}) : FnBody :=
   match b with
@@ -402,6 +402,7 @@ partial def dropCounts (decls : Std.HashMap Name Decl) (b : FnBody) (numbers : S
             for p in ps, y in ys do
               if let .var y := y then unless p.ty.isErased do s := s.insert y.idx
           return s
+        | some (.fdecl (xs := #[]) ..) => numbers.insert x.idx
         | _ => numbers
       | _ => numbers
     .vdecl x t e (dropCounts decls b numbers)
