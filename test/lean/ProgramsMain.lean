@@ -25,6 +25,7 @@ def workloads : List Workload := [
   ⟨``Programs.Data.binSearch, Programs.Data.binSearch, [0, 30], 50000⟩,
   ⟨``Programs.Data.grid, Programs.Data.grid, [0, 30], 50000⟩,
   ⟨``Programs.Data.showEmp, Programs.Data.showEmp, [0, 7], 0⟩,
+  ⟨``Programs.Data.showStaff, Programs.Data.showStaff, [0, 3, 60], 3000⟩,
   ⟨``Programs.Json.roundTrip, Programs.Json.roundTrip, [0, 5], 5000⟩,
   ⟨``Programs.Json.query, Programs.Json.query, [0, 5], 10000⟩,
   ⟨``Programs.Json.pretty, Programs.Json.pretty, [0, 3], 300⟩,

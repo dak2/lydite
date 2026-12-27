@@ -119,6 +119,10 @@ class PublicTest < Minitest::Test
   def test_string_literal_keeps_control_characters
     assert_equal "tab\there\r\u0000\u0001\u007f\u0085 'single' end", Fixture.strings_controls
     assert_equal Encoding::UTF_8, Fixture.strings_controls.encoding
+    [7, 2**70].each { |n| assert_equal Encoding::UTF_8, Fixture.strings_show_nat(n).encoding }
+    [7, -7, -2**70].each { |i| assert_equal Encoding::UTF_8, Fixture.strings_show_int(i).encoding }
+    assert_equal Encoding::UTF_8, Fixture.strings_show_u8(7).encoding
+    assert_equal Encoding::UTF_8, Fixture.layout_items(2).encoding
     assert_equal Encoding::UTF_8, Fixture.l_Fixture_Strings_ofChars(0).encoding
   end
 
