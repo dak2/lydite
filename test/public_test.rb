@@ -2173,4 +2173,24 @@ class PublicTest < Minitest::Test
     out, status = Open3.capture2e("rbs", "-I", OUT_DIR, "validate")
     assert status.success?, out
   end
+
+  def test_a_string_changed_after_hashing_gets_its_own_hash
+    s = +"hash me"
+    before = Fixture::Lydite.string_hash(s)
+    s << "!"
+    assert_equal Fixture::Lydite.hash_bytes("hash me!"), Fixture::Lydite.string_hash(s)
+    assert_equal before, Fixture::Lydite.string_hash("hash me")
+  end
+
+  def test_hashes_stay_right_past_the_size_of_the_table
+    table = Fixture::Lydite.const_get(:HASHES).clear
+    words = Array.new(5_000) { "word#{it}" } + ["é" * 32, "é" * 33]
+    # Not two passes over the words: the table is emptied in between, and no lookup would find its word.
+    words.each do |w|
+      expected = Fixture::Lydite.hash_bytes(w)
+      assert_equal [expected] * 3, [w, w, w.b].map { Fixture::Lydite.string_hash(it) }, w
+    end
+    assert_includes table, words[4_999]
+    assert_operator table.size, :<=, 4096
+  end
 end
