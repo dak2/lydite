@@ -4,7 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | bucket | nextWhile | copySlice
-  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq | quote | pretty
+  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | splitSlices | reverseOnto | nameEq | quote | pretty
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare
   deriving BEq, Repr
 
@@ -30,7 +30,7 @@ def formatTag (f : Format) : String := toString f.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .bucket, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq, .quote, .pretty,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .bucket, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .splitSlices, .reverseOnto, .nameEq, .quote, .pretty,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare]
 
 def deps : Helper → List Helper
@@ -47,6 +47,7 @@ def deps : Helper → List Helper
   | .trimSlice => [.ctor, .rc]
   | .pretty => [.ctor]
   | .splitOn => [.listOf]
+  | .splitSlices => [.ctor, .rc, .own, .sliceText]
   | .reverseOnto => [.rc]
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
@@ -886,6 +887,27 @@ def code : Helper → String
       end
       parts << s.byteslice(from, s.bytesize - from)
       list_of(parts)
+    end
+"
+  | .splitSlices => "    # Not an empty separator, nor a search that stopped inside one: only Lean's loop knows how to go on.
+    def search_start?(iter) = Ctor2 === iter && Ctor4 === iter.f1 && iter.f1.f3 == 0
+
+    def split_slices(s, base, limit, iter, acc)
+      out = own(acc)
+      sep = slice_text(iter.f1.f0)
+      # Not a search of all of `s`: past the end of a slice it could read the whole text for nothing.
+      text = base == 0 && limit == s.bytesize ? s : s.byteslice(base, limit - base)
+      from = iter.f0
+      # Not `from`: the search may be ahead of the part it is in.
+      at = iter.f1.f2
+      inc(s)
+      while (k = text.byteindex(sep, at))
+        out << Ctor3.new(0, s, base + from, base + k)
+        from = at = k + sep.bytesize
+      end
+      out << Ctor3.new(0, s, base + from, limit)
+      dec(iter)
+      out
     end
 "
   -- Not new cells for a list only it holds: like Lean, it turns those cells around in place.
