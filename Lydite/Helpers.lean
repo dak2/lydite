@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -28,7 +28,7 @@ def errorTag (e : IO.Error) : String := toString e.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare]
 
 def deps : Helper → List Helper
   | .listOf | .rc => [.ctor]
@@ -48,8 +48,9 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text | .bare => []
   | .recallTable => [.recall]
+  | .heldText => [.text]
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
   let fs := (List.range n).map (s!"f{·}")
@@ -140,7 +141,11 @@ def code : Helper → String
 "
   | .tag => "    def tag(x) = x.is_a?(::Integer) ? x : x.tag
 "
-  | .listOf => "    def list_of(arr) = arr.reverse_each.inject(0) { |tail, x| Ctor2.new(1, x, tail) }
+  | .listOf => "    def list_of(arr)
+      tail = 0
+      arr.reverse_each { |x| tail = Ctor2.new(1, x, tail) }
+      tail
+    end
 "
   | .arrayOf => "    def array_of(list)
       out = []
@@ -648,6 +653,17 @@ def code : Helper → String
       s = \"#{v}\"
       s.encoding == ::Encoding::UTF_8 ? s : s.encode(::Encoding::UTF_8)
     end
+"
+  | .heldText => "    # Not always a copy: it took most of the time spent converting a Data.
+    # Not a subclass of String: Lean code would call its methods.
+    # Not trusting the encoding: a Data from `Marshal.load` can be given other Strings and then frozen.
+    def held_text(v, held) = held && v.instance_of?(::String) && v.encoding == ::Encoding::UTF_8 ? v : text(v)
+"
+  | .bare => "    # Not a frozen String as it is: it would keep its own methods, and Lean code would call them.
+    # Not `+v`: it may be one of them.
+    # Not `v.frozen?` alone: that may be one too.
+    # Not a String of a subclass: a Data keeps its class, and `held_text` copies it.
+    def bare(v) = (::Ractor.shareable?(v) || v.frozen?) && v.instance_of?(::String) ? \"#{v}\" : v
 "
   -- Not `new`: Lean already proved a result, and running its conditions again can cost more than the call.
   | .build => "    INITIALIZE = ::Data.instance_method(:initialize)

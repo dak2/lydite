@@ -2410,6 +2410,25 @@ def Quote.trim (q : Quote) : Quote := { q with text := q.text.copy.trimAscii }
 
 def Quote.source (q : Quote) : String := q.text.str
 
+structure Initial where
+  letter : Char
+  count : Nat
+
+def Initial.bump (i : Initial) : Initial := { i with count := i.count + 1 }
+
+structure Label where
+  text : String
+  tags : List String
+
+def Label.shout (l : Label) : Label := { l with text := (l.text ++ "!").push '?' }
+
+def loud (ls : Array Label) : Array String := ls.map fun l => String.join (l.text :: l.tags) ++ "!"
+
+-- Not other names: `i0` is also the index in the check of an Array.
+def firstOf (i0 : Nat) (xs : Array (List Nat)) : Nat := i0 + xs.size
+
+def sizes (i0 : Array Nat) (i1 : Array Nat × Array (Array Nat)) : Nat := i0.size + i1.1.size + i1.2.size
+
 end Kept
 
 end Fixture

@@ -2013,6 +2013,69 @@ class PublicTest < Minitest::Test
     assert_instance_of Array, Fixture::Containers::Basket.new(owner: nil, items: sub.new([1]), tags: []).items
   end
 
+  def test_a_refused_element_is_named_by_its_index
+    error = assert_raises(ArgumentError) { Fixture.kept_first_of(7, [[1], [], [2, 3, "x"]]) }
+    assert_match 'xs[2][2] must be a non-negative Integer (Nat), got "x"', error.message
+  end
+
+  def test_an_index_in_a_check_leaves_a_parameter_alone
+    assert_equal 9, Fixture.kept_first_of(7, [[1], [2]])
+    assert_equal 4, Fixture.kept_sizes([1, 2], [[3], [[4]]])
+    error = assert_raises(ArgumentError) { Fixture.kept_sizes([1, -2], [[3], [[4]]]) }
+    assert_match "i0[1] must be a non-negative Integer (Nat), got -2", error.message
+  end
+
+  def test_strings_in_a_data_with_their_own_methods_are_the_text_they_hold
+    label = Fixture::Kept::Label
+    single = +"a"
+    def single.+(_) = "x"
+    def single.<<(_) = "x"
+    def single.to_s = "x"
+    def single.+@ = "x"
+    sub = Class.new(String) do
+      def +(_) = "x"
+      def <<(_) = "x"
+      def +@ = "x"
+    end
+    noted = single.clone.tap { _1.instance_variable_set(:@note, +"n") }.freeze
+    [single, single.clone.freeze, noted, sub.new("a"), sub.new("a").freeze].each do |s|
+      made = label.new(text: s, tags: [])
+      assert_equal "a!?", Fixture.kept_label_shout(made).text
+      assert_equal "a!?", Fixture.kept_label_shout(Ractor.make_shareable(made)).text
+      assert_equal %w[aa!], Fixture.kept_loud([label.new(text: s, tags: [s])])
+    end
+  end
+
+  def test_a_string_from_a_reader_of_a_subclass_is_not_changed
+    text = +"a"
+    label = Class.new(Fixture::Kept::Label) { define_method(:text) { text } }
+    assert_equal %w[a!], Fixture.kept_loud([label.new(text: "b", tags: [])])
+    assert_equal "a", text
+    refute_predicate text, :frozen?
+    def text.+(_) = "x"
+    def text.<<(_) = "x"
+    text.freeze
+    assert_equal %w[a!], Fixture.kept_loud([label.new(text: "b", tags: [])])
+  end
+
+  def test_a_loaded_data_is_not_changed
+    label = Marshal.load(Marshal.dump(Fixture::Kept::Label.new(text: "abc", tags: [])))
+    assert_equal "abc!?", Fixture.kept_label_shout(label).text
+    assert_equal "abc", label.text
+  end
+
+  def test_a_string_put_into_a_loaded_data_is_the_text_it_holds
+    label = Marshal.load(Marshal.dump(Fixture::Kept::Label.new(text: "a", tags: ["b"])))
+    odd = +"c"
+    def odd.+(_) = "x"
+    def odd.<<(_) = "x"
+    label.tags[0] = odd.freeze
+    assert_equal %w[ac!], Fixture.kept_loud([label])
+    label.tags[0] = "\u00e9".encode("ISO-8859-1").freeze
+    assert_equal ["a\u00e9!"], Fixture.kept_loud([label])
+    assert_equal ["a\u00e9!"], Fixture.kept_loud([Ractor.make_shareable(label)])
+  end
+
   def test_nested_option_stays_internal
     refute_respond_to Fixture, :containers_nested
   end

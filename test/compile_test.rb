@@ -100,6 +100,19 @@ class CompileTest < Minitest::Test
     assert_match "class Ctor", File.read(File.join(OUT_DIR, "fixture.rb"))
   end
 
+  def test_a_structure_with_text_but_no_string_has_its_helpers
+    { "Initial.bump" => 'letter: "a", count: 1', "Quote.trim" => 'lines: [1], text: "a"' }.each do |fn, fields|
+      Dir.mktmpdir do |dir|
+        out, status = Open3.capture2e(LYDITE, "compile", "Fixture", "Fixture.Kept.#{fn}", "-o", dir, chdir: FIXTURE_DIR)
+        assert status.success?, out
+        type, method = fn.split(".")
+        code = "require ARGV[0]; Fixture.kept_#{type.downcase}_#{method}(Fixture::Kept::#{type}.new(#{fields}))"
+        out, status = Open3.capture2e("ruby", "-e", code, File.join(dir, "fixture.rb"))
+        assert status.success?, out
+      end
+    end
+  end
+
   def test_specialized_string_search_runs_as_ruby
     src = File.read(File.join(OUT_DIR, "fixture.rb"))
     assert_match ".gsub(", src
