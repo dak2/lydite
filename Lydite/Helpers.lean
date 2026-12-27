@@ -751,8 +751,23 @@ def code : Helper → String
       s
     end
 "
-  | .stringHash => s!"    # Not whole 64-bit Integers: Ruby allocates one for each step, about 3 times slower under YJIT.
+  | .stringHash => s!"    HASHES = \{}
+    private_constant :HASHES
+
+    # Not computed each time: a map operation hashes its key again, and texts repeat their words.
     def string_hash(s)
+      # Not long Strings: a hit has to read all of it, and the table would keep them.
+      return hash_bytes(s) if s.bytesize > 64
+
+      HASHES[s] || begin
+        HASHES.clear if HASHES.size >= 4096
+        # Not `s` itself: Lean may write to it, and a slice keeps the whole text alive.
+        HASHES[(s + \"\").freeze] = hash_bytes(s)
+      end
+    end
+
+    # Not whole 64-bit Integers: Ruby allocates one for each step, about 3 times slower under YJIT.
+    def hash_bytes(s)
       n = s.bytesize
       a = n * 0x5bd1e995
       lo = a & 0xffffffff ^ 11
