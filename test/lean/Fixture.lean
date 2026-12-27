@@ -553,6 +553,54 @@ def shown (a : Float) (o : Option Nat) (xs : List (Option String × Float)) : St
 
 end Internals
 
+namespace Layout
+
+open Std Format
+
+-- Not a `Format` argument: a program of numbers reaches every constructor, nested in any order.
+def build (code : List Nat) : Format :=
+  code.foldl (init := [.nil]) (fun st n =>
+    let k := n / 16
+    match n % 16, st with
+    | 0, st => .nil :: st
+    | 1, st | 2, st => .line :: st
+    | 3, st => .align (k % 2 == 0) :: st
+    | 4, st => .text "a\nbé\n" :: st
+    | 5, st => .text "" :: st
+    | 6, st | 7, st => .text ("語".pushn 'x' (k % 9)) :: st
+    | 8, f :: st => .nest (Int.ofNat (k % 7) - 2) f :: st
+    | 9, f :: st => .tag k f :: st
+    | 10, f :: st => .group f :: st
+    | 11, f :: st => .fill f :: st
+    | 12, f :: st => (f ++ f) :: st
+    | _, f :: g :: st => (g ++ f) :: st
+    | _, st => .line :: st) |>.reverse |> Format.join
+
+def render (code : List Nat) (width indent column : Nat) : String :=
+  (build code).pretty width indent column
+
+inductive Item where
+  | leaf
+  | node (name : String) (at_ : Int) (kids : List Item) (extra : Option (Nat × Bool))
+  deriving Repr
+
+def item : Nat → Item
+  | 0 => .leaf
+  | n + 1 => .node (String.ofList (List.replicate n 'k')) (3 - n) (List.replicate (n % 4) (item n)) (if n % 2 == 0 then none else some (n, true))
+
+def items (n : Nat) : String := reprStr (item n)
+
+-- Not a short list only: Lean's own renderer recurses once per element.
+def long (n : Nat) : Nat × UInt64 :=
+  let s := reprStr (List.range n)
+  (s.length, hash s)
+
+def quoted (s : String) : String × String := (s.quote, reprStr [s.push '"', s.push '\''])
+
+def decimal (n : Nat) (a : Int) : String := s!"{repr n}é{(repr n).pretty.push 'é'} {repr a} {repr (some a)} {(toString a).push '語'}"
+
+end Layout
+
 namespace Owned
 
 def fork (s : String) : String :=

@@ -423,6 +423,14 @@ def internalCases : List Case :=
   ⟨``Internals.shown, [v (1.5 : Float), v (some 3), v [(some "a", (-2.0 : Float)), (none, (0.0 : Float))]], v (Internals.shown 1.5 (some 3) [(some "a", -2.0), (none, 0.0)])⟩,
   ⟨``Internals.shown, [v (-0.25 : Float), v (none : Option Nat), v ([] : List (Option String × Float))], v (Internals.shown (-0.25) none [])⟩]
 
+def layoutCases : List Case :=
+  ([0, 1, 2, 5, 8, 11].map fun n => ⟨``Layout.items, [v n], v (Layout.items n)⟩) ++
+  ([0, 1, 40, 5000].map fun n => ⟨``Layout.long, [v n], v (Layout.long n)⟩) ++
+  (["", "plain", "\\ #{x} \"é\" 語🎉'", String.ofList ((List.range 34).map Char.ofNat), "\x7f\u0080"].map fun s =>
+    ⟨``Layout.quoted, [v s], v (Layout.quoted s)⟩) ++
+  ([(0, 0), (9, -1), (127, 127), (128, -128), (2 ^ 63, -(2 ^ 63)), (2 ^ 64, 2 ^ 64), (10 ^ 40, -(10 ^ 40))].map fun (n, a) =>
+    ⟨``Layout.decimal, [v n, v a], v (Layout.decimal n a)⟩)
+
 def byteSamples : List (List Nat) := [[], [0], [1, 2, 3], [255, 0, 128, 65], [104, 195, 169], [195], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]
 
 def byteCases : List Case :=
@@ -1384,7 +1392,7 @@ def genFloat : Rand Float := do
   | _ => return Float.ofScientific (← below 10000000) ((← below 2) == 0) (← below 25) * (if (← below 2) == 0 then 1 else -1)
 
 def randomCase : Rand Case := do
-  match ← below 21 with
+  match ← below 23 with
   | 0 => let (a, b, k) := (← genNat, ← genNat, ← genSmall); return ⟨``Lib.nats, [v a, v b, v k], v (Lib.nats a b k)⟩
   | 1 => let (a, b, k) := (← genInt, ← genInt, ← genSmall); return ⟨``Lib.ints, [v a, v b, v k], v (Lib.ints a b k)⟩
   | 2 | 3 =>
@@ -1420,9 +1428,14 @@ def randomCase : Rand Case := do
   | 17 => let (a, b, f) := (← genInt, ← genInt, ← genFloat); return ⟨``Signed.facts64, [v a, v b, v f], v (Signed.facts64 a b f)⟩
   | 18 => let (a, b) := (← genInt, ← genInt); return ⟨``Signed.arith32, [v a, v b], v (Signed.arith32 a b)⟩
   | 19 => let (a, b) := (← genInt, ← genInt); return ⟨``Signed.arith64, [v a, v b], v (Signed.arith64 a b)⟩
+  | 20 | 21 =>
+    let mut code := []
+    for _ in [0:← below 60] do code := (← below 1000) :: code
+    let (w, i, c) := (← pick [0, 1, 5, 12, 30, 120], ← below 6, ← below 9)
+    return ⟨``Layout.render, [v code, v w, v i, v c], v (Layout.render code w i c)⟩
   | _ => let (a, b) := (← genInt, ← genInt); return ⟨``Signed.arith8, [v a, v b], v (Signed.arith8 a b)⟩
 
-def libRoots : List Name := [``Lib.nats, ``Lib.ints, ``Lib.strings, ``Lib.chars, ``Lib.lists, ``Lib.arrays, ``Lib.owned, ``Lib.maps, ``Lib.strMaps, ``Lib.floats]
+def libRoots : List Name := [``Lib.nats, ``Lib.ints, ``Lib.strings, ``Lib.chars, ``Lib.lists, ``Lib.arrays, ``Lib.owned, ``Lib.maps, ``Lib.strMaps, ``Lib.floats, ``Layout.render]
 
 def randomCases (seed count : Nat) : List Case :=
   (List.range count |>.mapM fun _ => randomCase).run' (mkStdGen seed)
@@ -1464,7 +1477,7 @@ def publicRoots : List Name :=
    ``Fixture.pay, ``Fixture.settle, ``Docs.distance, ``Docs.goal, ``Docs.metres, ``Docs.label, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ linearCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
+  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ linearCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ layoutCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
   let seed := (← IO.getEnv "LYDITE_SEED").bind String.toNat? |>.getD 1
   let count := (← IO.getEnv "LYDITE_RANDOM").bind String.toNat? |>.getD 400
   let cases := cases ++ randomCases seed count

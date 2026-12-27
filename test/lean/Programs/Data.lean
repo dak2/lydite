@@ -63,4 +63,6 @@ def showEmp (n : Nat) : String :=
   let e := (staff (n + 1))[n]!
   s!"{repr e} {hash e != 0} {compare e (staff 1)[0]! |>.isLE}"
 
+def showStaff (n : Nat) : String := reprStr (staff n)
+
 end Programs.Data

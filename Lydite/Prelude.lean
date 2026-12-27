@@ -324,6 +324,9 @@ def fileExterns : List Extern :=
 def parseNat : String :=
   "Lydite.slice_text(#1).then { |t| Lydite::NAT.match?(t) ? Lydite::Ctor1.new(1, t.delete(\"_\").to_i) : 0 }"
 
+-- Not `to_s` alone: it gives US-ASCII, where every other String a caller gets is UTF-8.
+def decimal : String := "#1.to_s.force_encoding(::Encoding::UTF_8)"
+
 def externs : List Extern := [
   -- Not only the intrinsic `String.Slice.toNat?`: Lean 4.38 makes that function an extern.
   ext "lean_string_slice_to_nat" parseNat [.sliceText, .ctor],
@@ -401,8 +404,8 @@ def externs : List Extern := [
   ext "lean_string_push" "#2 < 0x80 ? +#1 << #2 : +#1 << #2.chr(::Encoding::UTF_8)",
   ext "lean_string_mk" "Lydite.array_of(#1).pack(\"U*\")" [.arrayOf],
   ext "lean_string_length" "#1.length",
-  ext "lean_string_of_usize" "#1.to_s",
-  ext "lean_nat_big_to_decimal" "#1.to_s",
+  ext "lean_string_of_usize" decimal,
+  ext "lean_nat_big_to_decimal" decimal,
   -- Not Lean's print-and-continue: a Ruby caller should not get the type's default value in place
   -- of a result.
   ext "lean_panic_fn_borrowed" "raise(Lydite::Panic, #2)" [.panic],
@@ -471,6 +474,11 @@ def intrinsics : List Intrinsic := [
     helpers := [.own], consumes := true },
   -- Not Lean's loop: it walks positions back from the end one call at a time.
   { decl := `String.toListImpl, ruby := "Lydite.list_of(#1.codepoints)", helpers := [.listOf] },
+  -- Not Lean's table of the first 128 numbers: building it costs more code than it saves time.
+  { decl := `Nat.reprFast, ruby := decimal, consumes := true },
+  { decl := `Int.repr, ruby := decimal },
+  { decl := `String.quote, ruby := "Lydite.quote(#1)", helpers := [.quote], consumes := true },
+  { decl := `Std.Format.pretty, ruby := "Lydite.pretty(#1, #2, #3, #4)", helpers := [.pretty], consumes := true },
   -- Not Lean's four lead-byte masks: a valid UTF-8 String has a character start exactly where a byte is no continuation byte.
   { decl := `String.Pos.Raw.isValidForSlice, ruby := "#2 < #1.f2 - #1.f1 ? (#1.f0.getbyte(#1.f1 + #2) & 0xC0 != 0x80 ? 1 : 0) : (#2 == #1.f2 - #1.f1 ? 1 : 0)" }]
 

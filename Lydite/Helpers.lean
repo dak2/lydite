@@ -4,7 +4,7 @@ namespace Lydite
 inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
-  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq
+  | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq | quote | pretty
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare
   deriving BEq, Repr
 
@@ -25,9 +25,12 @@ namespace Helper
 -- Not literal numbers: constructor tags and scalar slots are Lean's, read from Lean here.
 def errorTag (e : IO.Error) : String := toString e.ctorIdx
 
+open Std in
+def formatTag (f : Format) : String := toString f.ctorIdx
+
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq, .quote, .pretty,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare]
 
 def deps : Helper → List Helper
@@ -42,13 +45,14 @@ def deps : Helper → List Helper
   | .metadata => [.io]
   | .fma => [.roundFloat]
   | .trimSlice => [.ctor, .rc]
+  | .pretty => [.ctor]
   | .splitOn => [.listOf]
   | .reverseOnto => [.rc]
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text | .bare => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .quote | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text | .bare => []
   | .recallTable => [.recall]
   | .heldText => [.text]
 
@@ -878,6 +882,156 @@ def code : Helper → String
         list = rest
       end
       acc
+    end
+"
+  -- Not `inspect` or `dump`: they also escape `#{` and write control characters in Ruby's way.
+  | .quote => "    QUOTED = [*0..31, 127].to_h { |b| [b.chr, ::Kernel.format(\"\\\\x%02x\", b)] }
+      .merge(\"\\n\" => \"\\\\n\", \"\\t\" => \"\\\\t\", \"\\\\\" => \"\\\\\\\\\", \"\\\"\" => \"\\\\\\\"\").freeze
+
+    def quote(s) = \"\\\"#{s.gsub(/[\\x00-\\x1f\\x7f\\\\\"]/, QUOTED)}\\\"\"
+"
+  -- Not recursive: the `Format` of a list is as deep as the list is long, and Lean's code overflows Ruby's stack.
+  -- Not lists of groups and items: `todo` holds the group, indent and format of each item, the next one last,
+  -- and `flat` and `fill` say how each group breaks its lines. Group 0 is outside all groups.
+  | .pretty => s!"    def pretty(format, width, indent, column)
+      int = ::Integer
+      out = +\"\"
+      todo = [0, indent, format]
+      flat = [false]
+      fill = [false]
+      until todo.empty?
+        f = todo.pop
+        indent = todo.pop
+        g = todo.pop
+        while true
+          if int === f
+            break if f == {formatTag .nil}
+
+            if flat[g] && (!fill[g] || (flat[g] = fits?(todo, flat, g, false, width - 1, column)))
+              out << \" \"
+              column += 1
+            else
+              column = indent.clamp(0..)
+              out << \"\n\" << \" \" * column
+              flat[g] = fits?(todo, flat, g, false, width, column) if fill[g]
+            end
+            break
+          end
+
+          case f.tag
+          when {formatTag (.append .nil .nil)}
+            todo.push(g, indent, f.f1)
+            f = f.f0
+          when {formatTag (.text "")}
+            s = f.f0
+            unless (i = s.byteindex(\"\n\"))
+              out << s
+              column += s.length
+              break
+            end
+
+            out << s.byteslice(0, i)
+            column = indent.clamp(0..)
+            out << \"\n\" << \" \" * column
+            f = Ctor1.new({formatTag (.text "")}, s.byteslice(i + 1, s.bytesize))
+            next if g.zero?
+
+            todo.push(g, indent, f)
+            flat[g] = fits?(todo, flat, g, !fill[g], width, column)
+            break
+          when {formatTag (.group .nil)}
+            f0 = f.f0
+            unless flat[g]
+              g += 1
+              fill[g] = f.scalars[{scalarKey 1 0}] == {Std.Format.FlattenBehavior.fill.ctorIdx}
+              todo.push(g, indent, f0)
+              flat[g] = fits?(todo, flat, g, !fill[g], width, column)
+              break
+            end
+            f = f0
+          when {formatTag (.nest 0 .nil)}
+            indent += f.f0
+            f = f.f1
+          when {formatTag (.tag 0 .nil)}
+            f = f.f1
+          else
+            break if flat[g] && f.scalars[{scalarKey 0 0}] == 0
+
+            if column < indent
+              out << \" \" * (indent - column)
+              column = indent
+            else
+              column = indent.clamp(0..)
+              out << \"\n\" << \" \" * column
+            end
+            break
+          end
+        end
+      end
+      out
+    end
+
+    # Not the whole rest: as in Lean, it is enough to reach a line break or run out of columns.
+    def fits?(todo, flat, group, flatten, width, column)
+      int = ::Integer
+      flat[group] = flatten
+      room = width > column ? width - column : 0
+      top = todo.size
+      rest = []
+      while top > 0
+        f = todo[top - 1]
+        # Not the room at each leaf: Lean measures an `align` from the room its item started with.
+        start = room + column - todo[top - 2]
+        g = todo[top - 3]
+        flatten = flat[g]
+        top -= 3
+        while true
+          if int === f
+            if f != {formatTag .nil}
+              return true unless flatten
+
+              room -= 1
+            end
+          else
+            case f.tag
+            when {formatTag (.append .nil .nil)}
+              rest.push(flatten, start, f.f1)
+              f = f.f0
+              next
+            when {formatTag (.text "")}
+              s = f.f0
+              if (i = s.byteindex(\"\n\"))
+                return !(flatten && g == group) && s.byteslice(0, i).length <= room
+              end
+              room -= s.length
+            when {formatTag (.group .nil)}
+              flatten = true
+              f = f.f0
+              next
+            when {formatTag (.nest 0 .nil)}
+              start -= f.f0
+              f = f.f1
+              next
+            when {formatTag (.tag 0 .nil)}
+              f = f.f1
+              next
+            else
+              unless flatten && f.scalars[{scalarKey 0 0}] == 0
+                return true if room >= start
+
+                room = 2 * room - start
+              end
+            end
+          end
+          return false if room < 0
+          break if rest.empty?
+
+          f = rest.pop
+          start = rest.pop
+          flatten = rest.pop
+        end
+      end
+      true
     end
 "
   | .f32 => "    def f32(x) = [x.abs < 3.4028235677973366e38 ? x.clamp(-3.4028234663852886e38, 3.4028234663852886e38) : x].pack(\"f\").unpack1(\"f\")
