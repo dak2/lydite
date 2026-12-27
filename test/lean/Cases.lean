@@ -637,6 +637,13 @@ def ratCases : List Case :=
     ratSamples.flatMap fun b =>
       [⟨``Ratios.arith, [v a, v b], v (Ratios.arith a b)⟩, ⟨``Ratios.compare, [v a, v b], v (Ratios.compare a b)⟩]
 
+def bucketCases : List Case :=
+  [0, 5, 0x3fffffffffffffff, 0x4000000000000000, 0x9e3779b97f4a7c15, 0xffffffffffffffff].flatMap fun (h : UInt64) =>
+    [0, 7, 0xffffffff, 0x1ffffffff, 0xffffffffffffffff].flatMap fun (m : USize) => [
+      ⟨``Maps.bucket, [v h, v m], v (Maps.bucket h m)⟩,
+      ⟨``Maps.bucketSteps, [v h, v m], v (Maps.bucketSteps h m)⟩,
+      ⟨``Maps.notBucket, [v h, v m], v (Maps.notBucket h m)⟩]
+
 def mapCases : List Case := [
   ⟨``Maps.distinct, [v ([] : List Nat)], v (Maps.distinct ([] : List Nat))⟩,
   ⟨``Maps.groupBy, [v 23, v ((List.range 60).map (· * 7))], v (Maps.groupBy 23 ((List.range 60).map (· * 7)))⟩,
@@ -1477,7 +1484,7 @@ def publicRoots : List Name :=
    ``Fixture.pay, ``Fixture.settle, ``Docs.distance, ``Docs.goal, ``Docs.metres, ``Docs.label, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ linearCases ++ mapCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ layoutCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
+  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ linearCases ++ mapCases ++ bucketCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ layoutCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
   let seed := (← IO.getEnv "LYDITE_SEED").bind String.toNat? |>.getD 1
   let count := (← IO.getEnv "LYDITE_RANDOM").bind String.toNat? |>.getD 400
   let cases := cases ++ randomCases seed count

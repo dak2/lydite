@@ -818,6 +818,17 @@ def hashPair (a : Nat) (s : String) : UInt64 := hash (a, s)
 def hashList (xs : List Nat) : UInt64 := hash xs
 def hashMisc (b : Bool) (c : Char) (o : Option Nat) : UInt64 := mixHash (hash b) (mixHash (hash c) (hash o))
 
+def bucket (h : UInt64) (mask : USize) : USize :=
+  let h := h ^^^ (h >>> 32)
+  (h ^^^ (h >>> 16)).toUSize &&& mask
+def bucketSteps (h : UInt64) (mask : USize) : USize × UInt64 × UInt64 :=
+  let a := h ^^^ (h >>> 32)
+  let b := a ^^^ (a >>> 16)
+  (b.toUSize &&& mask, a, b)
+def notBucket (h : UInt64) (mask : USize) : USize :=
+  let h := h ^^^ (h >>> 31)
+  (h ^^^ (h >>> 16)).toUSize &&& mask
+
 def groupBy (k : Nat) (xs : List Nat) : List (Nat × List Nat) :=
   (xs.foldl (fun (m : Std.TreeMap Nat (List Nat)) x => m.alter (x % k) fun o => some (x :: o.getD [])) {}).toList
 
