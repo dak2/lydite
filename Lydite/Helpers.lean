@@ -3,7 +3,7 @@ namespace Lydite
 -- Not String names: a misspelled helper would compile and fail only when the Ruby runs.
 inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
-  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | nextWhile | copySlice
+  | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | bucket | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | reverseOnto | nameEq | quote | pretty
   | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare
   deriving BEq, Repr
@@ -30,7 +30,7 @@ def formatTag (f : Format) : String := toString f.ctorIdx
 
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
-   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq, .quote, .pretty,
+   .prevPos, .extract, .stringSet, .stringHash, .mixHash, .bucket, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .reverseOnto, .nameEq, .quote, .pretty,
    .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare]
 
 def deps : Helper → List Helper
@@ -51,7 +51,7 @@ def deps : Helper → List Helper
   | .extract => [.charStart]
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
-  | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash
+  | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash | .bucket
   | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .quote | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text | .bare => []
   | .recallTable => [.recall]
   | .heldText => [.text]
@@ -805,6 +805,14 @@ def code : Helper → String
       m = 0xc6a4a7935bd1e995
       k = k * m & 0xffffffffffffffff
       (h ^ k ^ (k >> 47) ^ m) * m & 0xffffffffffffffff
+    end
+"
+  | .bucket => "    def bucket(h, mask)
+      high = h >> 32
+      # Not all bits of `h`: such a mask drops them, and without them no later step allocates.
+      h &= 0xffffffffffff if mask <= 0xffffffff
+      h ^= high
+      (h ^ h >> 16) & mask
     end
 "
   | .nextWhile => "    def next_while(s, f, i)

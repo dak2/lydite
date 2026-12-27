@@ -120,6 +120,16 @@ class CompileTest < Minitest::Test
     refute_match(/def l_WellFounded_opaqueFix_u2083___at___00String_Slice_replace___at___00Fixture_Text_replaced_spec__0_/, src)
   end
 
+  def test_a_map_finds_its_bucket_in_one_call
+    src = File.read(File.join(OUT_DIR, "fixture.rb"))
+    body = ->(name) { src[/^  def l_Fixture_Maps_#{name}\(.*?^  end\n/m] }
+    assert_equal "  def l_Fixture_Maps_bucket(x_1, x_2)\n    lib = Lydite\n    lib.bucket(x_1, x_2)\n  end\n", body.("bucket")
+    assert_match(/lib\.bucket\(x_1, x_2\)/, body.("bucketSteps"))
+    refute_match(/bucket\(x/, body.("notBucket"))
+    # Not a fixture alone: a new Lean version may write the steps of its maps another way.
+    assert_match(/lib\.bucket\(/, src[/^  def l_Std_DHashMap_Internal_Raw_u2080_insert___at.*?^  end\n/m])
+  end
+
   def test_unsupported_extern_fails_with_its_name
     out, status = compile("Fixture.Unsupported.size")
     refute status.success?

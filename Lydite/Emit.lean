@@ -43,6 +43,16 @@ def exprVars : IR.Expr → Array VarId
   | .lit _ => #[]
 where args (ys : Array Arg) := ys.filterMap fun | .var x => some x | .erased => none
 
+-- Not the bodies below it.
+def reads : FnBody → Array VarId
+  | .vdecl _ _ e _ => exprVars e
+  | .case _ x _ _ | .setTag x _ _ | .inc x _ _ _ _ | .dec x _ _ _ _ => #[x]
+  | .ret a => exprVars.args #[a]
+  | .jmp _ ys => exprVars.args ys
+  | .set x _ y _ => (exprVars.args #[y]).push x
+  | .uset x _ y _ | .sset x _ _ y _ _ => #[x, y]
+  | .jdecl .. | .del .. | .unreachable => #[]
+
 partial def boundCount : FnBody → Nat
   | .jdecl _ ps v b => ps.size + boundCount v + boundCount b
   | .case _ _ _ alts => alts.foldl (· + boundCount ·.body) 0
@@ -58,22 +68,17 @@ structure LiveAfter where
 partial def live (b : FnBody) : StateM LiveAfter Live := do
   let use (xs : Array VarId) (s : Live) : Live := xs.foldl (·.insert ·.idx) s
   match b with
-  | .vdecl x _ e b =>
-    let after := (← live b).erase x.idx
+  | .vdecl x _ _ rest =>
+    let after := (← live rest).erase x.idx
     modify fun s => { s with vars := s.vars.insert x.idx after }
-    return use (exprVars e) after
+    return use (reads b) after
   | .jdecl j ps v b =>
     let after := ps.foldl (·.erase ·.x.idx) (← live v)
     modify fun s => { s with joins := s.joins.insert j.idx after }
     live b
-  | .case _ x _ alts => return use #[x] (← alts.foldlM (fun s alt => return s.insertMany (← live alt.body)) {})
-  | .ret a => return use (exprVars.args #[a]) {}
-  | .jmp j ys => return use (exprVars.args ys) ((← get).joins.getD j.idx {})
-  | .set x _ y b => return use ((exprVars.args #[y]).push x) (← live b)
-  | .uset x _ y b | .sset x _ _ y _ b => return use #[x, y] (← live b)
-  | .setTag x _ b | .inc x _ _ _ b | .dec x _ _ _ b => return use #[x] (← live b)
-  | .del _ b => live b
-  | .unreachable => return {}
+  | .case _ _ _ alts => return use (reads b) (← alts.foldlM (fun s alt => return s.insertMany (← live alt.body)) {})
+  | .jmp j _ => return use (reads b) ((← get).joins.getD j.idx {})
+  | b => if b.isTerminal then return use (reads b) {} else return use (reads b) (← live b.body)
 
 def freeVars (x : VarId) (b : FnBody) : List VarId :=
   ((live b).run' {}).run.erase x.idx |>.toList.map (⟨·⟩)
@@ -227,7 +232,13 @@ def withConstants (emit : FnM String) : FnM String := do
   let used := (← get).used
   return String.join ((constants.filter (used.contains ·.name)).map Constant.set) ++ code
 
+-- Not a name one can write: a declaration of the program must not be taken for it.
+def bucketOf : Name := .mkNum `Lydite.bucketOf 0
+
 def callStr (c : Name) (ys : Array Arg) : EmitM String := do
+  if c == bucketOf then
+    need .bucket
+    return ← hoist s!"Lydite.bucket({argsStr ys})"
   match (← read).decls.get? c with
   | some (.extern f ps _ ext) =>
     -- Not passing erased args: externs take only relevant params, as in EmitC.
@@ -416,6 +427,53 @@ partial def dropCounts (decls : Std.HashMap Name Decl) (b : FnBody) (numbers : S
   | .case t x ty alts => .case t x ty (alts.map (·.modifyBody (dropCounts decls · numbers)))
   | b => if b.isTerminal then b else b.setBody (dropCounts decls b.body numbers)
 
+structure Buckets where
+  steps : Std.HashSet Nat := {}
+  -- Not `live` at each step: it reads the rest of the body. One set will do, as no two variables share a name yet.
+  used : Std.HashSet Nat := {}
+
+-- Not the steps of `Std.DHashMap.Internal.mkIdx` one by one: a hash is mostly above 62 bits, and Ruby allocates an
+-- Integer for each step on one.
+partial def foldBuckets (b : FnBody) (defs : Std.HashMap Nat IR.Expr := {}) : StateM Buckets FnBody := do
+  let read (b : FnBody) := modify fun s => { s with used := (reads b).foldl (·.insert ·.idx) s.used }
+  match b with
+  | .vdecl x t e b =>
+    let found := bucket? e
+    if let some (_, steps) := found then modify fun s => { s with steps := s.steps.insertMany steps }
+    let e := (found.map (·.1)).getD e
+    let b ← foldBuckets b (defs.insert x.idx e)
+    let s ← get
+    if s.steps.contains x.idx && !s.used.contains x.idx then return b
+    read (.vdecl x t e b)
+    return .vdecl x t e b
+  | .jdecl j ps v b => return .jdecl j ps (← foldBuckets v defs) (← foldBuckets b defs)
+  | .case t x ty alts =>
+    read b
+    return .case t x ty (← alts.mapM fun
+      | .ctor i b => return .ctor i (← foldBuckets b defs)
+      | .default b => return .default (← foldBuckets b defs))
+  | b =>
+    read b
+    if b.isTerminal then return b else return b.setBody (← foldBuckets b.body defs)
+where
+  call? (c : Name) (x : VarId) : Option (VarId × Option VarId) :=
+    match defs.get? x.idx with
+    | some (.fap d #[.var y] ..) => if d == c then some (y, none) else none
+    | some (.fap d #[.var y, .var z] ..) => if d == c then some (y, some z) else none
+    | _ => none
+  fold? (n : Nat) (x : VarId) : Option (VarId × List Nat) := do
+    let (h, some s) ← call? ``UInt64.xor x | none
+    let (h', some k) ← call? ``UInt64.shiftRight s | none
+    let some (.lit (.num m)) := defs.get? k.idx | none
+    if h == h' && m == n then some (h, [x.idx, s.idx, k.idx]) else none
+  bucket? : IR.Expr → Option (IR.Expr × List Nat)
+    | .fap ``USize.land #[.var x, mask] .. => do
+      let (y, none) ← call? ``UInt64.toUSize x | none
+      let (z, low) ← fold? 16 y
+      let (h, high) ← fold? 32 z
+      return (mkFap bucketOf #[.var h, mask], x.idx :: low ++ high)
+    | _ => none
+
 def layout (f : Name) (bodies : Array FnBody) : FnM (Array (JoinPointId × Array Param × FnBody) × Bool) := do
   let counts := bodies.foldl (fun m b => jumpCounts b m) {}
   let mut jps := #[]
@@ -496,7 +554,7 @@ def emitFn (decls : Std.HashMap Name Decl) (name : String) (f : Name) (xs : Arra
   let header (name : String) := if xs.isEmpty then s!"  def {name}\n" else s!"  def {name}({paramList xs})\n"
   let ctx : Ctx := { decls, self := f, params := xs, loop := false, inlined := {}, states := {}, ret := ([·]) }
   let lean := body
-  let body := dropCounts decls lean
+  let body := dropCounts decls ((foldBuckets lean).run' {}).run
   let count := boundCount body
   let body := if xs.size + count ≤ maxVars then body else
     reuseNames ((live body).run {}).run.2 (xs.foldl (·.insert ·.x.idx) {}) {} body

@@ -45,6 +45,9 @@ def outerJump : FnBody :=
   | .ok s => (s.splitOn "x_3 = x_5 = nil").length == 2
   | .error _ => false
 
+-- Not a plain name: a program may declare one.
+#guard bucketOf != `Lydite.bucketOf
+
 end JoinPoints
 
 #guard isMethodName "sum_squares" && isMethodName "valid?" && isMethodName "reset!"
