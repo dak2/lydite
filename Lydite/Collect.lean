@@ -53,7 +53,7 @@ def collect (env : Environment) (roots : Array Name) (refs : SpecRefs) :
       out := out.push d
       if let some c := specCall env refs n then
         specs := specs.insert n c
-        continue
+        if c.guard.isNone then continue
       -- Not the callees of an intrinsic without a guard: its Ruby code never runs Lean's.
       if (Prelude.findIntrinsic? n).any (·.guard.isNone) then continue
       -- Not following the IR body: Lean sets the value from the init function and leaves the body unreachable.

@@ -501,6 +501,21 @@ def specIntrinsics : List SpecIntrinsic := [
   { decl := `String.Slice.contains, params := [`String.Slice],
     ruby := "Lydite.slice_text(#1).include?(#2) ? 1 : 0", helpers := [.sliceText] }]
 
+structure LoopIntrinsic where
+  -- Not a name: Lean gives each caller its own copy of the loop, so this is a call whose loop has the same code.
+  source : Lean.MacroM Lean.Term
+  -- Not in the order of `source`: `#1`, `#2`, ... are the parameters of the loop.
+  ruby : String
+  guard : String
+  helpers : List Helper := []
+
+-- Not `for` or `fold` over a split: the loop holds the code of the caller too, so there is no one loop to compare with.
+def loopIntrinsics : List LoopIntrinsic := [
+  { source := `(fun (s p : String) => Std.Iter.toArray (String.split s p)),
+    ruby := "Lydite.split_slices(#1, 0, #1.bytesize, #4, #5)", guard := "Lydite.search_start?(#4)", helpers := [.splitSlices] },
+  { source := `(fun (s : String.Slice) (p : String) => Std.Iter.toArray (String.Slice.split s p)),
+    ruby := "Lydite.split_slices(#1.f0, #1.f1, #1.f2, #2, #3)", guard := "Lydite.search_start?(#2)", helpers := [.splitSlices] }]
+
 def findIntrinsic? (d : Lean.Name) : Option Intrinsic := intrinsics.find? (·.decl == d)
 
 end Lydite.Prelude

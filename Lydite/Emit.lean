@@ -586,11 +586,12 @@ def native (m : String) (xs : Array Param) (ruby : String) (args : List String) 
   let owned := xs.filter fun p => !consumes && p.ty.isObj && !p.borrow
   unless owned.isEmpty do need .rc
   let body ← withConstants do
+    let guard ← hoist guard
     let call := expandExternPattern (← hoist ruby) args
-    if owned.isEmpty then return s!"    {call}\n"
+    if owned.isEmpty then return s!"{guard}    {call}\n"
     let decs ← owned.toList.mapM fun p => hoist s!"    Lydite.dec({varName p.x}){skipScalar true p.x}\n"
-    return s!"    r = {call}\n{String.join decs}    r\n"
-  return s!"  def {m}({paramList xs})\n" ++ guard ++ body ++ "  end\n"
+    return s!"{guard}    r = {call}\n{String.join decs}    r\n"
+  return s!"  def {m}({paramList xs})\n" ++ body ++ "  end\n"
 
 def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) (specs : NameMap SpecCall) : Decl → FnM String
   | .extern .. => return ""
@@ -602,20 +603,21 @@ def emitDecl (decls : Std.HashMap Name Decl) (inits : Name → Option Name) (spe
       -- Not `||=`: two threads could both run the initializer, and a `false` value would rerun it.
       return s!"  def {m}\n    return @{m} if defined?(@{m})\n\n    lib = Lydite\n    lib.once do\n      next @{m} if defined?(@{m})\n\n      r = {methodName i}(nil)\n      raise ::IOError, {methodName ``IO.Error.toString}(r.f0) if r.tag == 1\n\n      @{m} = lib.persist(r.f0)\n    end\n  end\n"
     if let some c := specs.find? f then
-      for h in c.helpers do need h
-      return ← native m xs c.ruby c.args false
+      return ← replaced m f xs body c.ruby c.args c.helpers c.consumes c.guard
     if let some i := Prelude.findIntrinsic? f then
-      for h in i.helpers do need h
-      let args := (xs.map (varName ·.x)).toList
-      let some g := i.guard | return ← native m xs i.ruby args i.consumes
-      -- Not a plain suffix: mangling turns a declaration `x_lean` into `x__lean`, but never ends in `!`.
-      let lean := s!"{m}_lean!"
-      let fallback := s!"    return {lean}({", ".intercalate args}) unless {expandExternPattern g args}\n\n"
-      return (← native m xs i.ruby args i.consumes fallback) ++ "\n" ++ (← emitFn decls lean f xs body)
+      return ← replaced m f xs body i.ruby (xs.map (varName ·.x)).toList i.helpers i.consumes i.guard
     if !xs.isEmpty then return ← emitFn decls m f xs body
     -- Not caching inside the init method: a `return` there would skip the store.
     need .persist
     return s!"  def {m}\n    @{m} ||= Lydite.persist(init_{m})\n  end\n\n" ++ (← emitFn decls s!"init_{m}" f xs body)
+where replaced (m : String) (f : Name) (xs : Array Param) (body : FnBody) (ruby : String) (args : List String)
+    (helpers : List Helper) (consumes : Bool) (guard : Option String) : FnM String := do
+  for h in helpers do need h
+  let some g := guard | return ← native m xs ruby args consumes
+  -- Not a plain suffix: mangling turns a declaration `x_lean` into `x__lean`, but never ends in `!`.
+  let lean := s!"{m}_lean!"
+  let fallback := s!"    return {lean}({", ".intercalate args}) unless {expandExternPattern g args}\n\n"
+  return (← native m xs ruby args consumes fallback) ++ "\n" ++ (← emitFn decls lean f xs body)
 
 def checkExterns (decls : Array Decl) : Except String Unit := do
   let missing := decls.filterMap fun

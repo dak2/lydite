@@ -11,6 +11,8 @@ structure SpecCall where
   ruby : String
   args : List String
   helpers : List Helper
+  guard : Option String := none
+  consumes : Bool := false
 
 -- Not Lean's record of what each specialization is: 4.38 keeps it private to the module being compiled.
 -- Instead Lydite compiles the same call itself, and a function with the same code does the same.
@@ -26,6 +28,7 @@ structure SpecRefs where
   env : Environment
   byType : Array SpecRef := #[]
   byLiteral : Std.HashMap (Name × String) SpecRef := {}
+  loops : Array (Name × Prelude.LoopIntrinsic) := #[]
 
 partial def calls : FnBody → Array Name → Array Name
   | .vdecl _ _ e b, acc =>
@@ -114,6 +117,30 @@ def specRef (i : Prelude.SpecIntrinsic) (name : Name) (wrap : String) (pattern :
   if ref?.isNone then setEnv saved
   return ref?
 
+def loopRef (i : Prelude.LoopIntrinsic) (name : Name) : CoreM (Option (Name × Prelude.LoopIntrinsic)) := do
+  let saved ← getEnv
+  let ref? ← try
+      let value ← Meta.MetaM.run' <| Elab.Term.TermElabM.run' do
+        let e ← Elab.Term.elabTermAndSynthesize (← Elab.liftMacroM i.source) none
+        instantiateMVars e
+      let type ← (Meta.inferType value).run'
+      addAndCompile (.defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe })
+      let env ← getEnv
+      let some (.fdecl (body := b) ..) := findEnvDecl env name | pure none
+      let loops := (calls b #[]).filter fun c => match findEnvDecl env c with
+        | some (.fdecl (body := b) ..) => (calls b #[]).contains c
+        | _ => false
+      pure (loops[0]?.map (·, i))
+    -- Not an error: a module that imports less than these functions need has no loop to replace.
+    catch _ => pure none
+  if ref?.isNone then setEnv saved
+  return ref?
+
+def specBase (n : Name) : List Name := n.components.takeWhile (· != `_at_)
+
+def isLoop (env : Environment) (refs : SpecRefs) (n r : Name) : Bool :=
+  n.components.contains `_at_ && specBase n == specBase r && (sameCode env refs.env n r).run' {}
+
 partial def literals (env : Environment) (n : Name) : List String :=
   let rec go : FnBody → List String
     | .vdecl _ _ (.lit l) b => (match l with | .str s => [s] | _ => []) ++ go b
@@ -166,9 +193,19 @@ def specRefs (roots : Array Name) : CoreM SpecRefs := do
         let ref? ← withCurrHeartbeats <| specRef i (.mkNum `lyditeSpec count) "#1" (.inr s)
         count := count + 1
         if let some r := ref? then refs := { refs with byLiteral := refs.byLiteral.insert (i.decl, s) r }
+  if names.any fun n => n.components.contains `_at_ then
+    for i in Prelude.loopIntrinsics do
+      if let some r ← withCurrHeartbeats <| loopRef i (.mkNum `lyditeSpec count) then refs := { refs with loops := refs.loops.push r }
+      count := count + 1
   return { refs with env := ← getEnv }
 
-def specCall (env : Environment) (refs : SpecRefs) (n : Name) : Option SpecCall := do
+def loopCall (env : Environment) (refs : SpecRefs) (n : Name) : Option SpecCall := do
+  let .fdecl _ xs _ _ _ ← findEnvDecl env n | none
+  let (_, i) ← refs.loops.find? (isLoop env refs n ·.1)
+  return { ruby := i.ruby, args := (xs.map fun x => s!"x_{x.x.idx}").toList, helpers := i.helpers, guard := i.guard,
+           consumes := true }
+
+def specCall (env : Environment) (refs : SpecRefs) (n : Name) : Option SpecCall := loopCall env refs n <|> do
   let .fdecl _ xs _ _ _ ← findEnvDecl env n | none
   let i ← Prelude.specIntrinsics.find? (isSpecOf ·.decl n)
   let r ← refs.byType.find? (isSame env refs.env n) <|>

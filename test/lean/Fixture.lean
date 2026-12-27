@@ -737,6 +737,18 @@ def splitBy (s sep : String) : List String := s.splitOn sep
 def reversals (xs : List String) : List String × List String × List (List String) :=
   (xs.reverse, xs, [xs.reverse.reverse, (xs ++ xs).reverse, xs.filter (·.length > 1)])
 def splitFrom (s sep : String) (b i j : Nat) : List String := String.splitOnAux s sep ⟨b⟩ ⟨i⟩ ⟨j⟩ ["r"]
+def parted (s sep : String) : List String := (s.split sep).toList.map (·.copy)
+def partedLines (s sep : String) : List (List String) :=
+  (s.split "\n").toList.map fun line => (line.split sep).toArray.toList.map (·.copy)
+-- A step stops the search anywhere: inside a separator, at its end, or past the last part.
+def partedLater (s sep : String) (steps : Nat) : List String :=
+  go steps (s.split sep)
+where go : Nat → Std.Iter (α := _) String.Slice → List String
+  | 0, it => it.toList.map (·.copy)
+  | n + 1, it => match it.step with
+    | .yield it part _ => part.copy :: go n it
+    | .skip it _ => go n it
+    | .done _ => []
 def splitStart (s sep : String) (i : Nat) : List String := String.splitOnAux s sep ⟨i⟩ ⟨i⟩ 0 []
 def _root_.String.splitOnAux_lean (n : Nat) : Nat := n + 1
 def clash (n : Nat) : Nat × List String := (String.splitOnAux_lean n, "a,b".splitOn ",")
@@ -2267,7 +2279,8 @@ def strings (s t : String) (k : Nat) : List String × List Nat × List Bool × O
   ([s.toUpper, s.toLower, s.capitalize, s.decapitalize, s.trimAscii.toString, (s.drop k).toString, (s.take k).toString,
     (s.dropEnd k).toString, (s.takeEnd k).toString, s.replace t "<>", "|".intercalate (s.splitOn t), s.pushn '語' (k % 3),
     String.ofList s.toList.reverse, s.map Char.toUpper, (s.dropWhile Char.isAlpha).toString, (s.takeWhile Char.isAlpha).toString,
-    "|".intercalate ((s.split (· == ' ')).toList.map (·.toString)), s ++ t, s.quote],
+    "|".intercalate ((s.split (· == ' ')).toList.map (·.toString)),
+    "|".intercalate ((s.split t).toList.map (·.toString)), s ++ t, s.quote],
    [s.length, s.utf8ByteSize, (hash s).toNat, s.toList.length, (s.toList.filter Char.isDigit).length],
    [s.startsWith t, s.endsWith t, s.contains 'a', decide (s < t), s == t, s.isNat, s.isInt, s.any Char.isDigit,
     s.all Char.isAlpha, (s.splitOn t).length > 1, s.isEmpty],

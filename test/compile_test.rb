@@ -120,6 +120,17 @@ class CompileTest < Minitest::Test
     refute_match(/def l_WellFounded_opaqueFix_u2083___at___00String_Slice_replace___at___00Fixture_Text_replaced_spec__0_/, src)
   end
 
+  def test_a_split_on_a_string_is_one_loop_in_ruby
+    src = File.read(File.join(OUT_DIR, "fixture.rb"))
+    loops = src.scan(/^  def (l_\w*opaqueFix\w+)\((.*?)^  end\n/m)
+    fast = loops.select { |_, body| body.include?("lib.split_slices(") }.map(&:first)
+    assert_equal 1, fast.grep(/Text_parted_spec/).size
+    assert_equal 2, fast.grep(/Text_partedLines_spec/).size
+    # Not a split on a Char or a predicate: its loop has no separator to look for.
+    refute fast.any? { it.include?("Text_fields_") }
+    assert loops.any? { |name, _| name.include?("Text_fields_") }
+  end
+
   def test_a_map_finds_its_bucket_in_one_call
     src = File.read(File.join(OUT_DIR, "fixture.rb"))
     body = ->(name) { src[/^  def l_Fixture_Maps_#{name}\(.*?^  end\n/m] }

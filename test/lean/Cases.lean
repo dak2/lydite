@@ -103,6 +103,11 @@ def nativeCases : List Case :=
   ([("a,b,,c,", ","), ("", ","), (",", ","), ("ababacabac", "aba"), ("aaaa", "aa"), ("here is some text ", " "),
     ("x", "xyz"), ("日本語日本", "本"), ("abc", ""), ("a--b---c", "--"), ("é,è", ","), ("aXbXc", "X")].map fun (s, p) =>
     ⟨``Text.splitBy, [v s, v p], v (Text.splitBy s p)⟩) ++
+  ([("a,b,,c,", ","), ("", ","), ("", ""), (",", ","), ("ababacabac", "aba"), ("aaaaa", "aa"), ("aabaabaaab", "aaab"),
+    ("x", "xyz"), ("日本語日本", "本"), ("日本", "日本"), ("abc", ""), ("a--b---c", "--"), ("é,è", ","),
+    ("a,日\n,本,,\n\nab", ","), ("x--\n--y-\n-", "--")].flatMap fun (s, p) =>
+    [⟨``Text.parted, [v s, v p], v (Text.parted s p)⟩, ⟨``Text.partedLines, [v s, v p], v (Text.partedLines s p)⟩] ++
+    (List.range 12).map fun n => ⟨``Text.partedLater, [v s, v p, v n], v (Text.partedLater s p n)⟩) ++
   ([(0, 0, 0), (2, 2, 0), (0, 1, 1), (1, 3, 1)].map fun (b, i, j) =>
     ⟨``Text.splitFrom, [v "abab,ab", v "ab", v b, v i, v j], v (Text.splitFrom "abab,ab" "ab" b i j)⟩) ++
   ([("abc", 3), ("abc", 4), ("abc", 5), ("日本", 1), ("日本", 3)].map fun (s, i) =>
