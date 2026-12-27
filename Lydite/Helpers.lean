@@ -761,7 +761,8 @@ def code : Helper → String
       return hash_bytes(s) if s.bytesize > 64
 
       HASHES[s] || begin
-        HASHES.clear if HASHES.size >= 4096
+        # Not a smaller limit: a text with more different words than this empties the table over and over.
+        HASHES.clear if HASHES.size >= 16384
         # Not `s` itself: Lean may write to it, and a slice keeps the whole text alive.
         HASHES[(s + \"\").freeze] = hash_bytes(s)
       end
