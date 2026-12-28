@@ -366,6 +366,10 @@ def intValue? (e : Expr) : MetaM (Option Int) := do
 -- Not plain `String.quote`: Ruby interpolates `#{` inside double quotes.
 def rubyStr (s : String) : String := s.quote.replace "#" "\\#"
 
+-- Not any map of size 0: one made with its own capacity has more buckets, which changes the order of what is added to it.
+def emptyTable (ty : Expr) (empty : Name) (e : Expr) : MetaM Bool := do
+  Meta.isDefEq e (← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some (mkNatLit 8))))
+
 -- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
 def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
   -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
@@ -410,6 +414,14 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     -- Not a non-empty literal: its elements would need their own conversion; an empty one is by far the common default.
     | .list _ => return if (← natValue? (← Meta.mkAppM ``List.length #[e])) == some 0 then some "[]" else none
     | .array _ => return if (← natValue? (← Meta.mkAppM ``Array.size #[e])) == some 0 then some "[]" else none
+    | .map .. =>
+      let ty ← Meta.whnfR (← Meta.inferType e)
+      let empty ← if ty.isAppOf ``Std.TreeMap then pure ((← natValue? (← Meta.mkAppM ``Std.TreeMap.size #[e])) == some 0)
+        else emptyTable ty ``Std.HashMap.emptyWithCapacity e
+      return if empty then some "{}" else none
+    | .set .. =>
+      let ty ← Meta.whnfR (← Meta.inferType e)
+      return if ← emptyTable ty ``Std.HashSet.emptyWithCapacity e then some "::Set.new" else none
     -- Not a constructor with fields: each would need its own literal.
     | .struct r =>
       let .const c _ := (← Meta.whnf e).getAppFn | return none
@@ -417,7 +429,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .date | .time | .bytes | .slice | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none) fun _ => return none
+    | .float | .float32 | .date | .time | .bytes | .slice | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. => return none) fun _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
 def fieldDefault (pt : PubType) (d : Name) : MetaM (Option String) := do

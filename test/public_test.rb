@@ -231,6 +231,17 @@ class PublicTest < Minitest::Test
     assert_equal "t must be a Time (Timestamp), got 5", assert_raises(ArgumentError) { f.dates_nanos(5) }.message
   end
 
+  def test_an_empty_map_or_set_default_can_be_left_out
+    f = Fixture
+    blank = f::Hashes::Blank.new(id: 1, filled: Set[1, 2])
+    assert_equal [Set[], {}, {}], [blank.tags, blank.stock, blank.order]
+    assert_equal [2, 4], [f.hashes_blank_size(blank), f.hashes_blank_size(blank, { 1 => 1 }, Set[3])]
+    assert_match "missing keyword: :filled", assert_raises(ArgumentError) { f::Hashes::Blank.new(id: 1) }.message
+    # Not optional: `{}` would lose the capacity, and with it Lean's order.
+    assert_equal 2, f.instance_method(:hashes_spread).arity
+    assert_match "def self.hashes_blank_size: (Hashes::Blank x, ?Hash[Integer, Integer] extra, ?::Set[Integer] more) -> Integer", File.read(File.join(OUT_DIR, "fixture.rbs"))
+  end
+
   def test_a_data_keeps_its_own_dates
     t = Time.at(5, 1.5r, :nsec, in: "+09:00")
     s = Fixture::Dates::Session.new(user: 1, seen_at: t)
