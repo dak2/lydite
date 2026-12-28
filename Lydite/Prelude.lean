@@ -416,9 +416,11 @@ def externs : List Extern := [
   ext "lean_string_compare" "(#1 <=> #2) + 1",
   -- Not character indexes: a Lean position counts UTF-8 bytes.
   ext "lean_string_utf8_get" "Lydite.char_at(#1, #2)" [.charAt],
-  ext "lean_string_utf8_get_fast" "Lydite.char_at(#1, #2)" [.charAt],
+  -- Not `char_at` for ASCII: the call took most of the time of a character loop.
+  -- Not checking the position: Lean proves that this one is before the end.
+  ext "lean_string_utf8_get_fast" "(b = #1.getbyte(#2)) < 0x80 ? b : Lydite.char_at(#1, #2)" [.charAt],
   ext "lean_string_utf8_next" "Lydite.next_pos(#1, #2)" [.nextPos],
-  ext "lean_string_utf8_next_fast" "Lydite.next_pos(#1, #2)" [.nextPos],
+  ext "lean_string_utf8_next_fast" "#1.getbyte(#2) < 0x80 ? #2 + 1 : Lydite.next_pos(#1, #2)" [.nextPos],
   ext "lean_string_utf8_prev" "Lydite.prev_pos(#1, #2)" [.prevPos],
   ext "lean_string_utf8_at_end" "#2 >= #1.bytesize ? 1 : 0",
   ext "lean_string_is_valid_pos" "Lydite.char_start?(#1, #2) || #2 == #1.bytesize ? 1 : 0" [.charStart],
