@@ -78,7 +78,8 @@ class CompileTest < Minitest::Test
   end
 
   def test_output_is_self_contained
-    refute_match(/\brequire/, File.read(File.join(OUT_DIR, "fixture.rb")))
+    assert_equal [%(require "date"\n)], File.foreach(File.join(OUT_DIR, "fixture.rb")).grep(/\brequire/)
+    refute_match(/\brequire/, File.read(File.join(OUT_DIR, "programs", "text.rb")))
     refute File.exist?(File.join(OUT_DIR, "lydite"))
   end
 

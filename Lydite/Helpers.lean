@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | bucket | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | splitSlices | reverseOnto | nameEq | quote | pretty
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare | date | time
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -31,10 +31,10 @@ def formatTag (f : Format) : String := toString f.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .bucket, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .splitSlices, .reverseOnto, .nameEq, .quote, .pretty,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare, .date, .time]
 
 def deps : Helper → List Helper
-  | .listOf | .rc => [.ctor]
+  | .listOf | .rc | .date | .time => [.ctor]
   | .ref => [.persist]
   | .own => [.rc, .arrayOf, .indexError]
   | .apply => [.closure]
@@ -867,6 +867,24 @@ def code : Helper → String
     INT = /\\A-?[0-9]+(?:_[0-9]+)*\\z/
 
     def slice_text(s) = s.f0.byteslice(s.f1, s.f2 - s.f1)
+"
+  -- Not Ruby's default calendar: it is Julian before 1582, and Lean's is Gregorian throughout.
+  | .date => "    def gregorian(d) = ::Date.jd(d.jd, ::Date::GREGORIAN)
+
+    def lean_date(d) = gregorian(d).then { |g| Ctor3.new(0, g.year, g.month, g.day) }
+
+    def ruby_date(c) = ::Date.new(c.f0, c.f1, c.f2, ::Date::GREGORIAN)
+"
+  | .time => "    def utc(t) = ::Time.at(t.to_i, t.nsec, :nsec, in: \"UTC\")
+
+    # Not `to_i` and `nsec` as they are: before 1970 Lean counts both parts down from zero.
+    def lean_time(t)
+      s = t.to_i
+      n = t.nsec
+      s < 0 && n > 0 ? Ctor2.new(0, s + 1, n - 1_000_000_000) : Ctor2.new(0, s, n)
+    end
+
+    def ruby_time(c) = ::Time.at(c.f0, c.f1, :nsec, in: \"UTC\")
 "
   -- Not `strip`: Lean trims only space, tab, CR and LF.
   | .trimSlice => "    def trim_slice(s)

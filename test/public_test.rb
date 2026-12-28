@@ -181,6 +181,67 @@ class PublicTest < Minitest::Test
     assert_match "def self.ratios_tax: (Integer yen, ?::Rational rate) -> Integer", rbs
   end
 
+  def test_plain_date_is_a_ruby_date
+    f = Fixture
+    d = Date.new(2026, 1, 31)
+    assert_equal [Date.new(2026, 2, 7), 7], [f.dates_shift(d, 7), f.dates_between(d, d + 7)]
+    assert_equal [Date.new(2026, 1, 5), nil], [f.dates_latest([Date.new(2025, 12, 31), Date.new(2026, 1, 5)]), f.dates_latest([])]
+    assert_equal [[d, 1], [d + 1, 2]], f.dates_tally([d + 1, d, d + 1]).to_a
+    assert_equal d, f.dates_parse("2026-01-31")
+    assert_raises(f::Lydite::Error) { f.dates_parse("2026-02-30") }
+    assert_match(/\Ad must satisfy /, assert_raises(ArgumentError) { f.dates_weekday(Date.new(2026, 2, 1)) }.message)
+    [nil, "2026-01-31", Time.at(0), DateTime.new(2026, 1, 31), d + 0.5r].each do |x|
+      assert_equal "a must be a Date without a time of day (PlainDate), got #{x.inspect}", assert_raises(ArgumentError) { f.dates_between(x, d) }.message
+    end
+  end
+
+  def test_date_arithmetic_matches_ruby
+    r = Random.new(1)
+    500.times do
+      d = Date.new(1970, 1, 1, Date::GREGORIAN) + r.rand(-900_000..900_000)
+      n = r.rand(-5000..5000)
+      assert_equal d + n, Fixture.dates_shift(d, n)
+      assert_equal [d.strftime("%Y-%m-%d"), d.cwday, d.yday, d.jd - 2_440_588], Fixture.dates_facts(d) if d.year.between?(0, 9999)
+      plan = Fixture::Dates::Plan.new(name: "a", started_on: d)
+      assert_equal d >> n % 100, Fixture.dates_plan_renew(plan, n % 100).started_on
+    end
+  end
+
+  # Not the Julian date Ruby shows by default before 1582: the day is the same, and Lean's calendar is Gregorian.
+  def test_an_old_date_stays_the_same_day
+    d = Date.new(1500, 3, 1)
+    assert_equal "1500-03-11", Fixture.dates_facts(d).first
+    assert_equal d, Fixture.dates_shift(d, 0)
+    assert_equal "1500-03-11", Fixture::Dates::Plan.new(name: "a", started_on: d).started_on.to_s
+  end
+
+  def test_timestamp_is_a_ruby_time
+    f = Fixture
+    [0, 1, -1, -1_000_000_001, 999_999_999, 1_767_225_600_123_456_789].each do |n|
+      t = Time.at(0, n, :nsec, in: "+09:00")
+      assert_equal [n, t], [f.dates_nanos(t), f.dates_of_nanos(n)]
+      assert_predicate f.dates_of_nanos(n), :utc?
+    end
+    t = Time.new(2026, 1, 1, 8, 59, 59, in: "+09:00")
+    assert_equal Date.new(2025, 12, 31), f.dates_day(t)
+    s = f::Dates::Session.new(user: 1, seen_at: t)
+    assert_equal [false, true], [f.dates_session_expired(s, t + 60, 60), f.dates_session_expired(s, t + 61, 60)]
+    assert_in_delta Time.now, f.dates_now, 5
+    assert_equal t + 5, f.dates_session_touch(s, t + 5).seen_at
+    assert_equal "t must be a Time (Timestamp), got 5", assert_raises(ArgumentError) { f.dates_nanos(5) }.message
+  end
+
+  def test_a_data_keeps_its_own_dates
+    t = Time.at(5, 1.5r, :nsec, in: "+09:00")
+    s = Fixture::Dates::Session.new(user: 1, seen_at: t)
+    t.utc
+    assert_equal [Time.at(5, 1, :nsec), 0, true], [s.seen_at, s.seen_at.utc_offset, Ractor.shareable?(s)]
+    plan = Fixture::Dates::Plan.new(name: "a", started_on: Date.new(2026, 1, 1), canceled_on: Date.new(2026, 2, 1))
+    assert_same plan, Fixture.dates_plan_same(plan)
+    assert Ractor.shareable?(Fixture.dates_plan_renew(plan, 1))
+    assert_raises(ArgumentError) { plan.with(started_on: Date.new(2026, 1, 1) + 0.5r) }
+  end
+
   def test_rat_arithmetic_matches_ruby
     r = Random.new(1)
     pick = -> { Rational(r.rand(-40..40), r.rand(1..12)) }
@@ -2170,7 +2231,7 @@ class PublicTest < Minitest::Test
   end
 
   def test_rbs_validates
-    out, status = Open3.capture2e("rbs", "-I", OUT_DIR, "validate")
+    out, status = Open3.capture2e("rbs", "-r", "date", "-I", OUT_DIR, "validate")
     assert status.success?, out
   end
 

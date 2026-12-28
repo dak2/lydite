@@ -651,6 +651,10 @@ def ratCases : List Case :=
     ratSamples.flatMap fun b =>
       [⟨``Ratios.arith, [v a, v b], v (Ratios.arith a b)⟩, ⟨``Ratios.compare, [v a, v b], v (Ratios.compare a b)⟩]
 
+def dateCases : List Case :=
+  [0, 1, -1, 59, 20450, 11016, -141428, -719529, 3000000].map (fun (n : Int) => ⟨``Dates.onDay, [v n], v (Dates.onDay n)⟩) ++
+  [0, 1, -1, 999999999, -1000000001, 1767225600123456789].map fun (n : Int) => ⟨``Dates.clock, [v n], v (Dates.clock n)⟩
+
 def bucketCases : List Case :=
   [0, 5, 0x3fffffffffffffff, 0x4000000000000000, 0x9e3779b97f4a7c15, 0xffffffffffffffff].flatMap fun (h : UInt64) =>
     [0, 7, 0xffffffff, 0x1ffffffff, 0xffffffffffffffff].flatMap fun (m : USize) => [
@@ -1468,7 +1472,7 @@ def publicRoots : List Name :=
    ``Variants.firstQuit, ``Variants.Log.area, ``Variants.Rose.labels, ``Variants.Rose.leaf, ``Variants.Wrap.bump,
    ``Errors.parse, ``Errors.checked, ``Errors.half, ``Errors.sumAll, ``Errors.flag, ``Errors.nested, ``Errors.badError,
    ``Errors.validate, ``Errors.nothing, ``Aliases.next, ``Aliases.join, ``Aliases.find, ``Aliases.parse, ``Aliases.hidden, ``Aliases.rename, ``Aliases.build, ``Aliases.viaId, ``Aliases.takes,
-   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Staff.Lineup.push, ``Staff.Rung.up, ``ackermann, ``Linear.halve, ``rationalAdd, ``Ratios.tax, ``Ratios.shift, ``Ratios.huge, ``Ratios.slow, ``Ratios.positive, ``Ratios.twice, ``Ratios.total, ``Ratios.tally, ``Ratios.Item.total, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost, ``Kept.Sheet.bump, ``Kept.Sheet.same, ``Kept.Entry.stamp, ``Kept.Log.same, ``Kept.Rows.add, ``Kept.Stock.same, ``Kept.Plan.finish, ``Kept.Path.flip, ``Kept.Path.rest, ``Kept.Quote.trim, ``Kept.Quote.source, ``Kept.Initial.bump, ``Kept.Label.shout, ``Kept.loud, ``Kept.firstOf, ``Kept.sizes,
+   ``Floats.trig, ``Floats.logs, ``Floats.cube, ``Floats.power, ``Floats.Vec.scale, ``Floats.Vec.norm, ``Floats.halve, ``Floats.packedSum, ``Floats.packedOf, ``Floats.packedGrow, ``Floats.packedAt, ``Staff.Employee.raise, ``Staff.Employee.promote, ``Staff.Manager.demote, ``Staff.Counted.bump, ``Staff.Bounded.room, ``Staff.Lineup.push, ``Staff.Rung.up, ``ackermann, ``Linear.halve, ``rationalAdd, ``Ratios.tax, ``Ratios.shift, ``Ratios.huge, ``Ratios.slow, ``Ratios.positive, ``Ratios.twice, ``Ratios.total, ``Ratios.tally, ``Ratios.Item.total, ``Dates.Plan.renew, ``Dates.Plan.same, ``Dates.shift, ``Dates.between, ``Dates.facts, ``Dates.parse, ``Dates.latest, ``Dates.tally, ``Dates.weekday, ``Dates.Session.expired, ``Dates.Session.touch, ``Dates.nanos, ``Dates.ofNanos, ``Dates.day, ``Dates.now, ``Singles.math, ``Singles.power, ``Singles.mean, ``Singles.widen, ``Singles.Sample.boost, ``Kept.Sheet.bump, ``Kept.Sheet.same, ``Kept.Entry.stamp, ``Kept.Log.same, ``Kept.Rows.add, ``Kept.Stock.same, ``Kept.Plan.finish, ``Kept.Path.flip, ``Kept.Path.rest, ``Kept.Quote.trim, ``Kept.Quote.source, ``Kept.Initial.bump, ``Kept.Label.shout, ``Kept.loud, ``Kept.firstOf, ``Kept.sizes,
    ``Fins.next, ``Fins.pick, ``Fins.later, ``Fins.computed, ``Fins.all, ``Fins.last, ``Fins.Slot.shift, ``Fins.empty,
    ``Fins.at_, ``Fins.item, ``Fins.window, ``Fins.positive, ``Fins.same,
    ``BitVecs.bump, ``BitVecs.wide, ``BitVecs.empty,
@@ -1498,7 +1502,7 @@ def publicRoots : List Name :=
    ``Fixture.pay, ``Fixture.settle, ``Docs.distance, ``Docs.goal, ``Docs.metres, ``Docs.label, ``Coverage.traced, ``Coverage.tasks, ``Coverage.handles, ``Coverage.paths, ``Coverage.pid, ``Coverage.streams, ``Coverage.notEmpty]
 
 def main : IO Unit := do
-  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ linearCases ++ mapCases ++ bucketCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ layoutCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
+  let cases := cases ++ textCases ++ ownedCases ++ ratCases ++ dateCases ++ linearCases ++ mapCases ++ bucketCases ++ floatCases ++ singleCases ++ nativeCases ++ internalCases ++ layoutCases ++ thunkCases ++ byteCases ++ signedCases ++ bitVecCases ++ signedFloatCases ++ derivedCases ++ taskCases ++ coverageCases
   let seed := (← IO.getEnv "LYDITE_SEED").bind String.toNat? |>.getD 1
   let count := (← IO.getEnv "LYDITE_RANDOM").bind String.toNat? |>.getD 400
   let cases := cases ++ randomCases seed count
