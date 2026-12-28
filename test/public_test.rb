@@ -2182,15 +2182,22 @@ class PublicTest < Minitest::Test
     assert_equal before, Fixture::Lydite.string_hash("hash me")
   end
 
+  def test_ten_thousand_words_are_hashed_once
+    table = Fixture::Lydite.const_get(:HASHES).clear
+    words = Array.new(10_000) { "word#{it}" }
+    words.each { Fixture::Lydite.string_hash(it) }
+    assert_empty words.reject { table.key?(it) }
+  end
+
   def test_hashes_stay_right_past_the_size_of_the_table
     table = Fixture::Lydite.const_get(:HASHES).clear
-    words = Array.new(5_000) { "word#{it}" } + ["é" * 32, "é" * 33]
+    words = Array.new(20_000) { "word#{it}" } + ["é" * 32, "é" * 33]
     # Not two passes over the words: the table is emptied in between, and no lookup would find its word.
     words.each do |w|
       expected = Fixture::Lydite.hash_bytes(w)
       assert_equal [expected] * 3, [w, w, w.b].map { Fixture::Lydite.string_hash(it) }, w
     end
-    assert_includes table, words[4_999]
-    assert_operator table.size, :<=, 4096
+    assert_includes table, words[19_999]
+    assert_operator table.size, :<=, 16_384
   end
 end
