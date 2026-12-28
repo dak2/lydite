@@ -131,6 +131,19 @@ class CompileTest < Minitest::Test
     assert loops.any? { |name, _| name.include?("Text_fields_") }
   end
 
+  def test_reading_the_characters_of_a_string_builds_no_list
+    require File.join(OUT_DIR, "fixture.rb")
+    src = File.read(File.join(OUT_DIR, "fixture.rb"))
+    body = ->(name) { src[/^  def l_Fixture_Text_#{name}\(.*?^  end\n/m] }
+    %w[walked walkedByHand].each do |name|
+      assert_match(/\.codepoints$/, body.(name))
+      refute_match(/toListImpl/, body.(name))
+    end
+    # Not these: their list is kept, returned in part, or replaced by another one.
+    %w[walkedAndKept afterComma restarted].each { assert_match(/l_String_toListImpl\(/, body.(it)) }
+    assert_equal "Fixture.Text.weigh", Fixture::LEAN_NAMES.fetch(body.("walkedByHand")[/l_Fixture_Text_weigh\w+/])
+  end
+
   def test_a_map_finds_its_bucket_in_one_call
     src = File.read(File.join(OUT_DIR, "fixture.rb"))
     body = ->(name) { src[/^  def l_Fixture_Maps_#{name}\(.*?^  end\n/m] }

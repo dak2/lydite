@@ -1,7 +1,7 @@
 import Lean.Compiler.IR
 import Lean.Compiler.ExportAttr
 import Lydite.Prelude
-import Lydite.Spec
+import Lydite.Walk
 
 open Lean IR
 
@@ -39,7 +39,10 @@ def collect (env : Environment) (roots : Array Name) (refs : SpecRefs) :
   let mut out : Array Decl := #[]
   let mut specs : NameMap SpecCall := {}
   let mut todo := roots.toList
+  let mut walks : Walk.Callees := {}
   let exports := exportTable env
+  -- Not a function whose Ruby is not made from its IR.
+  let isCode := fun f => (Prelude.findIntrinsic? f).isNone && (specCall env refs f).isNone && (getInitFnNameFor? env f).isNone
   while true do
     match todo with
     | [] => break
@@ -47,9 +50,10 @@ def collect (env : Environment) (roots : Array Name) (refs : SpecRefs) :
       todo := rest
       if seen.contains n then continue
       seen := seen.insert n
-      let some d := findEnvDecl env n
+      let some d := walks[n]? <|> findEnvDecl env n
         | throw s!"no IR for `{n}`: is it a computable def in a built module?"
-      let d := (viaExport env exports d).getD d
+      let (d, found) := walkChars env isCode ((viaExport env exports d).getD d)
+      walks := found.fold (·.insert) walks
       out := out.push d
       if let some c := specCall env refs n then
         specs := specs.insert n c
@@ -60,7 +64,7 @@ def collect (env : Environment) (roots : Array Name) (refs : SpecRefs) :
       if let some i := getInitFnNameFor? env n then
         todo := i :: ``IO.Error.toString :: todo
       else if let .fdecl (body := b) .. := d then
-        todo := (calls b #[]).toList ++ todo
+        todo := (calls b #[]).toList.filter (Walk.ruby? · |>.isNone) ++ todo
   return (out, specs)
 
 end Lydite
