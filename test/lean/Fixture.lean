@@ -780,6 +780,35 @@ def parseNat (s : String) : Option Nat := s.toNat?
 def parseInt (s : String) : Option Int := s.toInt?
 def chars (s : String) : List Char := s.toList
 def reversed (s : String) : String := String.ofList s.toList.reverse
+def walked (s : String) : List Nat × List Bool :=
+  let vowels := Id.run do
+    let mut n := 0
+    for c in s.toList do
+      if c == ',' then break
+      if "aeiou".contains c then n := n + 1
+    return n
+  ([s.toList.countP Char.isDigit, s.toList.foldl (fun n c => n * 31 + c.toNat) 7, vowels],
+    [s.toList.any (· == 'é'), s.toList.all Char.isAlpha, s.toList.contains 'b'])
+@[noinline] def pairs : List Char → Nat → Nat
+  | 'a' :: 'b' :: cs, n => pairs cs (n + 1)
+  | _ :: cs, n => pairs cs n
+  | [], n => n
+@[noinline] def weigh : List Char → Nat
+  | [] => 1
+  | c :: cs => if c.isDigit then weigh cs * 2 else weigh cs + 1
+def walkedByHand (s : String) : List Nat :=
+  let cs := s.toList
+  [pairs cs 0, weigh cs, pairs cs 10]
+-- Not walks: the list, or part of it, is used for something else as well.
+def walkedAndKept (s : String) : Nat × List Char := let cs := s.toList; (pairs cs 0, cs)
+@[noinline] def fromComma : List Char → List Char
+  | [] => []
+  | c :: cs => if c == ',' then cs else fromComma cs
+def afterComma (s : String) : List Char := fromComma s.toList
+@[noinline] partial def again : List Char → Nat → Nat
+  | [], n => n
+  | c :: cs, n => if c == 'b' && n < 9 then again ['a', 'b'] (n + 5) else again cs (n + 1)
+def restarted (s : String) : Nat := again s.toList 0
 def trimmed (s : String) : String := s.trimAscii.toString
 def startsWith (s p : String) : Bool := s.startsWith p
 def endsWith (s p : String) : Bool := s.endsWith p

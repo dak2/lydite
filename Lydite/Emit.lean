@@ -36,23 +36,6 @@ partial def hasSelfTailCall (self : Name) : FnBody → Bool
   | .case _ _ _ alts => alts.any (hasSelfTailCall self ·.body)
   | b => !b.isTerminal && hasSelfTailCall self b.body
 
-def exprVars : IR.Expr → Array VarId
-  | .fap _ ys .. | .pap _ ys .. | .ctor _ ys => args ys
-  | .reuse x _ _ ys | .ap x ys => (args ys).push x
-  | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => #[x]
-  | .lit _ => #[]
-where args (ys : Array Arg) := ys.filterMap fun | .var x => some x | .erased => none
-
--- Not the bodies below it.
-def reads : FnBody → Array VarId
-  | .vdecl _ _ e _ => exprVars e
-  | .case _ x _ _ | .setTag x _ _ | .inc x _ _ _ _ | .dec x _ _ _ _ => #[x]
-  | .ret a => exprVars.args #[a]
-  | .jmp _ ys => exprVars.args ys
-  | .set x _ y _ => (exprVars.args #[y]).push x
-  | .uset x _ y _ | .sset x _ _ y _ _ => #[x, y]
-  | .jdecl .. | .del .. | .unreachable => #[]
-
 partial def boundCount : FnBody → Nat
   | .jdecl _ ps v b => ps.size + boundCount v + boundCount b
   | .case _ _ _ alts => alts.foldl (· + boundCount ·.body) 0
@@ -239,6 +222,7 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   if c == bucketOf then
     need .bucket
     return ← hoist s!"Lydite.bucket({argsStr ys})"
+  if let some r := Walk.ruby? c then return expandExternPattern r (ys.map argStr).toList
   match (← read).decls.get? c with
   | some (.extern f ps _ ext) =>
     -- Not passing erased args: externs take only relevant params, as in EmitC.
@@ -414,7 +398,7 @@ partial def dropCounts (decls : Std.HashMap Name Decl) (b : FnBody) (numbers : S
               if let .var y := y then unless p.ty.isErased do s := s.insert y.idx
           return s
         | some (.fdecl (xs := #[]) ..) => numbers.insert x.idx
-        | _ => numbers
+        | _ => if c == Walk.head then numbers.insert x.idx else numbers
       | _ => numbers
     .vdecl x t e (dropCounts decls b numbers)
   | .inc x n c p b =>
@@ -638,7 +622,7 @@ def rubyModuleName (mod : Name) : Except String String := do
 -- Not every `_` part: a declaration a user wrote may be named `_x` or `spec_1`.
 def generatedPart (p : String) : Bool :=
   ["_redArg", "_boxed", "_unsafe_rec", "_override"].contains p ||
-    ["_lam_", "_elam_", "_closed_", "_boxed_const_"].any fun pre => p.startsWith pre && (p.drop pre.length).toString.isNat
+    ["_lam_", "_elam_", "_closed_", "_boxed_const_", "_walk_"].any fun pre => p.startsWith pre && (p.drop pre.length).toString.isNat
 
 def specPart (p : String) : Bool := p.startsWith "spec_" && (p.drop 5).toString.isNat
 
