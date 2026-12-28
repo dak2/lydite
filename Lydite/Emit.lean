@@ -222,7 +222,9 @@ def callStr (c : Name) (ys : Array Arg) : EmitM String := do
   if c == bucketOf then
     need .bucket
     return ← hoist s!"Lydite.bucket({argsStr ys})"
-  if let some r := Walk.ruby? c then return expandExternPattern r (ys.map argStr).toList
+  if let some r := Walk.ruby? c then
+    if c == Walk.list then need .listOf
+    return expandExternPattern (← hoist r) (ys.map argStr).toList
   match (← read).decls.get? c with
   | some (.extern f ps _ ext) =>
     -- Not passing erased args: externs take only relevant params, as in EmitC.
@@ -372,13 +374,6 @@ partial def emitBody (ind : Nat) : FnBody → EmitM String
 
 def paramList (xs : Array Param) : String := ", ".intercalate (xs.map (varName ·.x)).toList
 
--- Not a type check per value: these externs always give a Ruby Integer.
-def numberExtern (n : String) : Bool :=
-  -- Not by name alone: these give an `Option Nat` and a String.
-  !["lean_string_slice_to_nat", "lean_nat_big_to_decimal"].contains n && (
-  n.startsWith "lean_nat_" || n.startsWith "lean_int_" || n.endsWith "_to_nat" || n.endsWith "_to_int" ||
-    [`lean_string_length, `lean_string_utf8_byte_size, `lean_array_get_size, `lean_array_size].contains (.mkSimple n))
-
 -- Not by the result: `lean_array_size` gives a number but takes an Array.
 def numberArgs (n : String) : Bool := n.startsWith "lean_nat_" || n.startsWith "lean_int_"
 
@@ -398,7 +393,7 @@ partial def dropCounts (decls : Std.HashMap Name Decl) (b : FnBody) (numbers : S
               if let .var y := y then unless p.ty.isErased do s := s.insert y.idx
           return s
         | some (.fdecl (xs := #[]) ..) => numbers.insert x.idx
-        | _ => if c == Walk.head then numbers.insert x.idx else numbers
+        | _ => if c == Walk.head || c == Walk.size then numbers.insert x.idx else numbers
       | _ => numbers
     .vdecl x t e (dropCounts decls b numbers)
   | .inc x n c p b =>

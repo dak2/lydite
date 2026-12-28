@@ -151,6 +151,24 @@ class CompileTest < Minitest::Test
     assert_match(/x_2\.getbyte\(x_3\) < 0x80 \? x_3 \+ 1 : lib\.next_pos\(x_2, x_3\)$/, loop)
   end
 
+  def test_filter_and_map_over_a_string_build_no_list
+    src = File.read(File.join(OUT_DIR, "fixture.rb"))
+    body = ->(name) { src[/^  def #{Regexp.escape(name)}\(.*?^  end\n/m] }
+    filtered = body.("l_Fixture_Text_filtered")
+    refute_match(/toListImpl|array_of/, filtered)
+    # Not more than one: only the list that is returned is made.
+    assert_equal 1, filtered.scan("list_of").size
+    loops = filtered.scan(/l_List_(?:filter|map)TR_loop\w+/).uniq
+    assert_equal 6, loops.size
+    loops.each { refute_match(/Ctor|c2|\.rc/, body.(it)) }
+    # Not these: they return the list unreversed, start from another one, or keep each step of it.
+    %w[upTo onto tails].each { assert_match(/c2\.new/, body.("l_Fixture_Text_#{it}___walk__0")) }
+    # Not `size`: the Arrays in the list must be released.
+    counted = body.("l_Fixture_Text_copiesCounted")
+    assert_match(/list_of/, counted)
+    assert_match(/lib\.dec/, counted)
+  end
+
   def test_a_map_finds_its_bucket_in_one_call
     src = File.read(File.join(OUT_DIR, "fixture.rb"))
     body = ->(name) { src[/^  def l_Fixture_Maps_#{name}\(.*?^  end\n/m] }

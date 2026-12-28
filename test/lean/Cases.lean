@@ -125,7 +125,12 @@ def nativeCases : List Case :=
   (["", "a", "ab", "abaab,ab1b", "12345", "é日本ab", "😀,é", "".pushn 'a' 100 ++ "b"].flatMap fun s =>
     [⟨``Text.walked, [v s], v (Text.walked s)⟩, ⟨``Text.walkedByHand, [v s], v (Text.walkedByHand s)⟩,
      ⟨``Text.walkedAndKept, [v s], v (Text.walkedAndKept s)⟩, ⟨``Text.afterComma, [v s], v (Text.afterComma s)⟩,
-     ⟨``Text.restarted, [v s], v (Text.restarted s)⟩])
+     ⟨``Text.restarted, [v s], v (Text.restarted s)⟩,
+     ⟨``Text.filtered, [v s], v (Text.filtered s)⟩, ⟨``Text.mapped, [v s], v (Text.mapped s)⟩,
+     ⟨``Text.picked, [v s, v "a日"], v (Text.picked s "a日")⟩, ⟨``Text.droppedByHand, [v s], v (Text.droppedByHand s)⟩,
+     ⟨``Text.upToComma, [v s], v (Text.upToComma s)⟩, ⟨``Text.ontoOther, [v s], v (Text.ontoOther s)⟩,
+     ⟨``Text.allTails, [v s], v (Text.allTails s)⟩,
+     ⟨``Text.heldTwice, [v s], v (Text.heldTwice s)⟩, ⟨``Text.copiesCounted, [v s, v #[1]], v (Text.copiesCounted s #[1])⟩])
 
 def textCases : List Case := [
   ⟨``Text.upper, [v ""], v (Text.upper "")⟩,
