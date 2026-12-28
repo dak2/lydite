@@ -7,11 +7,6 @@ open Lean IR
 
 namespace Lydite
 
-def externName (f : Name) (ext : ExternAttrData) : String :=
-  match getExternEntryFor ext `c with
-  | some (.standard _ n) => n
-  | _ => "lydite_" ++ f.mangle ""
-
 -- Not every module's entries on each lookup: a compile asks for many externs.
 def exportTable (env : Environment) : Std.HashMap String Name := Id.run do
   let mut m := {}

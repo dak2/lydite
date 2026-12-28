@@ -48,6 +48,36 @@ def outerJump : FnBody :=
 -- Not a plain name: a program may declare one.
 #guard bucketOf != `Lydite.bucketOf
 
+def cons : CtorInfo := { name := ``List.cons, cidx := 1, size := 2, usize := 0, ssize := 0 }
+
+def finish (acc : Nat) : FnBody := .vdecl ⟨9⟩ .tobject (mkFap ``List.reverse #[.erased, .var ⟨acc⟩]) (.ret (.var ⟨9⟩))
+
+def rewrittenWithX1Built (b : FnBody) : Option FnBody :=
+  let g : Walk.Target := { f := `f, name := `g, walked := 0, built := some 1, xs := ⟨20⟩, isNumber := fun _ => false }
+  (Walk.body g b).run { next := 21, kinds := { (1, .builder) } } |>.map (·.1)
+
+def pushed (x : Nat) (b : FnBody) : FnBody := .vdecl ⟨x⟩ .object (.ctor cons #[.var ⟨2⟩, .var ⟨1⟩]) b
+
+def joined (other : FnBody) : FnBody :=
+  .jdecl ⟨1⟩ #[param 5] (finish 5) <|
+  .case .anonymous ⟨3⟩ .uint8 #[boolAlt 0 (pushed 4 (.jmp ⟨1⟩ #[.var ⟨4⟩])), boolAlt 1 other]
+
+#guard (rewrittenWithX1Built (pushed 4 (finish 4))).isSome
+#guard (rewrittenWithX1Built (pushed 4 (.vdecl ⟨6⟩ .tobject (.proj 0 ⟨4⟩) (finish 4)))).isNone
+#guard (rewrittenWithX1Built (.inc ⟨1⟩ 1 true false (finish 1))).isNone
+#guard (rewrittenWithX1Built (.ret (.var ⟨1⟩))).isNone
+#guard (rewrittenWithX1Built (joined (.jmp ⟨1⟩ #[.var ⟨1⟩]))).isSome
+-- Not a parameter that is an Array on one way in and a list on the other.
+#guard (rewrittenWithX1Built (joined (.jmp ⟨1⟩ #[.var ⟨2⟩]))).isNone
+
+-- Not dropped: the push changes x_1, which is read.
+#guard match ((Walk.prune (.vdecl ⟨4⟩ .object (mkFap Walk.push #[.var ⟨1⟩, .var ⟨2⟩]) (.ret (.var ⟨1⟩)))).run' {}).run with
+  | .vdecl .. => true
+  | _ => false
+#guard match ((Walk.prune (.jdecl ⟨1⟩ #[param 5, param 6] (.ret (.var ⟨6⟩)) (.jmp ⟨1⟩ #[.var ⟨2⟩, .var ⟨3⟩]))).run' {}).run with
+  | .jdecl _ ps _ (.jmp _ ys) => ps.map (·.x.idx) == #[6] && ys == #[.var ⟨3⟩]
+  | _ => false
+
 end JoinPoints
 
 #guard isMethodName "sum_squares" && isMethodName "valid?" && isMethodName "reset!"

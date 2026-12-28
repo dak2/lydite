@@ -809,6 +809,42 @@ def afterComma (s : String) : List Char := fromComma s.toList
   | [], n => n
   | c :: cs, n => if c == 'b' && n < 9 then again ['a', 'b'] (n + 5) else again cs (n + 1)
 def restarted (s : String) : Nat := again s.toList 0
+def filtered (s : String) : List Nat × String × List Char :=
+  let cs := s.toList
+  let digits := cs.filter Char.isDigit
+  ([digits.length, (digits.map (·.toNat - 48)).foldl (· * 10 + ·) 0, (cs.filter (· != 'a')).countP Char.isAlpha],
+    String.ofList ((cs.filter Char.isAlpha).map Char.toUpper), cs.filter (· != ','))
+def mapped (s : String) : List String × List Nat := (s.toList.map toString, s.toList.map Char.toNat)
+@[noinline] def without (p : Char → Bool) (cs : List Char) : List Char := cs.filter (!p ·)
+def picked (s p : String) : String := String.ofList (without (fun c => p.contains c) s.toList)
+@[noinline] def dropAs : List Char → List Char
+  | [] => []
+  | c :: cs => if c == 'a' then dropAs cs else c :: dropAs cs
+def droppedByHand (s : String) : List Char := dropAs s.toList
+-- Not an Array under construction: these return it unreversed, start from another list, or keep each step of it.
+@[noinline] def upTo : List Char → List Char → List Char
+  | c :: cs, acc => if c == ',' then acc else upTo cs (c :: acc)
+  | [], acc => acc.reverse
+def upToComma (s : String) : List Char := upTo s.toList []
+@[noinline] def onto : List Char → List Char → List Char
+  | c :: cs, acc => onto cs (c :: acc)
+  | [], acc => acc.reverse
+def ontoOther (s : String) : List Char × List Char := (onto s.toList ['x', 'y'], onto s.toList [])
+@[noinline] def tails : List Char → List Char → List (List Char) → List (List Char)
+  | c :: cs, acc, out => tails cs (c :: acc) (acc :: out)
+  | [], acc, out => acc.reverse :: out
+def allTails (s : String) : List (List Char) := tails s.toList [] []
+-- Not a number, whatever the name says.
+@[export fixture_to_nat] def boxedChar (c : Char) : Array Char := #[c]
+@[extern "fixture_to_nat"] opaque boxedCharExtern (c : Char) : Array Char
+@[noinline] def firstAndExtended : List (Array Char) → Array Char × Array Char
+  | [] => (#[], #[])
+  | a :: _ => (a, a.push '!')
+def heldTwice (s : String) : Array Char × Array Char := firstAndExtended (s.toList.map boxedCharExtern)
+@[noinline] def copies : List Char → Array Nat → List (Array Nat) → List (Array Nat)
+  | [], _, acc => acc.reverse
+  | _ :: cs, a, acc => copies cs a (a :: acc)
+def copiesCounted (s : String) (a : Array Nat) : Array Nat := a.push (copies s.toList a []).length
 def trimmed (s : String) : String := s.trimAscii.toString
 def startsWith (s p : String) : Bool := s.startsWith p
 def endsWith (s p : String) : Bool := s.endsWith p
