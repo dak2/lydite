@@ -144,6 +144,13 @@ class CompileTest < Minitest::Test
     assert_equal "Fixture.Text.weigh", Fixture::LEAN_NAMES.fetch(body.("walkedByHand")[/l_Fixture_Text_weigh\w+/])
   end
 
+  def test_a_character_loop_reads_ascii_without_a_call
+    src = File.read(File.join(OUT_DIR, "fixture.rb"))
+    loop = src[/^  def l_\w*opaqueFix\w*Text_countA_spec.*?^  end\n/m]
+    assert_match(/\(b = x_2\.getbyte\(x_3\)\) < 0x80 \? b : lib\.char_at\(x_2, x_3\)$/, loop)
+    assert_match(/x_2\.getbyte\(x_3\) < 0x80 \? x_3 \+ 1 : lib\.next_pos\(x_2, x_3\)$/, loop)
+  end
+
   def test_a_map_finds_its_bucket_in_one_call
     src = File.read(File.join(OUT_DIR, "fixture.rb"))
     body = ->(name) { src[/^  def l_Fixture_Maps_#{name}\(.*?^  end\n/m] }
