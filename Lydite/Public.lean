@@ -493,6 +493,15 @@ def slotOf (info : Compiler.LCNF.CtorInfo) : Compiler.LCNF.CtorFieldInfo → Opt
   | .usize i => some (.scalar (i * 8))
   | _ => none
 
+-- Not `v[0]`, `v.each` or `v.map`, but `[*v]` and `(t0, t1)`: an Array may define its own methods, and the conversion
+-- would see other elements than the check.
+def PubType.tupleParam (t : PubType) : String :=
+  s!"({", ".intercalate ((List.range t.arity).map (s!"t{·}"))})"
+
+-- Not `|e|` for a tuple: taking it apart in the parameter needs no copy. The position (`tail`) says its names are bound.
+def PubType.elemParam (e : PubType) : String × Option Nat :=
+  if e.reprBase matches .prod .. then (e.reprBase.tupleParam, some 0) else ("e", none)
+
 -- Not keeping the caller's Array or String in a Data: changing it later would get past the checks
 -- in `initialize`.
 def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decoded := false) : String :=
@@ -507,8 +516,9 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
   | .date, v => if decoded then s!"{v}.freeze" else s!"Lydite.gregorian({v}).freeze"
   | .time, v => if decoded then s!"{v}.freeze" else s!"Lydite.utc({v}).freeze"
   | .list e, v | .array e, v | .vector e _, v =>
-    let x := e.frozen "e" none decoded
-    (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
+    let (arg, tail) := e.elemParam
+    let x := e.frozen "e" tail decoded
+    (if x == "e" then s!"::Array.new({v})" else s!"{if decoded then v else s!"[*{v}]"}.map \{ |{arg}| {x} }") ++ ".freeze"
   -- Not a plain `to_h`: an identity Hash would lose the keys it holds twice.
   -- Not `{v}` again inside the block: a field named like the block variable would be compared with itself.
   | .map k e .., v => s!"{v}.then \{ |m| m.to_h \{ |k, e| [{k.frozen "k" none decoded}, {e.frozen "e" none decoded}] }.tap \{ |c| " ++
@@ -516,14 +526,15 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
   | .set e .., v => s!"{v}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e" none decoded} }.tap \{ |c| " ++
     "raise ::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
   | .option e, v => let x := e.frozen v none decoded; if x == v then v else s!"(nil.equal?({v}) ? nil : {x})"
-  | .subtype b .., v => b.frozen v none decoded
+  | .subtype b .., v => b.frozen v tail decoded
   | .prod a b, v =>
     let k := tail.getD 0
-    let rest := match b with
-      | .prod .. => b.frozen v (some (k + 1)) decoded
-      | _ => b.frozen s!"{v}[{k + 1}]" none decoded
-    let els := s!"{a.frozen s!"{v}[{k}]" none decoded}, {rest}"
-    if tail.isSome then els else s!"[{els}].freeze"
+    let rest := if b matches .prod .. then b.frozen v (some (k + 1)) decoded else b.frozen s!"t{k + 1}" none decoded
+    let els := s!"{a.frozen s!"t{k}" none decoded}, {rest}"
+    match tail with
+    | none => s!"{if decoded then v else s!"[*{v}]"}.then \{ |{t.tupleParam}| [{els}].freeze }"
+    | some 0 => s!"[{els}].freeze"
+    | _ => els
   | _, v => v
 
 
@@ -1366,26 +1377,29 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
   | .struct r, v => s!"encode_{structIdent r}({v})"
   | .generic _ id .., v => s!"encode_{id}({v})"
   | .param _, v => v
-  | .subtype b .., v => b.toLean v (held := held)
+  | .subtype b .., v => b.toLean v tail (held := held)
   | .enum _ syms, v => s!"[{symbolList syms}].freeze.index({v})"
   -- Not `v.nil?`: a String may define its own.
   | .option e, v => s!"(nil.equal?({v}) ? 0 : {newCtor "1" [e.toLean v (held := held)]})"
   -- Not `dup`: it keeps an Array subclass, which the generated code does not treat as an Array.
-  | .array e, v | .vector e _, v => let x := e.toLean "e" (held := held); if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }"
+  | .array e, v | .vector e _, v =>
+    let (arg, tail) := e.elemParam
+    let x := e.toLean "e" tail (held := held)
+    if x == "e" then s!"::Array.new({v})" else s!"[*{v}].map \{ |{arg}| {x} }"
   | .map k e f .., v =>
     s!"(Lydite.some({methodName f}({mapPairs (k.toLean "k" (held := held)) (e.toLean "e" (held := held)) v source})) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
   | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e" (held := held)} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
   | .list e, v =>
-    let x := e.toLean "e" (held := held)
-    s!"Lydite.list_of({if x == "e" then v else s!"{v}.map \{ |e| {x} }"})"
+    let (arg, tail) := e.elemParam
+    let x := e.toLean "e" tail (held := held)
+    s!"Lydite.list_of([*{v}]{if x == "e" then "" else s!".map \{ |{arg}| {x} }"})"
   | .prod a b, v =>
     let k := tail.getD 0
-    let rest := match b with
-      | .prod .. => b.toLean v (some (k + 1)) (held := held)
-      | _ => b.toLean s!"{v}[{k + 1}]" (held := held)
-    newCtor "0" [a.toLean s!"{v}[{k}]" (held := held), rest]
+    let rest := if b matches .prod .. then b.toLean v (some (k + 1)) (held := held) else b.toLean s!"t{k + 1}" (held := held)
+    let c := newCtor "0" [a.toLean s!"t{k}" (held := held), rest]
+    if tail.isSome then c else s!"[*{v}].then \{ |{t.tupleParam}| {c} }"
 
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
     (orNil := false) (tail : Option Nat := none) : String :=
@@ -1394,11 +1408,11 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
     s!"{ind}raise ::ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
   let x := s!"e{depth}"
   -- Not always the same name: it would hide a parameter or field `i0` that is the Array itself.
-  let i := if v == s!"i{depth}" || v.startsWith s!"i{depth}[" then s!"i{depth}_" else s!"i{depth}"
+  let i := if v == s!"i{depth}" then s!"i{depth}_" else s!"i{depth}"
   -- Not `each_with_index`: YJIT does not inline it, and the check took as long as converting the elements.
   -- Not a plain local for the index: a parameter or a field may have its name.
   let each (elem : String) :=
-    s!"{ind}0.then do |{i}|\n{ind}  {v}{if orNil then "&" else ""}.each do |{x}|\n{elem}{ind}    {i} += 1\n{ind}  end\n{ind}end\n"
+    s!"{ind}0.then do |{i}|\n{ind}  [*{v}].each do |{x}|\n{elem}{ind}    {i} += 1\n{ind}  end\n{ind}end\n"
   match t with
   | .nat => fail s!"{v}.is_a?(::Integer) && {v} >= 0" "a non-negative Integer (Nat)"
   | .int => fail s!"{v}.is_a?(::Integer)" "an Integer (Int)"
@@ -1432,10 +1446,10 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
       s!"{ind}raise ::ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"nil.equal?({v}) || " else ""}{methodName c}({b.toLean v}) == 1\n"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
   | .option e => e.check mod v ind label depth true
-  | .list e => fail s!"{v}.is_a?(::Array)" "an Array (List)" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
-  | .array e => fail s!"{v}.is_a?(::Array)" "an Array" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .list e => fail s!"::Array === {v}" "an Array (List)" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
+  | .array e => fail s!"::Array === {v}" "an Array" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .vector e n =>
-    fail s!"{v}.is_a?(::Array) && {v}.size == {n}" s!"an Array of size {n} (Vector)" ++
+    fail s!"::Array === {v} && [*{v}].size == {n}" s!"an Array of size {n} (Vector)" ++
       each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .set e .. =>
     fail s!"{v}.is_a?(::Set)" "a Set" ++
@@ -1449,14 +1463,17 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
       e.check mod x (ind ++ "  ") s!"{label}[#\{{key}.inspect}]" (depth + 1) ++ s!"{ind}end\n"
   | .prod a b =>
     let k := tail.getD 0
-    let pad := if orNil then ind ++ "  " else ind
+    let pad := if orNil then ind ++ "    " else ind ++ "  "
+    let name (i : Nat) := let n := s!"t{depth}_{i}"; if v == n then n ++ "_" else n
     let rest := match b with
-      | .prod .. => b.check mod v pad label depth false (some (k + 1))
-      | _ => b.check mod s!"{v}[{k + 1}]" pad s!"{label}[{k + 1}]" depth
-    let elems := a.check mod s!"{v}[{k}]" pad s!"{label}[{k}]" depth ++ rest
+      | .prod .. => b.check mod v ind label depth orNil (some (k + 1))
+      | _ => b.check mod (name (k + 1)) pad s!"{label}[{k + 1}]" (depth + 1)
+    let elems := a.check mod (name k) pad s!"{label}[{k}]" (depth + 1) ++ rest
     if tail.isSome then elems else
-      fail s!"{v}.is_a?(::Array) && {v}.size == {t.arity}" s!"an Array of {t.arity} elements" ++
-        if orNil then s!"{ind}unless nil.equal?({v})\n{elems}{ind}end\n" else elems
+      let names := ", ".intercalate ((List.range t.arity).map name)
+      fail s!"::Array === {v} && [*{v}].size == {t.arity}" s!"an Array of {t.arity} elements" ++
+        let body := fun ind => s!"{ind}0.then do |;{names}|\n{ind}  {names} = {v}\n{elems}{ind}end\n"
+        if orNil then s!"{ind}unless nil.equal?({v})\n{body (ind ++ "  ")}{ind}end\n" else body ind
 
 def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   match t, v with
