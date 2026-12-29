@@ -2014,6 +2014,19 @@ structure Shadow where
 
 def Shadow.size (x : Shadow) : Nat := x.h.size + x.m.size + x.c.size
 
+structure Blank where
+  id : Nat
+  tags : Std.HashSet String := {}
+  stock : Std.HashMap String Nat := {}
+  order : Std.TreeMap Nat String := ∅
+  filled : Std.HashSet Nat := .ofList [1]
+
+def spread (m : Std.HashMap Nat Nat := .emptyWithCapacity 1000) (s : Std.HashSet Nat := .emptyWithCapacity 1000) : List Nat :=
+  ((List.range 20).foldl (fun m i => m.insert (i * 37) i) m).keys ++ s.toList
+
+def Blank.size (x : Blank) (extra : Std.HashMap Nat Nat := {}) (more : Std.HashSet Nat := ∅) : Nat :=
+  x.tags.size + x.stock.size + x.order.size + x.filled.size + extra.size + more.size
+
 def count (ws : List String) : Std.HashMap String Nat := ws.foldl (fun m w => m.insert w (m.getD w 0 + 1)) {}
 def total (m : Std.HashMap String Nat) : Nat := m.fold (fun n _ v => n + v) 0
 def bump (m : Std.HashMap String Nat) (k : String) : Std.HashMap String Nat := m.insert k (m.getD k 0 + 1)
