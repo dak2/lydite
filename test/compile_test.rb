@@ -20,7 +20,7 @@ class CompileTest < Minitest::Test
       out, status = Open3.capture2e(LYDITE, "compile", "Fixture.Whole", "-o", dir, chdir: FIXTURE_DIR)
       out.force_encoding(Encoding::UTF_8)
       assert status.success?, out
-      assert_includes out, "7 public methods"
+      assert_includes out, "9 public methods"
       { "add'" => "cannot be a Ruby method name (`add'`)", "raise" => "would replace the module's `raise` method in Ruby",
         "sum_squares" => "`Fixture.Whole.sumSquares` already is the Ruby method `sum_squares`",
         "packed" => "unsupported externs: lean_sharecommon_quick", "twice" => "is not a public type yet",
@@ -33,10 +33,11 @@ class CompileTest < Minitest::Test
       require File.join(dir, "fixture/whole.rb")
       whole = Fixture::Whole
       ann = whole::Player.new(name: "ann", score: 3)
-      assert_equal %i[best describe fast_id half player_bump sum_squares visible], whole.instance_methods(false).grep_v(/\Al_|\Ainit_/).sort
+      assert_equal %i[best describe fast_id half player_bump spread spread_twice sum_squares visible], whole.instance_methods(false).grep_v(/\Al_|\Ainit_/).sort
       assert_equal whole::Player.new(name: "ann", score: 5), whole.player_bump(ann, 2)
       assert_equal ann, whole.best([whole::Player.new(name: "bob", score: 1), ann])
       assert_equal 'ann: 3 { name := "ann", score := 3 }', whole.describe(ann)
+      assert_equal [1, 2, 4, 1, 2, 4], whole.spread_twice(3)
       assert_equal [10, 9, 3], [whole.visible(4), whole.sum_squares(3), whole.half(6)]
     end
   end
@@ -524,9 +525,9 @@ class CompileTest < Minitest::Test
       assert status.success?, err
       assert_empty err
       report = JSON.parse(out)
-      assert_equal [true, "Fixture.Whole", 7], report.values_at("ok", "module", "methods")
+      assert_equal [true, "Fixture.Whole", 9], report.values_at("ok", "module", "methods")
       assert_equal %w[whole.rb whole.rbs], report["files"].map { File.basename(it) }
-      assert_equal 7, report["exports"].size
+      assert_equal 9, report["exports"].size
       assert_includes report["exports"], { "decl" => "Fixture.Whole.sumSquares", "method" => "Fixture::Whole.sum_squares",
                                            "params" => [{ "name" => "n", "type" => "Integer", "optional" => false }],
                                            "returns" => "Integer", "raises" => [] }
@@ -618,10 +619,10 @@ class CompileTest < Minitest::Test
     Dir.mktmpdir do |dir|
       out, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "-o", dir, chdir: FIXTURE_DIR)
       assert status.success?, err
-      assert_equal "Fixture.Whole compiles: 7 public methods\n", out
+      assert_equal "Fixture.Whole compiles: 9 public methods\n", out
       assert_match "warning: `Fixture.Whole.twice` gets no public method", err
       out, = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "--json", "-o", dir, chdir: FIXTURE_DIR)
-      assert_equal [true, [], 7], JSON.parse(out).values_at("ok", "files", "methods")
+      assert_equal [true, [], 9], JSON.parse(out).values_at("ok", "files", "methods")
       _, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--check", "--strict", "-o", dir, chdir: FIXTURE_DIR)
       assert_equal 1, status.exitstatus
       assert_match "error: `Fixture.Whole.twice`", err
@@ -693,7 +694,7 @@ class CompileTest < Minitest::Test
       assert_equal %w[unknown_name no_code], skipped.map { it["kind"] }
       assert_equal ["Fixture.Whole.sumSquares", "Fixture.Whole.sum_squares"], skipped[0]["suggestions"]
       assert_match "cannot be compiled: it is noncomputable", skipped[1]["reason"]
-      assert_equal 40, skipped[1].dig("source", "line")
+      assert_equal 52, skipped[1].dig("source", "line")
       assert_empty Dir.children(dir)
     end
   end

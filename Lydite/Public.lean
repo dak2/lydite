@@ -1151,6 +1151,9 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
     let pos := range.selectionRange.pos
     -- Not a prefix from another module: its position in another file says nothing about this one.
     if env.getModuleIdxFor? n.getPrefix == some idx && (← findDeclarationRanges? n.getPrefix).any (·.selectionRange.pos == pos) then continue
+    -- Not `where` and `let rec` functions: they are steps of the definition they are written in, which Ruby calls instead.
+    if env.getModuleIdxFor? n.getPrefix == some idx && (env.find? n.getPrefix matches some (.defnInfo _) | some (.opaqueInfo _)) &&
+      (← findDeclarationRanges? n.getPrefix).any (fun r => r.range.pos.lt pos && pos.lt r.range.endPos) then continue
     found := found.push (pos, n)
   return (found.qsort fun a b => a.1.lt b.1).map (·.2)
 
