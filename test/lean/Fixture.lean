@@ -382,6 +382,61 @@ structure Quota where
   cap : Option Nat := some 3
   label : Option String := some "basic"
 
+structure Span (α : Type) where
+  min : Option α := none
+  max : Option α := none
+
+structure Paging where
+  page : Nat := 1
+  per : Nat := 20
+  sane : 0 < per := by decide
+
+structure Named where
+  name : String := "all"
+  hidden : Bool := false
+
+structure Search extends Named where
+  hidden := true
+  price : Span Nat := {}
+  weight : Span Nat := { max := some 5 }
+  paging : Paging := { page := 2 }
+  discount : Discount := .percent 10
+
+def search (n : Nat) (s : Search := {}) (t : Search := { name := "a#{b}", paging := {}, discount := .none }) : String :=
+  s!"{n} " ++ ", ".intercalate ([s, t].map fun s =>
+    s!"{s.name} {s.hidden} {s.price.min} {s.weight.max} {s.paging.page} {s.paging.per} {Cart.pay { total := 100 } s.discount}")
+def searchByLean (n : Nat) : String := search n
+
+inductive Rule where
+  | all (rs : List Rule)
+  | any (rs : List Rule)
+  | is (p : Paging) (alt : Option Rule)
+def Rule.size (r : Rule := .is {} (some (.all []))) (_s : Rule := .all [.any []]) : Nat := match r with
+  | .all rs | .any rs => rs.length
+  | .is p alt => p.per + alt.isSome.toNat
+
+inductive Chain where
+  | stop
+  | link (n : Nat) (rest : Chain)
+inductive Bush where
+  | leaf
+  | fork (l r : Bush)
+def chainOf : Nat → Chain
+  | 0 => .stop
+  | n + 1 => .link n (chainOf n)
+def bushOf : Nat → Bush
+  | 0 => .leaf
+  | n + 1 => .fork (bushOf n) (bushOf n)
+def Chain.size : Chain → Nat
+  | .stop => 0
+  | .link _ rest => rest.size + 1
+def Bush.size : Bush → Nat
+  | .leaf => 1
+  | .fork l r => l.size + r.size
+def short (c : Chain := chainOf 3) (b : Bush := bushOf 2) : Nat := c.size + b.size
+def deep (c : Chain := chainOf 3000) : Nat := c.size
+def bushy (b : Bush := bushOf 21) : Nat := b.size
+
 def quotaCap (q : Quota) : String := s!"{q.owner} {q.cap} {q.label}"
 def dependent (a : Nat) (b : Nat := a) : Nat := a + b
 def succ (a : Nat) (b : Nat := Nat.succ 4) : Nat := a + b

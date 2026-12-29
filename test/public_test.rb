@@ -80,12 +80,28 @@ class PublicTest < Minitest::Test
     none = Fixture::Defaults::Discount::None.new
     assert_equal [cart, none], [Fixture::Defaults::Cart.new(200), cart.promo]
     assert_equal [50, 100], [Fixture.defaults_cart_bump(cart, half), Fixture.defaults_cart_bump(cart, none)]
-    assert_raises(ArgumentError) { Fixture.defaults_cart_bump(cart) }
+    assert_equal 90, Fixture.defaults_cart_bump(cart)
     rbs = File.read(File.join(OUT_DIR, "fixture.rbs"))
     assert_includes rbs, "def self.new: (String name, Integer price, Integer qty, Integer total, ?String? note, ?String tag, ?Array[String] labels, ?Array[Integer] sizes) -> instance"
     assert_includes rbs, "| (name: String, price: Integer, ?qty: Integer, total: Integer, ?note: String?, ?tag: String, ?labels: Array[String], ?sizes: Array[Integer]) -> instance"
     assert_includes rbs, "| (total: Integer, ?discount: Defaults::Discount, ?marker: Defaults::Marker, ?promo: Defaults::Discount) -> instance"
-    assert_includes rbs, "def self.defaults_cart_bump: (Defaults::Cart c, Defaults::Discount d, ?Defaults::Discount e) -> Integer"
+    assert_includes rbs, "def self.defaults_cart_bump: (Defaults::Cart c, ?Defaults::Discount d, ?Defaults::Discount e) -> Integer"
+  end
+
+  def test_a_default_that_is_a_whole_structure_can_be_omitted
+    f = Fixture
+    assert_equal '1 all true none (some 5) 2 20 90, a#{b} true none (some 5) 1 20 100', f.defaults_search(1)
+    assert_equal f.defaults_search_by_lean(1), f.defaults_search(1)
+    s = f::Defaults::Search.new(name: "x")
+    assert_equal [f::Defaults::Span.new, f::Defaults::Span.new(max: 5), f::Defaults::Paging.new(page: 2)], [s.price, s.weight, s.paging]
+    assert Ractor.shareable?(s)
+    assert_raises(ArgumentError) { f::Defaults::Search.new(price: f::Defaults::Span.new(min: -1)) }
+    assert_equal 7, f.defaults_short
+    # Not optional: Ruby could not load a literal this deep or this long.
+    assert_equal [1, 1], [f.instance_method(:defaults_deep).arity, f.instance_method(:defaults_bushy).arity]
+    # Not the second parameter's default: a list with elements has no literal.
+    e = assert_raises(ArgumentError) { f.defaults_rule_size }
+    assert_match "wrong number of arguments", e.message
   end
 
   def test_only_trailing_literal_defaults_are_optional

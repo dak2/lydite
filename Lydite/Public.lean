@@ -371,7 +371,8 @@ def emptyTable (ty : Expr) (empty : Name) (e : Expr) : MetaM Bool := do
   Meta.isDefEq e (← Meta.mkAppOptM empty (ty.getAppArgs.map some |>.push (some (mkNatLit 8))))
 
 -- Not evaluating arbitrary terms: only a default that reduces to a literal has an obvious Ruby spelling.
-def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
+mutual
+partial def rubyLiteral (structs : Array PubStruct) (pt : PubType) (e : Expr) (depth := 8) : MetaM (Option String) := do
   -- Not failing the compile: a default that cannot be reduced (too large, too slow) just stays required.
   -- Not `try`: it lets the recursion and time limits through.
   -- Not the whole budget: a default is a small literal or stays required, and the rest of the run needs time.
@@ -404,7 +405,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .option t =>
       match_expr ← Meta.whnf e with
       | Option.none _ => return some "nil"
-      | Option.some _ a => rubyLiteral t a
+      | Option.some _ a => rubyLiteral structs t a depth
       | _ => return none
     | .unit => return if (← Meta.whnf e).isConstOf ``PUnit.unit then some "nil" else none
     | .string =>
@@ -422,19 +423,50 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
     | .set .. =>
       let ty ← Meta.whnfR (← Meta.inferType e)
       return if ← emptyTable ty ``Std.HashSet.emptyWithCapacity e then some "::Set.new" else none
-    -- Not a constructor with fields: each would need its own literal.
-    | .struct r =>
-      let .const c _ := (← Meta.whnf e).getAppFn | return none
-      let some (.ctorInfo ci) := (← getEnv).find? c | return none
-      let .str _ short := c | return none
-      unless ci.numFields == 0 do return none
-      return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .date | .time | .bytes | .slice | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. => return none) fun _ => return none
+    | .struct r => structLiteral structs (structIdent r) r e depth
+    | .generic r id .. => structLiteral structs id r e depth
+    | .float | .float32 | .date | .time | .bytes | .slice | .prod .. | .subtype .. | .param _ | .vector .. => return none) fun _ => return none
+
+partial def structLiteral (structs : Array PubStruct) (ident ruby : String) (e : Expr) (depth : Nat) : MetaM (Option String) := do
+  -- Not any depth or length: Ruby fails to load a file with a literal nested thousands deep.
+  let depth + 1 := depth | return none
+  let v ← Meta.whnf e
+  let .const c _ := v.getAppFn | return none
+  let some (.ctorInfo ci) := (← getEnv).find? c | return none
+  let .str _ short := c | return none
+  let whole := isStructure (← getEnv) ci.induct
+  let ruby := if whole then ruby else s!"{ruby}::{short.capitalize}"
+  if ci.numFields == 0 then return some s!"{ruby}.new"
+  let some s := structs.find? (·.ident == if whole then ident else s!"{ident}_{short.capitalize}") | return none
+  let some fields ← fieldLiterals structs s v depth | return none
+  -- Not the fields that `new` fills in with the same value.
+  let given := fields.filter fun (f, l) => f.default != some l
+  let literal := s!"{ruby}.new{if given.isEmpty then "" else s!"({", ".intercalate (given.map fun (f, l) => s!"{f.name}: {l}").toList})"}"
+  return if literal.length ≤ 1000 then some literal else none
+
+partial def fieldLiterals (structs : Array PubStruct) (s : PubStruct) (v : Expr) (depth : Nat) : MetaM (Option (Array (PubField × String))) := do
+  let .const c _ := v.getAppFn | return none
+  let some (.ctorInfo ci) := (← getEnv).find? c | return none
+  let data ← (v.getAppArgs.extract ci.numParams v.getAppNumArgs).filterM fun a => return !(← Meta.isProof a)
+  unless data.size == s.fields.size do return none
+  let mut out := #[]
+  for f in s.fields, a in data do
+    if f.inherited.isEmpty then
+      let some l ← rubyLiteral structs f.ty a depth | return none
+      out := out.push (f, l)
+    else
+      let .struct r := f.ty | return none
+      let some parent := structs.find? (·.ident == structIdent r) | return none
+      let some ls ← fieldLiterals structs parent (← Meta.whnf a) depth | return none
+      -- Not the parent's own fields: `extends` may have given them other defaults.
+      out := out ++ f.inherited.filterMap fun g => (ls.find? (·.1.name == g.name)).map fun (_, l) => (g, l)
+  return some out
+end
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
-def fieldDefault (pt : PubType) (d : Name) : MetaM (Option String) := do
+def fieldDefault (structs : Array PubStruct) (pt : PubType) (d : Name) : MetaM (Option String) := do
   let c ← mkConstWithLevelParams d
-  Meta.forallTelescope (← Meta.inferType c) fun xs _ => rubyLiteral pt (mkAppN c xs)
+  Meta.forallTelescope (← Meta.inferType c) fun xs _ => rubyLiteral structs pt (mkAppN c xs)
 
 -- Not `whnf`: only an `abbrev` is another name for its type; a plain `def` is meant to hide it.
 def unfoldAbbrev (ty : Expr) : PubM Expr := (Meta.whnfR ty).run'
@@ -933,7 +965,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
         -- Not the parent's defaults alone: `extends` may give an inherited field another one.
         ps.fields.flatMap (·.flat) |>.mapM fun (g : PubField) => do
           match getEffectiveDefaultFnForField? env n g.lean with
-          | some d => return { g with default := ← (fieldDefault g.ty d).run' }
+          | some d => return { g with default := ← (fieldDefault (← get).structs g.ty d).run' }
           | none => return g
       | _, _ => pure #[]
     -- Not the subobject's own name: Ruby sees only the fields it lends.
@@ -950,7 +982,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
       | none => return none
     -- Not a default that reads other fields or type parameters: only a closed literal has a Ruby spelling.
     let default ← match if variant.isNone then getEffectiveDefaultFnForField? env n b else none with
-      | some d => (fieldDefault fty d).run'
+      | some d => (fieldDefault (← get).structs fty d).run'
       | none => pure none
     fields := fields.push { name, ty := fty, slot, default, inherited, lean := b, doc := ← docOf (n ++ b) }
   unless path.all isConstName do nameClash m!"`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
@@ -1076,7 +1108,7 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
     if b.hasLooseBVars then return .error s!"its type depends on parameter `{n'}`"
     let some pt ← pubType t | return .error (← notPublic s!"parameter `{n'}` of type" t)
     let default ← match t with
-      | .app (.app (.const ``optParam _) _) v => (rubyLiteral pt v).run'
+      | .app (.app (.const ``optParam _) _) v => (rubyLiteral (← get).structs pt v).run'
       | _ => pure none
     signature b (params.push { name := paramName n params.size (params.map (·.name)), ty := pt, default })
   | .app (.app (.const ``Except _) e) t =>
