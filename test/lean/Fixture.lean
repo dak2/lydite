@@ -2149,6 +2149,13 @@ def has (s : Option (Std.HashSet Nat)) (k : Nat) : Bool := s.any (·.contains k)
 def Tags.count (t : Tags) : Nat := t.names.size
 def nested (ss : List (Std.HashSet Nat)) : Nat := ss.foldl (· + ·.size) 0
 
+structure Labels where
+  names : Std.TreeSet String := {}
+def Labels.join (a b : Labels) : Labels := ⟨a.names ∪ b.names⟩
+def sorted (s : Std.TreeSet Int) (extra : Std.TreeSet Int := {}) : Std.TreeSet Int := s ∪ extra
+def listed (s : Std.TreeSet Int) : List Int := s.toList
+def longest (s : Std.TreeSet String (fun a b => compare b.length a.length)) : Option String := s.min?
+
 end Sets
 
 namespace Unsupported
