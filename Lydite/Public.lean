@@ -422,7 +422,9 @@ partial def rubyLiteral (structs : Array PubStruct) (pt : PubType) (e : Expr) (d
       return if empty then some "{}" else none
     | .set .. =>
       let ty ← Meta.whnfR (← Meta.inferType e)
-      return if ← emptyTable ty ``Std.HashSet.emptyWithCapacity e then some "::Set.new" else none
+      let empty ← if ty.isAppOf ``Std.TreeSet then pure ((← natValue? (← Meta.mkAppM ``Std.TreeSet.size #[e])) == some 0)
+        else emptyTable ty ``Std.HashSet.emptyWithCapacity e
+      return if empty then some "::Set.new" else none
     | .struct r => structLiteral structs (structIdent r) r e depth
     | .generic r id .. => structLiteral structs id r e depth
     | .float | .float32 | .date | .time | .bytes | .slice | .prod .. | .subtype .. | .param _ | .vector .. => return none) fun _ => return none
@@ -613,6 +615,19 @@ def updatedSet (ty α beq hashable : Expr) : MetaM (Option (MetaM Expr)) := do
       Elab.Term.synthesizeSyntheticMVarsNoPostponing
       instantiateMVars e
 
+def updatedTreeSet (ty α cmp : Expr) : MetaM (Option (MetaM Expr)) := do
+  let map ← Meta.mkAppOptM ``Std.TreeMap #[α, mkConst ``Unit, cmp]
+  let some update ← updated map α (mkConst ``Unit) updateTree [``Std.TransCmp, ``Std.LawfulEqCmp] cmp | return none
+  return some do
+    let elems ← Meta.mkAppM ``Array #[α]
+    let type ← mkArrow ty <| ← mkArrow elems <| ← mkArrow elems (← Meta.mkAppM ``Option #[ty])
+    Elab.Term.TermElabM.run' <| Elab.Term.withoutErrToSorry do
+      let update ← Elab.Term.exprToSyntax (← update)
+      let e ← Elab.Term.elabTermEnsuringType (← `(fun s removed added =>
+        Option.map Std.TreeSet.mk ($update s.inner removed Array.empty (Array.map (fun x => (x, Unit.unit)) added)))) type
+      Elab.Term.synthesizeSyntheticMVarsNoPostponing
+      instantiateMVars e
+
 -- Not always `A`, `B`: in RBS a parameter `A` would hide a type of the module that is also named `A`.
 def typeParamNames (n : Nat) : PubM (List String) := do
   let env ← getEnv
@@ -678,6 +693,7 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .app (.app (.app (.app (.const ``Std.HashMap _) α) β) beq) hashable => pubMap ty α β (ofHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.insertMany) ``Std.HashMap.toArray ``Std.HashMap.size (← (updated ty α β (updateHashed beq hashable (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)) [``LawfulBEq] beq).run') (freshHashed ty ``Std.HashMap.emptyWithCapacity ``Std.HashMap.size ``Std.HashMap.Internal.numBuckets)
   | .app (.app (.app (.const ``Std.TreeMap _) α) β) cmp => pubMap ty α β (fun xs => do Meta.mkAppM ``Std.TreeMap.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeMap.toArray ``Std.TreeMap.size (← (updated ty α β updateTree [``Std.TransCmp, ``Std.LawfulEqCmp] cmp).run')
   | .app (.app (.app (.const ``Std.HashSet _) α) beq) hashable => pubSet ty α (ofHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.insertMany) ``Std.HashSet.toArray ``Std.HashSet.size (← (updatedSet ty α beq hashable).run') (freshHashed ty ``Std.HashSet.emptyWithCapacity ``Std.HashSet.size ``Std.HashSet.Internal.numBuckets)
+  | .app (.app (.const ``Std.TreeSet _) α) cmp => pubSet ty α (fun xs => do Meta.mkAppM ``Std.TreeSet.ofList #[← Meta.mkAppM ``Array.toList #[xs], cmp]) ``Std.TreeSet.toArray ``Std.TreeSet.size (← (updatedTreeSet ty α cmp).run')
   | .app (.app (.const ``Subtype _) α) p =>
     let some base ← pubType α | return none
     let some (check, prop) ← pubCheck ty α p | return none

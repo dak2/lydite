@@ -88,6 +88,19 @@ class PublicTest < Minitest::Test
     assert_includes rbs, "def self.defaults_cart_bump: (Defaults::Cart c, ?Defaults::Discount d, ?Defaults::Discount e) -> Integer"
   end
 
+  def test_tree_set_is_a_ruby_set_in_order
+    f = Fixture
+    a = f::Sets::Labels.new(names: Set["b", "a"])
+    assert_equal [%w[b a], %w[a b c]], [a.names.to_a, f.sets_labels_join(a, f::Sets::Labels.new(names: Set["c"])).names.to_a]
+    assert_equal a.names, f.sets_labels_join(a, f::Sets::Labels.new).names
+    assert_equal [[-5, 2, 30], [2, 30]], [f.sets_sorted(Set[30, 2], Set[-5]).to_a, f.sets_sorted(Set[30, 2]).to_a]
+    s = Set[1]
+    3.times { |n| assert_equal [1, *10..10 + n], f.sets_sorted(s << 10 + n).to_a }
+    assert_equal "abc", f.sets_longest(Set["a", "abc"])
+    assert_match "distinct in Ruby but equal in Lean", assert_raises(ArgumentError) { f.sets_longest(Set["a", "b"]) }.message
+    assert_equal "s must be a Set, got [1]", assert_raises(ArgumentError) { f.sets_sorted([1]) }.message
+  end
+
   def test_a_default_that_is_a_whole_structure_can_be_omitted
     f = Fixture
     assert_equal '1 all true none (some 5) 2 20 90, a#{b} true none (some 5) 1 20 100', f.defaults_search(1)
@@ -1632,6 +1645,28 @@ class PublicTest < Minitest::Test
       end
     end
     assert_operator updated, :>, 100
+  end
+
+  def test_an_updated_tree_set_is_the_one_a_new_conversion_gives
+    random = Random.new(1)
+    set = (0...60).to_set
+    updated = 0
+    TracePoint.new(:return) { updated += 1 if _1.method_id == :replace && _1.return_value }.enable(target_thread: Thread.current) do
+      200.times do
+        set -= set.to_a.sample(random.rand(3), random:)
+        random.rand(4).times { set << random.rand(200) - 100 }
+        assert_equal set.sort, Fixture.sets_listed(set)
+      end
+    end
+    assert_operator updated, :>, 100
+    # Not updated: an insert may replace an element when the order treats two as equal.
+    names = (1..8).to_set { "a" * _1 }
+    tried = 0
+    TracePoint.new(:call) { tried += 1 if _1.method_id == :replace }.enable(target_thread: Thread.current) do
+      assert_equal "a" * 8, Fixture.sets_longest(names)
+      assert_equal "a" * 9, Fixture.sets_longest(names | ["a" * 9])
+    end
+    assert_equal 0, tried
   end
 
   def test_only_changed_elements_are_put_into_the_kept_set
