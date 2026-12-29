@@ -264,6 +264,7 @@ def ioExterns : List Extern :=
     ext "lean_st_ref_take" "#1.swap(nil)" [.ref],
     ext "lean_st_ref_put" "#1.put(#2)" [.ref],
     ext "lean_st_ref_ptr_eq" "#1.equal?(#2) ? 1 : 0",
+    ext "lean_get_current_time" "Lydite.io { Lydite.lean_time(::Time.now) }" [.io, .time],
     ext "lean_io_mono_ms_now" "::Process.clock_gettime(::Process::CLOCK_MONOTONIC, :millisecond)",
     ext "lean_io_mono_nanos_now" "::Process.clock_gettime(::Process::CLOCK_MONOTONIC, :nanosecond)" ]
 

@@ -6,7 +6,7 @@ open Lean
 namespace Lydite
 
 inductive PubType where
-  | nat | int | bool | string | char | unit | float | float32 | rat
+  | nat | int | bool | string | char | unit | float | float32 | rat | date | time
   -- Not the String with its offsets: Ruby has no view type, so a Slice crosses as the text it covers.
   | slice
   | uint (lean : String) (bits : Nat)
@@ -53,6 +53,8 @@ def PubType.rbs (t : PubType) (tail := false) : String :=
   | .float | .float32 => "Float"
   -- Not a bare `Rational`: a structure of the module may have that name.
   | .rat => "::Rational"
+  | .date => "::Date"
+  | .time => "::Time"
   | .struct r => r
   | .generic _ _ rbs .. => rbs
   | .param n => n
@@ -415,7 +417,7 @@ def rubyLiteral (pt : PubType) (e : Expr) : MetaM (Option String) := do
       let .str _ short := c | return none
       unless ci.numFields == 0 do return none
       return some (if isStructure (← getEnv) ci.induct then s!"{r}.new" else s!"{r}::{short.capitalize}.new")
-    | .float | .float32 | .bytes | .slice | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none) fun _ => return none
+    | .float | .float32 | .date | .time | .bytes | .slice | .map .. | .prod .. | .subtype .. | .generic .. | .param _ | .vector .. | .set .. => return none) fun _ => return none
 
 -- Not `mkConst d` alone: a parameterized structure's default takes the type parameters first.
 def fieldDefault (pt : PubType) (d : Name) : MetaM (Option String) := do
@@ -455,6 +457,9 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
   | .string, v | .char, v | .slice, v =>
     if decoded then s!"-{v}" else s!"-({v}.encoding == ::Encoding::UTF_8 ? Lydite.bare({v}) : {v}.encode(::Encoding::UTF_8))"
   | .bytes, v => s!"{v}.b.freeze"
+  -- Not the caller's object: a Data rebuilt from Lean's result would differ from it in calendar, zone and precision.
+  | .date, v => if decoded then s!"{v}.freeze" else s!"Lydite.gregorian({v}).freeze"
+  | .time, v => if decoded then s!"{v}.freeze" else s!"Lydite.utc({v}).freeze"
   | .list e, v | .array e, v | .vector e _, v =>
     let x := e.frozen "e" none decoded
     (if x == "e" then s!"::Array.new({v})" else s!"{v}.map \{ |e| {x} }") ++ ".freeze"
@@ -613,6 +618,8 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
   | .const ``Bool [] => return some .bool
   | .const ``Float [] => return some .float
   | .const ``Rat [] => return some .rat
+  | .const ``Std.Time.PlainDate [] => return some .date
+  | .const ``Std.Time.Timestamp [] => return some .time
   | .const ``Float32 [] => return some .float32
   -- Not a bound that depends on an argument: the entry check needs a number known at compile time.
   | .app (.const ``Fin _) n => return (← try (natValue? n).run' catch _ => pure none).map .fin
@@ -1285,6 +1292,8 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
   -- Not `v.b`: a String may define its own.
   | .bytes, v => s!"\"#\{{v}}\".force_encoding(::Encoding::BINARY)"
   | .rat, v => newCtor "0" [s!"{v}.numerator", s!"{v}.denominator"]
+  | .date, v => s!"Lydite.lean_date({v})"
+  | .time, v => s!"Lydite.lean_time({v})"
   | .slice, v => s!"Lydite.text({v}).then \{ |s| {newCtor "0" ["s", "0", "s.bytesize"]} }"
   -- Not the Integer itself: generated code holds a signed value as its two's complement bits.
   | .sint _ b, v => s!"({v} & (2**{b} - 1))"
@@ -1344,6 +1353,9 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .float32 => fail s!"{v}.is_a?(::Float)" "a Float (Float32)"
   -- Not an Integer too: `1` and `1r` are different Hash keys, and a field would keep what it was given.
   | .rat => fail s!"{v}.is_a?(::Rational)" "a Rational (Rat)"
+  -- Not a DateTime or `date + 0.5`, though both are Dates: Lean would lose the time of day.
+  | .date => fail s!"{v}.is_a?(::Date) && !{v}.is_a?(::DateTime) && {v}.day_fraction == 0" "a Date without a time of day (PlainDate)"
+  | .time => fail s!"{v}.is_a?(::Time)" "a Time (Timestamp)"
   -- Not only binary Strings: a ByteArray is the bytes of whatever String is given.
   | .bytes => fail s!"{v}.is_a?(::String)" "a String (ByteArray)"
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
@@ -1391,6 +1403,8 @@ def PubType.ofLean (t : PubType) (v : String) (tail := false) : String :=
   | .string, v | .bytes, v => s!"{v}.dup"
   | .slice, v => s!"Lydite.slice_text({v})"
   | .rat, v => s!"{v}.then \{ |q| ::Kernel.Rational(q.f0, q.f1) }"
+  | .date, v => s!"Lydite.ruby_date({v})"
+  | .time, v => s!"Lydite.ruby_time({v})"
   | .sint _ b, v => s!"(({v} ^ 2**{b - 1}) - 2**{b - 1})"
   | .char, v => s!"[{v}].pack(\"U\")"
   | .bool, v => s!"{v} == 1"
@@ -1432,6 +1446,8 @@ def PubType.helpers : PubType → List Helper
   | .slice => [.ctor, .sliceText, .text, .bare]
   | .char => [.bare]
   | .rat => [.ctor]
+  | .date => [.date]
+  | .time => [.time]
   | _ => []
 
 def PubType.hasText : PubType → Bool

@@ -3,6 +3,7 @@ import Fixture.Shared
 import Std.Data.HashMap
 import Std.Data.HashSet
 import Std.Data.TreeMap
+import Std.Time
 import Lean.Data.Json
 
 structure Receipt where
@@ -2234,6 +2235,40 @@ structure Item where
 def Item.total (i : Item) : Rat := i.price * (1 + i.rate)
 
 end Ratios
+
+namespace Dates
+open Std.Time
+
+structure Plan where
+  name : String
+  startedOn : PlainDate
+  canceledOn : Option PlainDate := none
+
+def Plan.renew (p : Plan) (months : Int) : Plan := { p with startedOn := p.startedOn.addMonthsClip (.ofInt months) }
+def Plan.same (p : Plan) : Plan := p
+def shift (d : PlainDate) (days : Int) : PlainDate := d.addDays (.ofInt days)
+def between (a b : PlainDate) : Int := (b.toEpochDay - a.toEpochDay).toInt
+def facts (d : PlainDate) : String × Int × Int × Int := (toString d, d.weekday.toOrdinal.val, d.dayOfYear.val, d.toEpochDay.val)
+def onDay (n : Int) : String × Int × Int × Int := facts (.ofEpochDay (.ofInt n))
+def parse (s : String) : Except String PlainDate := PlainDate.fromSQLDateString s
+def latest (ds : List PlainDate) : Option PlainDate :=
+  ds.foldl (fun m d => if m.any (compare · d |>.isGE) then m else some d) none
+def tally (ds : Array PlainDate) : Std.TreeMap PlainDate Nat := ds.foldl (fun m d => m.alter d fun c => some (c.getD 0 + 1)) {}
+def weekday (d : { d : PlainDate // d.weekday ≠ .sunday }) : PlainDate := d.1
+
+structure Session where
+  user : Nat
+  seenAt : Timestamp
+
+def Session.expired (s : Session) (now : Timestamp) (ttl : Nat) : Bool := s.seenAt.addSeconds (.ofNat ttl) < now
+def Session.touch (s : Session) (now : Timestamp) : Session := { s with seenAt := now }
+def nanos (t : Timestamp) : Int := t.toNanosecondsSinceUnixEpoch.val
+def ofNanos (n : Int) : Timestamp := .ofNanosecondsSinceUnixEpoch (.ofInt n)
+def clock (n : Int) : String × Int × String := (toString (ofNanos n), nanos (ofNanos n), repr (ofNanos n) |>.pretty)
+def now : IO Timestamp := Timestamp.now
+def day (t : Timestamp) : PlainDate := .ofEpochDay t.toDaysSinceUnixEpoch
+
+end Dates
 
 namespace Coverage
 

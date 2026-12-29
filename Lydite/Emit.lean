@@ -696,6 +696,10 @@ def emitModule (mod : Name) (roots : Array Name) (decls : Array Decl) (api : Api
   -- Not `module A::B` alone: Ruby raises NameError unless `A` is already defined.
   let path ← rubyModuleName mod
   let parts := path.splitOn "::"
+  if api.helpers.contains .date then
+    if let some p := parts.head?.filter ["Date", "DateTime"].contains then
+      throw s!"module `{mod}`: `{p}` is the Ruby class that `PlainDate` becomes; rename the module"
+    out := out ++ "require \"date\"\n\n"
   for k in [1:parts.length] do
     out := out ++ s!"module {"::".intercalate (parts.take k)}; end\n"
   out := out ++ s!"module {path}\n  extend self\n\n"

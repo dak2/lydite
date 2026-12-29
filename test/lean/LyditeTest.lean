@@ -28,6 +28,13 @@ def defaultsOf (ds : Array (Option String)) : Array (Option String) :=
 #guard defaultsOf #[some "1", none] == #[none, none]
 #guard defaultsOf #[] == #[]
 
+def dated (mod : Name) : Except String String :=
+  emitModule mod #[] #[] { mod, fns := #[{ decl := .str mod "f", name := "f", params := #[], result := .date }] }
+
+#guard dated `Date matches .error _
+#guard dated `Date.Utils matches .error _
+#guard dated `Shop.Date matches .ok _
+
 section JoinPoints
 open IR
 
