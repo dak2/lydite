@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | bucket | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | splitSlices | reverseOnto | nameEq | quote | pretty
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | snapshot | text | heldText | bare | date | time
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | tables | snapshot | text | heldText | bare | date | time
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -31,7 +31,7 @@ def formatTag (f : Format) : String := toString f.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .bucket, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .splitSlices, .reverseOnto, .nameEq, .quote, .pretty,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .snapshot, .text, .heldText, .bare, .date, .time]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .tables, .snapshot, .text, .heldText, .bare, .date, .time]
 
 def deps : Helper → List Helper
   | .listOf | .rc | .date | .time => [.ctor]
@@ -53,8 +53,9 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash | .bucket
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .quote | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .snapshot | .text | .bare => []
-  | .recallTable => [.recall]
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .quote | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .tables | .text | .bare => []
+  | .recallTable => [.recall, .tables]
+  | .snapshot => [.tables]
   | .heldText => [.text]
 
 private def ctorClass (name : String) (n : Nat) (extra : Bool) : String :=
@@ -433,12 +434,13 @@ def code : Helper → String
     private_constant :MEMO, :SAME
 "
   | .snapshot => "    # Not the caller's object: an `each` of its own may yield other entries once the checks are done.
-    def snapshot(table, type) = type === table && !plain?(table, type) ? copy(table, yield) : table
+    def snapshot(table, type) = type === table && !plain?(table, type) ? copy(table, yield, own: true) : table
 
     # Not `dup`: `each` may reuse one String, at any depth, for all of its entries.
     # Not a value of another type than `shape`: its `each` must not run before the checks refuse it.
+    # Not a nested table's own `each` (`own`): the checks read one in a plain table directly.
     # Not a table by `eql?`: keys equal in Ruby (`0.0` and `-0.0`) may differ in Lean.
-    def copy(v, shape)
+    def copy(v, shape, own: false)
       return ::String.new(v) if ::String === v
 
       type, first, second = shape
@@ -448,15 +450,16 @@ def code : Helper → String
         ::Array.new(v).map.with_index(1) { |e, i| copy(e, shape.size == 2 ? first : shape[i]) }
       elsif type == ::Hash
         out = {}.compare_by_identity
-        v.each do |k, e|
+        add = proc do |k, e|
           raise ::ArgumentError, \"Hash yields #{k.inspect} twice\" if out.key?(k = copy(k, first))
 
           out[k] = copy(e, second)
         end
+        own ? v.each(&add) : pairs(contents(v), &add)
         out
       else
         out = ::Set.new.compare_by_identity
-        v.each { |e| out.add?(copy(e, first)) || raise(::ArgumentError, \"Set yields #{e.inspect} twice\") }
+        (own ? v : contents(v)).each { |e| out.add?(copy(e, first)) || raise(::ArgumentError, \"Set yields #{e.inspect} twice\") }
         out
       end
     end
@@ -466,6 +469,24 @@ def code : Helper → String
     INSTANCE_OF = ::Kernel.instance_method(:instance_of?)
     SINGLETON_METHODS = ::Kernel.instance_method(:singleton_methods)
     private_constant :INSTANCE_OF, :SINGLETON_METHODS
+"
+  | .tables => "    # Not `table.each` or `table.map`: a Hash or Set may define its own, and the conversion would see other entries than the check.
+    # Not `keys` and `values`: another thread may change the Hash between the two.
+    def contents(table) = (::Hash === table ? FLATTEN : TO_A).bind_call(table)
+    FLATTEN = ::Hash.instance_method(:flatten)
+    TO_A = ::Set.instance_method(:to_a)
+    private_constant :FLATTEN, :TO_A
+
+    # Not `each_slice`: it takes twice as long.
+    def pairs(parts)
+      out = ::Array.new(parts.size / 2)
+      i = 0
+      while i < out.size
+        out[i] = yield(parts[2 * i], parts[2 * i + 1])
+        i += 1
+      end
+      out
+    end
 "
   | .recallTable => "    # Not the Hash itself: the caller may change it, or a String in it, after the call.
     # Not `==`: `1 == 1.0`, and it ignores the order, which Lean code can see.
@@ -584,9 +605,6 @@ def code : Helper → String
       true
     end
 
-    # Not `keys` and `values`: another thread may change the Hash between the two.
-    def contents(table) = ::Hash === table ? table.flatten : table.to_a
-
     # Not from the converted table: it holds the values out of order.
     # Not by position alone: one added or removed entry shifts all that follow.
     # Not an index from the start: most calls keep the keys in order, and it costs a Hash of all keys.
@@ -620,17 +638,6 @@ def code : Helper → String
       while i < parts.size
         out[parts[i]] = i
         i += 2
-      end
-      out
-    end
-
-    # Not `each_slice`: it takes twice as long.
-    def pairs(parts)
-      out = ::Array.new(parts.size / 2)
-      i = 0
-      while i < out.size
-        out[i] = yield(parts[2 * i], parts[2 * i + 1])
-        i += 1
       end
       out
     end
