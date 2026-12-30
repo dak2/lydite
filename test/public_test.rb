@@ -2140,6 +2140,46 @@ class PublicTest < Minitest::Test
     assert_instance_of Array, Fixture::Containers::Basket.new(owner: nil, items: sub.new([1]), tags: []).items
   end
 
+  # An Array that holds `items` but whose own methods show `shown`.
+  def disguised(items, shown)
+    items.dup.tap do |xs|
+      %i[each map reverse_each [] first at to_a to_ary dup then].each { |m| xs.define_singleton_method(m) { |*a, &b| shown.public_send(m, *a, &b) } }
+      xs.define_singleton_method(:size) { shown.size }
+    end
+  end
+
+  def test_an_array_with_methods_of_its_own_cannot_hide_a_bad_element
+    bad = disguised([-7], [7])
+    {
+      "xs[0]" => -> { Fixture.proofs_at_idx(bad, 0) },
+      "g[0][0]" => -> { Fixture.arrays_bump_rows([bad]) },
+      "xss[0][0]" => -> { Fixture.lengths(disguised([[-7]], [[7]])) },
+      "v[1]" => -> { Fixture.vectors_sum(disguised([1, -2, 3], [1, 2, 3])) },
+      "p[0]" => -> { Fixture.tuples_swap(disguised([-1, "a"], [1, "a"])) },
+      "t[0][1]" => -> { Fixture.tuples_left_nested([disguised([1, -2], [1, 2]), 3]) },
+      "t[2]" => -> { Fixture.tuples_rotate(disguised([1, true, 2], [1, true, "a"])) },
+      "ps[0][1]" => -> { Fixture.tuples_total([disguised(["a", -1], ["a", 1])]) },
+      "items[0]" => -> { Fixture::Containers::Basket.new(owner: nil, items: bad, tags: []) },
+      "m[1][0]" => -> { Fixture.hashes_sorted({ 1 => disguised([2], ["a"]) }) },
+      "b.val[0]" => -> { Fixture.generics_box_items(Fixture::Generics::Box.new(disguised([2], ["a"]))) }
+    }.each { |label, call| assert_match "#{label} must be", assert_raises(ArgumentError, &call).message }
+    assert_raises(ArgumentError) { Fixture.vectors_sum(disguised([1, 2], [1, 2, 3])) }
+    assert_raises(ArgumentError) { Fixture.tuples_swap(disguised([1, "a", 2], [1, "a"])) }
+    first = ["a", 1]
+    second = ["b", 2]
+    second.define_singleton_method(:size) { first.replace(["a", -9]).size }
+    assert_equal 3, Fixture.tuples_total([first, second])
+  end
+
+  def test_an_array_with_methods_of_its_own_is_read_as_it_is
+    assert_equal 5, Fixture.proofs_at_idx(disguised([5], [7]), 0)
+    assert_equal 5, Fixture.sum_list(disguised([2, 3], [7]))
+    assert_equal ["a", 1], Fixture.tuples_swap(disguised([1, "a"], [2, "b"]))
+    assert_equal 1, Fixture.tuples_total(disguised([["a", 1]], [["a", 2]]))
+    basket = Fixture::Containers::Basket.new(owner: nil, items: [], tags: disguised(["a"], ["b"]))
+    assert_equal ["a"], basket.tags
+  end
+
   def test_a_refused_element_is_named_by_its_index
     error = assert_raises(ArgumentError) { Fixture.kept_first_of(7, [[1], [], [2, 3, "x"]]) }
     assert_match 'xs[2][2] must be a non-negative Integer (Nat), got "x"', error.message
