@@ -519,6 +519,147 @@ class CompileTest < Minitest::Test
     end
   end
 
+  UNPROVED = <<~LEAN
+    import Std.Data.TreeMap
+    import Std.Tactic.BVDecide
+    import Lean
+    namespace Holes
+    structure Range where
+      lo : Nat
+      hi : Nat
+      ok : lo ≤ hi
+    axiom le : ∀ a b : Nat, a ≤ b
+    def shrink (r : Range) (n : Nat) : Range := { lo := r.lo, hi := r.hi - n, ok := sorry }
+    def twice (r : Range) (n : Nat) : Range := shrink (shrink r n) n
+    def make (lo hi : Nat) : Range := ⟨lo, hi, le lo hi⟩
+    def Even (n : Nat) : Prop := n % 2 = 0
+    instance (n : Nat) : Decidable (Even n) := if n % 2 = 0 then isTrue sorry else isFalse sorry
+    def half (n : Nat) (_ : Even n) : Nat := n / 2
+    def width (r : Range) : Nat := r.hi - r.lo
+    def grow (r : Range) (n : Nat) : Range := ⟨r.lo, r.hi + n, by have := r.ok; omega⟩
+    def seven : Range := ⟨3, 7, by native_decide⟩
+    abbrev EvenNat := { n : Nat // Even n }
+    def zero : EvenNat := ⟨0, by unfold Even; rfl⟩
+    def next (n : EvenNat) : Nat := n.val + 1
+    def next2 (n : List EvenNat) : Nat := n.length
+    structure Pair where
+      n : Nat
+      ok : Even n
+    inductive Tree where
+      | leaf (p : Pair)
+      | node (l r : Tree)
+    def first (p : Pair) : Nat := p.n
+    def size : Tree → Nat
+      | .leaf _ => 1
+      | .node l r => size l + size r
+    axiom _native.one : 1 ≤ 0
+    def bad : Range := ⟨1, 0, _native.one⟩
+    axiom _native.native_decide.ax_1 : false = true
+    def forged : Fin 1 := ⟨7, nomatch _native.native_decide.ax_1⟩
+    partial def loop (n : Nat) : Bool := loop (n + 1)
+    axiom _native.check : loop 0 = true
+    def endless : Fin 1 := if h : loop 0 = true then 0 else absurd _native.check h
+    theorem three : 3 < 7 := by native_decide
+    def four : Fin 7 := ⟨3, three⟩
+    theorem lt {p : Prop} (n : Nat) (_ : p) : n < n + 1 := by omega
+    def heavy (n k : Nat) : Bool := (List.range n).all fun i => (List.range k).length == k || i == 0
+    def slow : Fin 502 := ⟨501, lt 501 (by native_decide : heavy 300000 501 = true)⟩
+    def after : Fin 503 := ⟨502, lt 502 (by native_decide : heavy 9 9 = true)⟩
+    def masked : { x : BitVec 8 // x &&& x = x } := ⟨3, by bv_decide⟩
+    instance : Inhabited Range := ⟨⟨0, 0, Nat.le_refl 0⟩⟩
+    partial def search (n : Nat) : Range := if n > 9 then ⟨5, 1, sorry⟩ else search (n + 1)
+    def found (n : Nat) : Range := search n
+    partial def halve (n : Nat) : Nat := if n = 0 then 0 else halve (n / 2)
+    initialize limits : Range ← pure ⟨5, 1, sorry⟩
+    def limit (n : Nat) : Nat := limits.hi + n
+    def cyc (a b : Nat) : Ordering := compare ((a + 3 - b % 3) % 3) 1
+    instance : Std.TransCmp cyc := sorry
+    instance : Std.LawfulEqCmp cyc := sorry
+    def keys (m : Std.TreeMap Nat Nat cyc) : List Nat := m.keys
+    def sorted (m : Std.TreeMap Nat Nat) : List Nat := m.keys
+    run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl (.axiomDecl
+      { name := `Holes.fake._native.bv_decide.ax_1, levelParams := [], type := Lean.mkApp3 (.const ``Eq [1]) (.const ``Bool [])
+          (.const ``Bool.false []) (.const ``Bool.true []), isUnsafe := false })
+    def made : Fin 1 := ⟨8, nomatch fake._native.bv_decide.ax_1⟩
+    end Holes
+  LEAN
+
+  def test_a_declared_unsafe_rec_counts_as_the_code_of_its_function
+    Dir.mktmpdir do |dir|
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "lakefile.toml"), "name = \"rec\"\n\n[[lean_lib]]\nname = \"Rec\"\n")
+      File.write(File.join(dir, "Rec.lean"), <<~LEAN)
+        def Rec.plain (n : Nat) : Nat := n
+        def Rec.plain._unsafe_rec (n : Nat) : Nat := (⟨n + 1, sorry⟩ : { x : Nat // x = n }).val
+      LEAN
+      _, err, = Open3.capture3(LYDITE, "compile", "Rec", "--check", chdir: dir)
+      assert_equal "lydite: warning: `Rec.plain` depends on `sorry` (`lake build Rec` shows where)\n", err
+    end
+  end
+
+  def test_checking_a_proof_again_stops_at_the_time_limit
+    Dir.mktmpdir do |dir|
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "lakefile.toml"), "name = \"endless\"\n\n[[lean_lib]]\nname = \"Endless\"\n")
+      File.write(File.join(dir, "Endless.lean"), <<~LEAN)
+        import Lean
+        namespace Endless
+        partial def loop (n : Nat) : Bool := loop (n + 1)
+        run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl (.axiomDecl
+          { name := `Endless.p._native.bv_decide.ax_1, levelParams := [], isUnsafe := false,
+            type := Lean.mkApp3 (.const ``Eq [1]) (.const ``Bool []) (.app (.const ``loop []) (Lean.mkNatLit 0)) (.const ``Bool.true []) })
+        theorem lt {p : Prop} (n : Nat) (_ : p) : n < n + 1 := by omega
+        def one : Fin 2 := ⟨1, lt 1 p._native.bv_decide.ax_1⟩
+        def two : Fin 3 := ⟨2, lt 2 (by native_decide : 1 + 1 = 2)⟩
+        end Endless
+      LEAN
+      run = ->(*args) { Timeout.timeout(60) { Open3.capture3(LYDITE, "compile", "Endless", "--proof-timeout", *args, chdir: dir) } }
+      out, err, status = run.("1", "--check")
+      assert_equal [0, "Endless compiles: 3 public methods\n"], [status.exitstatus, out]
+      assert_equal "lydite: warning: `Endless.one` depends on the axiom `Endless.p._native.bv_decide.ax_1` " \
+                   "(checking it ran out of time; see --proof-timeout)\n", err
+      out, = run.("1", "--json", "--strict")
+      assert_equal [%w[Endless.p._native.bv_decide.ax_1]], JSON.parse(out)["unproved"].map { _1["timed_out"] }
+      [%w[x], %w[-1], %w[1 --proof-timeout 2], []].each do |args|
+        _, err, status = run.(*args)
+        assert_equal 2, status.exitstatus, "#{args}: #{err}"
+      end
+    end
+  end
+
+  def test_methods_that_depend_on_sorry_or_an_axiom_are_reported
+    Dir.mktmpdir do |dir|
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "lakefile.toml"), "name = \"holes\"\n\n[[lean_lib]]\nname = \"Holes\"\n")
+      File.write(File.join(dir, "Holes.lean"), UNPROVED)
+      run = ->(*args) { Open3.capture3(LYDITE, "compile", "Holes", *args, chdir: dir) }
+      hole = "depends on `sorry` (`lake build Holes` shows where)"
+      reasons = { "shrink" => hole, "twice" => hole, "make" => "depends on the axiom `Holes.le`", "half" => hole,
+                  "next" => hole, "next2" => hole, "first" => hole, "size" => hole, "bad" => "depends on the axiom `Holes._native.one`",
+                  "forged" => "depends on the axiom `Holes._native.native_decide.ax_1`", "endless" => "depends on the axiom `Holes._native.check`", "search" => hole, "found" => hole, "limits" => hole, "limit" => hole,
+                  "made" => "depends on the axiom `Holes.fake._native.bv_decide.ax_1`" }
+      lines = ->(kind) { reasons.map { |name, why| "lydite: #{kind}: `Holes.#{name}` #{why}\n" }.join }
+
+      _, err, status = run.("--strict")
+      assert_equal [1, lines.("error")], [status.exitstatus, err]
+      refute_path_exists File.join(dir, "lydite_out")
+      out, _, status = run.("--strict", "--json")
+      report = JSON.parse(out)
+      assert_equal [1, false, "16 definitions depend on `sorry` or an axiom (--strict)"], [status.exitstatus, *report.values_at("ok", "error")]
+      assert_equal reasons.keys, report["unproved"].map { _1["decl"].delete_prefix("Holes.") }
+      assert_equal [%w[sorryAx], %w[Holes.le]], report["unproved"].values_at(0, 2).map { _1["axioms"] }
+      assert_equal({ "module" => "Holes", "line" => 10, "column" => 4 }, report["unproved"][0]["source"])
+
+      _, err, status = run.()
+      assert_equal [0, lines.("warning")], [status.exitstatus, err]
+      _, err, status = run.("Holes.width", "Holes.grow", "Holes.seven", "Holes.zero", "Holes.halve", "Holes.four", "Holes.masked", "Holes.slow", "Holes.after", "Holes.keys", "Holes.sorted", "--strict")
+      assert_equal [0, ""], [status.exitstatus, err]
+      rb = File.read(File.join(dir, "lydite_out/holes.rb"))
+      updates = %w[keys sorted].map { |m| rb[/^  def #{m}\(m\)$.*?^  end$/m].include?("update:") }
+      assert_equal [false, true], updates, "a remembered map is updated only under proved laws"
+    end
+  end
+
   def test_json_report_names_each_skipped_definition_with_a_kind
     Dir.mktmpdir do |dir|
       out, err, status = Open3.capture3(LYDITE, "compile", "Fixture.Whole", "--json", "-o", dir, chdir: FIXTURE_DIR)

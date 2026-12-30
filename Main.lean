@@ -2,7 +2,7 @@ import Lydite
 
 open Lean
 
-def usage := "usage: lydite compile <Module> [<decl>... | --with <Module>...] [-o DIR] [--strict] [--json] [--check | --verify]\n       lydite --version"
+def usage := "usage: lydite compile <Module> [<decl>... | --with <Module>...] [-o DIR] [--proof-timeout SECONDS] [--strict] [--json] [--check | --verify]\n       lydite --version"
 
 def lake (args : Array String) : IO String := do
   let cmd := s!"lake {" ".intercalate args.toList}"
@@ -28,10 +28,17 @@ def initProjectSearchPath (mods : Array Name) : IO System.FilePath := do
   initSearchPath sysroot (System.SearchPath.parse path)
   return sysroot
 
+def sourceJson (source : Option (Name × Position)) : List (String × Json) :=
+  (source.map fun (m, p) => [("source", Json.mkObj
+    [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD []
+
+def Lydite.Unproved.json (u : Lydite.Unproved) : Json :=
+  Json.mkObj <| [("decl", toJson u.decl.toString), ("axioms", toJson (u.axioms.map (·.toString)))] ++
+    (if u.timedOut.isEmpty then [] else [("timed_out", toJson (u.timedOut.map (·.toString)))]) ++ sourceJson u.source
+
 def Lydite.Skip.json (s : Lydite.Skip) : Json :=
   Json.mkObj <| [("decl", toJson s.decl.toString), ("kind", toJson s.kind.id), ("reason", toJson s.why)] ++
-    (s.source.map fun (m, p) => [("source", Json.mkObj
-      [("module", toJson m.toString), ("line", toJson p.line), ("column", toJson p.column)])]).getD [] ++
+    sourceJson s.source ++
     (if s.suggestions.isEmpty then [] else [("suggestions", toJson (s.suggestions.map (·.toString)))])
 
 -- Not the RBS file alone: an agent writing a caller gets each method's call shape without parsing it.
@@ -52,12 +59,14 @@ def Lydite.PubFn.json (f : Lydite.PubFn) (mod : Name) : Json :=
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
-    (methods : Array (Name × Json)) (skipped : Array Lydite.Skip) (error : Option String := none) (stale : List System.FilePath := []) : IO Unit :=
+    (methods : Array (Name × Json)) (skipped : Array Lydite.Skip) (error : Option String := none) (stale : List System.FilePath := [])
+    (unproved : Array Lydite.Unproved := #[]) : IO Unit :=
   out.putStrLn <| Json.compress <| Json.mkObj <|
     [("ok", toJson ok), ("module", toJson mod), ("files", toJson (files.map (·.toString))),
      ("methods", toJson methods.size),
      ("exports", Json.arr (methods.map (·.2))),
-     ("skipped", Json.arr (skipped.map (·.json)))] ++
+     ("skipped", Json.arr (skipped.map (·.json))),
+     ("unproved", Json.arr (unproved.map (·.json)))] ++
     (if stale.isEmpty then [] else [("stale", toJson (stale.map (·.toString)))]) ++
     (error.map fun e => [("error", Json.str e)]).getD []
 
@@ -127,10 +136,11 @@ def outdated (files : List (System.FilePath × String)) : IO (List System.FilePa
 -- them, so `with` modules join `mod`'s file and namespace (`Shipping.quote` → `Billing.shipping_quote`).
 unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) (strict := false)
     (json : Option IO.FS.Stream := none) (check := false) (verify := false)
-    (with_ : Array Name := #[]) : IO UInt32 := do
+    (with_ : Array Name := #[]) (proofTimeout : Option Nat := none) : IO UInt32 := do
   let mods := with_.foldl (fun ms m => if ms.contains m then ms else ms.push m) #[mod]
-  let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[]) : IO UInt32 := do
-    if let some out := json then report out mod.toString false written methods skipped msg else IO.eprintln s!"lydite: {msg}"
+  let fatal (msg : String) (written : List System.FilePath := []) (methods := #[]) (skipped := #[])
+      (unproved := #[]) : IO UInt32 := do
+    if let some out := json then report out mod.toString false written methods skipped msg (unproved := unproved) else IO.eprintln s!"lydite: {msg}"
     return 1
   let sysroot ← try initProjectSearchPath mods catch e => return ← fatal (toString e)
   enableInitializersExecution
@@ -138,7 +148,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     catch e => return ← fatal s!"cannot load `{", ".intercalate (mods.map toString).toList}`: {e}"
   let rel := "/".intercalate (mod.components.map (·.toString.decapitalize))
   let file := outDir / (rel ++ ".rb")
-  let ctx : Core.Context := { fileName := "", fileMap := default }
+  let options := (proofTimeout.map (Lydite.lydite.proofTimeout.set {} ·)).getD {}
+  let ctx : Core.Context := { fileName := "", fileMap := default, options }
   -- Not failing on what cannot be compiled: with no names given, such a definition is left out.
   let whole := roots.isEmpty
   let mut roots := roots
@@ -194,37 +205,42 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     return (src, Lydite.emitRbs api)
   let found := left ++ api.skipped
   let missing ← try (found.mapM Lydite.Skip.locate).toIO' ctx { env } catch _ => pure found
+  let unproved ← try (api.unproved.mapM Lydite.Unproved.locate).toIO' ctx { env } catch _ => pure api.unproved
   match result with
-  | .error e => fatal e [] methods missing
+  | .error e => fatal e [] methods missing unproved
   | .ok (src, rbs) =>
+    let lines := missing.map (fun s => s!"`{s.decl}` gets no public method: {s.why}") ++
+      unproved.map fun u => s!"`{u.decl}` {u.why mod}"
     -- Not writing a partial module: under `--strict` a caller relies on every definition being there.
-    if strict && !missing.isEmpty then
+    if strict && !lines.isEmpty then
       if let some out := json then
-        report out mod.toString false [] methods missing s!"{missing.size} definitions get no public method (--strict)"
+        let error := "; ".intercalate <|
+          (if missing.isEmpty then [] else [s!"{missing.size} definitions get no public method (--strict)"]) ++
+          (if unproved.isEmpty then [] else [s!"{unproved.size} definitions depend on `sorry` or an axiom (--strict)"])
+        report out mod.toString false [] methods missing error (unproved := unproved)
       else
-        for s in missing do
-          IO.eprintln s!"lydite: error: `{s.decl}` gets no public method: {s.why}"
+        for l in lines do IO.eprintln s!"lydite: error: {l}"
       return 1
-    let warn := missing.forM fun s => IO.eprintln s!"lydite: warning: `{s.decl}` gets no public method: {s.why}"
+    let warn := lines.forM fun l => IO.eprintln s!"lydite: warning: {l}"
     -- Not writing under `--check`: the run only says whether the module compiles and what it exports.
     if check then
-      if let some out := json then report out mod.toString true [] methods missing; return 0
+      if let some out := json then report out mod.toString true [] methods missing (unproved := unproved); return 0
       IO.println s!"{mod} compiles: {api.fns.size} public methods"
       warn
       return 0
     let sig := file.withExtension "rbs"
     if verify then
-      let stale ← try outdated [(file, src), (sig, rbs)] catch e => return ← fatal (toString e) [] methods missing
+      let stale ← try outdated [(file, src), (sig, rbs)] catch e => return ← fatal (toString e) [] methods missing unproved
       let error := if stale.isEmpty then none
         else some s!"out of date: {", ".intercalate (stale.map toString)}; compile again without --verify"
-      if let some out := json then report out mod.toString stale.isEmpty [] methods missing error stale
+      if let some out := json then report out mod.toString stale.isEmpty [] methods missing error stale unproved
       else if let some e := error then IO.eprintln s!"lydite: {e}"
       else IO.println s!"{file} and {sig} are up to date"
       if json.isNone then warn
       return if stale.isEmpty then 0 else 1
     -- Not writing in place: a failure on the second file would leave new Ruby beside stale signatures.
-    if let some e ← publish [(file, src), (sig, rbs)] then return ← fatal e [] methods missing
-    if let some out := json then report out mod.toString true [file, sig] methods missing; return 0
+    if let some e ← publish [(file, src), (sig, rbs)] then return ← fatal e [] methods missing unproved
+    if let some out := json then report out mod.toString true [file, sig] methods missing (unproved := unproved); return 0
     IO.println s!"wrote {file} and {sig}"
     if whole then IO.println s!"{api.fns.size} public methods"
     warn
@@ -238,32 +254,35 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
   let flags := ["--strict", "--json", "--check", "--verify"]
   -- Not dropping the flags first: `--with --strict Shipping` would take `Shipping` as its module,
   -- and `-o --stict` would write into a directory named after the typo.
-  let rec parse : List String → Option (List String × Option String × List String)
-    | "--with" :: m :: rest => if m.startsWith "-" then none else (parse rest).map fun (ws, o, as) => (m :: ws, o, as)
-    | "-o" :: d :: rest => if d.startsWith "-" then none else (parse rest).bind fun (ws, o, as) =>
-        if o.isSome then none else some (ws, some d, as)
-    | ["--with"] | ["-o"] => none
+  let rec parse : List String → Option (List String × Option String × Option Nat × List String)
+    | "--with" :: m :: rest => if m.startsWith "-" then none else (parse rest).map fun (ws, o, t, as) => (m :: ws, o, t, as)
+    | "-o" :: d :: rest => if d.startsWith "-" then none else (parse rest).bind fun (ws, o, t, as) =>
+        if o.isSome then none else some (ws, some d, t, as)
+    | "--proof-timeout" :: s :: rest => do
+      let (ws, o, t, as) ← parse rest
+      if t.isSome then none else return (ws, o, some (← s.toNat?), as)
+    | ["--with"] | ["-o"] | ["--proof-timeout"] => none
     | a :: rest => if flags.contains a then parse rest
       -- Not reading an unknown flag as a definition name: `--stict` would fail with a confusing "no IR".
       else if a.startsWith "-" then none
-      else (parse rest).map fun (ws, o, as) => (ws, o, a :: as)
-    | [] => some ([], none, [])
+      else (parse rest).map fun (ws, o, t, as) => (ws, o, t, a :: as)
+    | [] => some ([], none, none, [])
   let bad (mod : String) : IO UInt32 := do
     if json then report (← IO.getStdout) mod false [] #[] #[] usage else IO.eprintln usage
     return 2
   -- Not the first non-flag word: it may be the value of `-o` or `--with`.
   let rec positional : List String → String
-    | "--with" :: v :: rest | "-o" :: v :: rest => positional (if v.startsWith "-" then v :: rest else rest)
+    | "--with" :: v :: rest | "-o" :: v :: rest | "--proof-timeout" :: v :: rest => positional (if v.startsWith "-" then v :: rest else rest)
     | a :: rest => if a.startsWith "-" then positional rest else a
     | [] => ""
-  let some (with_, outDir, mod :: roots) := parse argv | bad (positional argv)
+  let some (with_, outDir, proofTimeout, mod :: roots) := parse argv | bad (positional argv)
   let outDir : System.FilePath := outDir.getD "lydite_out"
   -- Not names with `--with`: which module each name's method would come from is left for later.
   if !with_.isEmpty && !roots.isEmpty then return ← bad mod
   -- Not letting one win: `--check` ignores the files that `--verify` is about.
   if check && verify then return ← bad mod
   let run json := compile mod.toName (roots.toArray.map String.toName) outDir strict json check verify
-    (with_.toArray.map String.toName)
+    (with_.toArray.map String.toName) proofTimeout
   unless json do return ← run none
   if let some path := reportTo then
     return ← run (some (IO.FS.Stream.ofHandle (← IO.FS.Handle.mk path .write)))
@@ -288,10 +307,14 @@ unsafe def compileCmd (argv : List String) (reportTo : Option String) : IO UInt3
     report out mod false [] #[] #[] s!"cannot run the compiler: {e}"
     return 1
 
+-- Not returning the code: Lean would first wait for the thread of a proof that ran out of time.
+unsafe def compileAndExit (argv : List String) (reportTo : Option String) : IO UInt32 := do
+  IO.Process.exit (← compileCmd argv reportTo).toUInt8
+
 unsafe def main : List String → IO UInt32
-  | "compile" :: argv => compileCmd argv none
+  | "compile" :: argv => compileAndExit argv none
   -- Not an environment variable: a nested `lydite` started by an `initialize` would inherit it.
-  | "--report-to" :: path :: "compile" :: argv => compileCmd argv (some path)
+  | "--report-to" :: path :: "compile" :: argv => compileAndExit argv (some path)
   | ["--version"] => do
     -- Not the version alone: a project on another Lean cannot be compiled, so say which one this is.
     IO.println s!"lydite {Lydite.version} (Lean {Lean.versionString})"
