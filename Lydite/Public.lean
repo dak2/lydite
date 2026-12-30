@@ -521,9 +521,13 @@ def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decod
     (if x == "e" then s!"::Array.new({v})" else s!"{if decoded then v else s!"[*{v}]"}.map \{ |{arg}| {x} }") ++ ".freeze"
   -- Not a plain `to_h`: an identity Hash would lose the keys it holds twice.
   -- Not `{v}` again inside the block: a field named like the block variable would be compared with itself.
-  | .map k e .., v => s!"{v}.then \{ |m| m.to_h \{ |k, e| [{k.frozen "k" none decoded}, {e.frozen "e" none decoded}] }.tap \{ |c| " ++
-    "raise ::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
-  | .set e .., v => s!"{v}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e" none decoded} }.tap \{ |c| " ++
+  | .map k e .., v =>
+    let entry := s!"\{ |k, e| [{k.frozen "k" none decoded}, {e.frozen "e" none decoded}] }"
+    let (from_, copy, size) := if decoded then (v, s!"m.to_h {entry}", "c.size") else
+      (s!"Lydite.contents({v})", s!"Lydite.pairs(m) {entry}.to_h", "c.size * 2")
+    s!"{from_}.then \{ |m| {copy}.tap \{ |c| " ++
+      s!"raise ::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\" if {size} != m.size } }.freeze"
+  | .set e .., v => s!"{if decoded then v else s!"Lydite.contents({v})"}.then \{ |m| ::Set.new(m) \{ |e| {e.frozen "e" none decoded} }.tap \{ |c| " ++
     "raise ::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\" if c.size != m.size } }.freeze"
   | .option e, v => let x := e.frozen v none decoded; if x == v then v else s!"(nil.equal?({v}) ? nil : {x})"
   | .subtype b .., v => b.frozen v tail decoded
@@ -1348,9 +1352,11 @@ def symbolList (syms : List String) : String := ", ".intercalate (syms.map (":" 
 inductive Source where
   | table | contents | converted
 
+def contentsOf (v : String) (source : Source) : String :=
+  if source matches .table then s!"Lydite.contents({v})" else v
+
 def mapPairs (k e v : String) (source : Source) : String :=
-  let pairs := if source matches .table then s!"{v}.map" else s!"Lydite.pairs({v})"
-  s!"{pairs} \{ |k, e| {newCtor "0" [k, if source matches .converted then "e" else e]} }"
+  s!"Lydite.pairs({contentsOf v source}) \{ |k, e| {newCtor "0" [k, if source matches .converted then "e" else e]} }"
 
 -- Not handing the caller's Array to Lean, nor Lean's to the caller: either side may change it in place.
 -- Not always copying the text of a Data (`held`): `new` left it frozen and plain, unless the Ruby variable `held` is false.
@@ -1389,7 +1395,7 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
   | .map k e f .., v =>
     s!"(Lydite.some({methodName f}({mapPairs (k.toLean "k" (held := held)) (e.toLean "e" (held := held)) v source})) || " ++
     "raise(::ArgumentError, \"Hash has keys that are distinct in Ruby but equal in Lean\"))"
-  | .set e f .., v => s!"(Lydite.some({methodName f}({v}.map \{ |e| {e.toLean "e" (held := held)} })) || " ++
+  | .set e f .., v => s!"(Lydite.some({methodName f}({contentsOf v source}.map \{ |e| {e.toLean "e" (held := held)} })) || " ++
     "raise(::ArgumentError, \"Set has elements that are distinct in Ruby but equal in Lean\"))"
   | .list e, v =>
     let (arg, tail) := e.elemParam
@@ -1401,8 +1407,9 @@ def PubType.toLean (t : PubType) (v : String) (tail : Option Nat := none) (sourc
     let c := newCtor "0" [a.toLean s!"t{k}" (held := held), rest]
     if tail.isSome then c else s!"[*{v}].then \{ |{t.tupleParam}| {c} }"
 
+-- Not `contents` again for an argument that is a `snapshot`: its `each` is Ruby's own and makes no copy.
 def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label := v) (depth := 0)
-    (orNil := false) (tail : Option Nat := none) : String :=
+    (orNil := false) (tail : Option Nat := none) (snapshot := false) : String :=
   let fail (cond what : String) :=
     let (cond, what) := if orNil then (s!"nil.equal?({v}) || ({cond})", what ++ " or nil") else (cond, what)
     s!"{ind}raise ::ArgumentError, \"{label} must be {what}, got #\{{v}.inspect}\" unless {cond}\n"
@@ -1413,6 +1420,7 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   -- Not a plain local for the index: a parameter or a field may have its name.
   let each (elem : String) :=
     s!"{ind}0.then do |{i}|\n{ind}  [*{v}].each do |{x}|\n{elem}{ind}    {i} += 1\n{ind}  end\n{ind}end\n"
+  let unlessNil := if orNil then s!" unless nil.equal?({v})" else ""
   match t with
   | .nat => fail s!"{v}.is_a?(::Integer) && {v} >= 0" "a non-negative Integer (Nat)"
   | .int => fail s!"{v}.is_a?(::Integer)" "an Integer (Int)"
@@ -1438,29 +1446,29 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
   | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
   | .generic r id .. =>
     fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}" ++
-      s!"{ind}check_{id}({v}, \"{label}\"){if orNil then s!" unless nil.equal?({v})" else ""}\n"
+      s!"{ind}check_{id}({v}, \"{label}\"){unlessNil}\n"
   | .param _ => ""
   -- Not the converted argument itself: the condition may take ownership of what it is given.
   | .subtype b c prop =>
-    b.check mod v ind label depth orNil ++
+    b.check mod v ind label depth orNil (snapshot := snapshot) ++
       s!"{ind}raise ::ArgumentError, \"{label} must satisfy {((rubyStr prop).drop 1).dropEnd 1}, got #\{{v}.inspect}\" unless {if orNil then s!"nil.equal?({v}) || " else ""}{methodName c}({b.toLean v}) == 1\n"
   | .enum l syms => fail s!"[{symbolList syms}].freeze.include?({v})" s!"one of {symbolList syms} ({l})"
-  | .option e => e.check mod v ind label depth true
+  | .option e => e.check mod v ind label depth true (snapshot := snapshot)
   | .list e => fail s!"::Array === {v}" "an Array (List)" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .array e => fail s!"::Array === {v}" "an Array" ++ each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .vector e n =>
     fail s!"::Array === {v} && [*{v}].size == {n}" s!"an Array of size {n} (Vector)" ++
       each (e.check mod x (ind ++ "    ") s!"{label}[#\{{i}}]" (depth + 1))
   | .set e .. =>
-    fail s!"{v}.is_a?(::Set)" "a Set" ++
-      s!"{ind}{v}{if orNil then "&" else ""}.each do |{x}|\n" ++
-      e.check mod x (ind ++ "  ") s!"{label} element" (depth + 1) ++ s!"{ind}end\n"
+    fail s!"::Set === {v}" "a Set" ++
+      s!"{ind}{if snapshot then v else s!"Lydite.contents({v})"}.each do |{x}|\n" ++
+      e.check mod x (ind ++ "  ") s!"{label} element" (depth + 1) ++ s!"{ind}end{unlessNil}\n"
   | .map k e .. =>
     let key := s!"k{depth}"
-    fail s!"{v}.is_a?(::Hash)" "a Hash" ++
-      s!"{ind}{v}{if orNil then "&" else ""}.each do |{key}, {x}|\n" ++
+    fail s!"::Hash === {v}" "a Hash" ++
+      s!"{ind}{if snapshot then s!"{v}.each" else s!"Lydite.pairs(Lydite.contents({v}))"} do |{key}, {x}|\n" ++
       k.check mod key (ind ++ "  ") s!"{label} key" (depth + 1) ++
-      e.check mod x (ind ++ "  ") s!"{label}[#\{{key}.inspect}]" (depth + 1) ++ s!"{ind}end\n"
+      e.check mod x (ind ++ "  ") s!"{label}[#\{{key}.inspect}]" (depth + 1) ++ s!"{ind}end{unlessNil}\n"
   | .prod a b =>
     let k := tail.getD 0
     let pad := if orNil then ind ++ "    " else ind ++ "  "
@@ -1518,8 +1526,8 @@ def PubType.helpers : PubType → List Helper
   | .option e => [.ctor, .some] ++ e.helpers
   | .list e => [.listOf, .arrayOf] ++ e.helpers
   | .array e | .vector e _ => e.helpers
-  | .map k e .. => .ctor :: .some :: k.helpers ++ e.helpers
-  | .set e .. => .some :: e.helpers
+  | .map k e .. => .ctor :: .some :: .tables :: k.helpers ++ e.helpers
+  | .set e .. => .some :: .tables :: e.helpers
   | .prod a b => .ctor :: a.helpers ++ b.helpers
   | .subtype b .. => b.helpers
   | .string => [.text, .heldText, .bare]
@@ -1767,6 +1775,13 @@ def PubVariant.ruby' (v : PubVariant) (mod : Name) : String :=
     s!"  private def encode_{id}(v)\n    case v\n{each "encode" "v"}" ++
     s!"    else raise ::ArgumentError, \"#\{v.inspect} is not a constructor of {v.ruby}\"\n    end\n  end\n"
 
+-- Not through a List or a structure: only an argument that is itself a table is read by its own `each`.
+def PubType.tableClass : PubType → Option String
+  | .map .. => some "::Hash"
+  | .set .. => some "::Set"
+  | .option e | .subtype e .. => e.tableClass
+  | _ => none
+
 def Api.helpers (a : Api) : List Helper :=
   let kept := a.kept (slices := false)
   let types := a.structs.flatMap (·.fields.map (·.ty)) ++
@@ -1778,16 +1793,14 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
     (if a.recalled.isEmpty then [] else [.recall]) ++
     (if a.fns.any (fun f => f.params.any (·.ty.table kept |>.isSome)) then [.recallTable] else []) ++
-    (if a.fns.any (fun f => f.params.any (·.ty.reprBase matches .map .. | .set ..)) then [.snapshot] else []) ++
+    (if a.fns.any (fun f => f.params.any (·.ty.tableClass.isSome)) then [.snapshot] else []) ++
     types.toList.flatMap (·.helpers)
 
 def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :=
   let name (t : PubType) := match t with | .struct r => if recalled.contains r then some r else none | _ => none
   let checks := String.join (f.params.map fun p =>
-    (match p.ty.reprBase with
-      | .map .. => s!"    {p.name} = Lydite.snapshot({p.name}, ::Hash) \{ {p.ty.shape} }\n"
-      | .set .. => s!"    {p.name} = Lydite.snapshot({p.name}, ::Set) \{ {p.ty.shape} }\n"
-      | _ => "") ++ p.ty.check mod p.name "    ").toList
+    (p.ty.tableClass.elim "" fun c => s!"    {p.name} = Lydite.snapshot({p.name}, {c}) \{ {p.ty.shape} }\n") ++
+      p.ty.check mod p.name "    " (snapshot := p.ty.tableClass.isSome)).toList
   -- Not a fixed name: a parameter may have it.
   let memo := (List.range (f.params.size + 1)).map ("memo" ++ "".pushn '_' ·) |>.find? (fun m => f.params.all (·.name != m)) |>.getD "memo"
   let table (t : PubType) := t.table kept |>.filter (recalled.contains ·.name)

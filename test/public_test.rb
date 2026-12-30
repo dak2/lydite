@@ -2180,6 +2180,46 @@ class PublicTest < Minitest::Test
     assert_equal ["a"], basket.tags
   end
 
+  def disguised_table(entries, shown)
+    entries.dup.tap do |t|
+      %i[each each_pair map to_h to_hash to_a flatten size dup then].each { |m| t.define_singleton_method(m) { |*a, &b| shown.public_send(m, *a, &b) } }
+    end
+  end
+
+  def test_a_hash_or_set_with_methods_of_its_own_cannot_hide_a_bad_entry
+    stock = disguised_table({ "a" => -5 }, { "a" => 5 })
+    filled = disguised_table(Set[-5], Set[5])
+    names = disguised_table({ -1 => "a" }, { 1 => "a" })
+    {
+      'stock["a"]' => -> { Fixture::Hashes::Inv.new(stock:, name: "x") },
+      "stock key" => -> { Fixture::Hashes::Inv.new(stock: disguised_table({ 1 => 1 }, { "a" => 1 }), name: "x") },
+      "filled element" => -> { Fixture::Hashes::Blank.new(id: 1, filled:) },
+      'm["a"] key' => -> { Fixture.hashes_nested({ "a" => names }) },
+      'm["b"] key' => -> { Fixture.hashes_nested(Class.new(Hash)["b", names]) },
+      "ss[0] element" => -> { Fixture.sets_nested([filled]) },
+      'i.entries["a"]' => -> { Fixture.hashes_lookup(Fixture::Hashes::Index.new(stock), "a") }
+    }.each { |label, call| assert_match "#{label} must be", assert_raises(ArgumentError, &call).message }
+  end
+
+  def test_a_hash_or_set_with_methods_of_its_own_is_read_as_it_is
+    stock = disguised_table({ "a" => 5 }, { "a" => 7 })
+    filled = disguised_table(Set[5], Set[6, 7])
+    assert_equal({ "a" => 5 }, Fixture::Hashes::Inv.new(stock:, name: "x").stock)
+    assert_equal Set[5], Fixture::Hashes::Blank.new(id: 1, filled:).filled
+    assert_equal({ 1 => "a" }, Fixture.hashes_nested({ "a" => disguised_table({ 1 => "a" }, { 1 => "b" }) }))
+    assert_equal 1, Fixture.sets_nested([filled])
+    assert_equal 5, Fixture.hashes_lookup(Fixture::Hashes::Index.new(stock), "a")
+    assert_equal({ 1 => "a" }, Fixture.hashes_nested(Class.new(Hash)["a", disguised_table({ 1 => "a" }, { 1 => "b" })]))
+  end
+
+  def test_an_optional_set_is_read_once_like_any_argument
+    set = Set[-1]
+    def set.each = yield((@reads = @reads.to_i + 1) == 1 ? 1 : -1)
+    assert Fixture.sets_has(set, 1)
+    assert_raises(ArgumentError) { Fixture.sets_has(Set[-1], 1) }
+    refute Fixture.sets_has(nil, 1)
+  end
+
   def test_a_refused_element_is_named_by_its_index
     error = assert_raises(ArgumentError) { Fixture.kept_first_of(7, [[1], [], [2, 3, "x"]]) }
     assert_match 'xs[2][2] must be a non-negative Integer (Nat), got "x"', error.message
