@@ -670,8 +670,8 @@ class CompileTest < Minitest::Test
       assert_equal %w[whole.rb whole.rbs], report["files"].map { File.basename(it) }
       assert_equal 9, report["exports"].size
       assert_includes report["exports"], { "decl" => "Fixture.Whole.sumSquares", "method" => "Fixture::Whole.sum_squares",
-                                           "params" => [{ "name" => "n", "type" => "Integer", "optional" => false }],
-                                           "returns" => "Integer", "raises" => [] }
+                                           "params" => [{ "name" => "n", "type" => "Integer", "lean" => "Nat", "optional" => false }],
+                                           "conditions" => [], "returns" => "Integer", "raises" => [] }
       kinds = report["skipped"].to_h { [it["decl"].delete_prefix("Fixture.Whole."), it["kind"]] }
       assert_equal({ "chosen" => "no_code", "add'" => "bad_name", "packed" => "unsupported_code", "twice" => "unsupported_type" },
                    kinds.slice("chosen", "add'", "packed", "twice"))
@@ -747,6 +747,69 @@ class CompileTest < Minitest::Test
     assert_equal [["Fixture::Lydite::Error"], "String"], [eio["raises"], eio["error_value"]]
   end
 
+  def types_json(*decls)
+    out, status = Open3.capture2(LYDITE, "compile", "Fixture", *decls, "--check", "--json", chdir: FIXTURE_DIR)
+    assert status.success?, out
+    JSON.parse(out).values_at("types", "exports")
+  end
+
+  def test_json_types_say_how_to_build_each_argument
+    types, exports = types_json("Fixture.Proofs.Range.grow", "Fixture.Proofs.Token.size", "Fixture.Enums.rank", "Fixture.Docs.goal")
+    types = types.to_h { [it["decl"], it] }
+    field = { "optional" => false }
+    assert_equal({ "decl" => "Fixture.Proofs.Range", "type" => "Proofs::Range", "new" => "Fixture::Proofs::Range.new",
+                   "fields" => [{ **field, "name" => "lo", "type" => "Integer", "lean" => "Nat" },
+                                { **field, "name" => "hi", "type" => "Integer", "lean" => "Nat" },
+                                { "name" => "label", "type" => "String", "lean" => "String", "optional" => true }],
+                   "conditions" => ["lo ≤ hi", "hi - lo < 100 ∧ label.length < 5"] }, types["Fixture.Proofs.Range"])
+    assert_equal({ "decl" => "Fixture.Proofs.Token", "type" => "Proofs::Token", "constructors" => [
+                   { "decl" => "Fixture.Proofs.Token.word", "type" => "Proofs::Token::Word", "new" => "Fixture::Proofs::Token::Word.new",
+                     "fields" => [{ **field, "name" => "s", "type" => "String", "lean" => "String" }], "conditions" => ["s ≠ \"\""] },
+                   { "decl" => "Fixture.Proofs.Token.num", "type" => "Proofs::Token::Num", "new" => "Fixture::Proofs::Token::Num.new",
+                     "fields" => [{ **field, "name" => "n", "type" => "Integer", "lean" => "Nat" }], "conditions" => [] }
+                 ] }, types["Fixture.Proofs.Token"])
+    assert_equal({ "decl" => "Fixture.Enums.Level", "type" => "(:low | :mid_high | :top)", "symbols" => %w[low mid_high top] },
+                 types["Fixture.Enums.Level"])
+    assert_equal ["r.hi - r.lo < 99"], exports.first["conditions"]
+    assert_equal "Fixture.Proofs.Range", exports.first["params"][0]["lean"]
+  end
+
+  def test_json_types_spell_out_what_a_ruby_type_hides
+    types, exports = types_json("Fixture.Proofs.pred", "Fixture.Vectors.maybeAt", "Fixture.Staff.Bounded.room",
+                                "Fixture.Generics.Box.get", "Fixture.Spelled.tagged", "Fixture.Spelled.small")
+    pred, maybe_at, = exports
+    assert_equal ["{ n : Nat // n > 0 }"], pred["params"].map { it["lean"] }
+    assert_equal ["Option Nat"], maybe_at["params"].drop(1).map { it["lean"] }
+    assert_equal 1, maybe_at["conditions"].size
+    types = types.to_h { [it["decl"], it] }
+    assert_equal ["n > 0", "n ≤ cap"], types["Fixture.Staff.Bounded"]["conditions"]
+    box = types["Fixture.Generics.Box"]
+    assert_includes types, "Fixture.Enums.Level", "only a type argument"
+    assert_equal ["{ q : Fin 7 // ↑q > 0 }", "{ k : Nat // k < Fixture.Spelled.limit }"], exports.last["params"].map { it["lean"] }
+    assert_equal ["Generics::Box[A]", "A"], [box["type"], box["fields"][0]["lean"]]
+  end
+
+  def test_json_types_match_the_generated_classes
+    roots = JSON.parse(File.read(File.join(OUT_DIR, "cases.json"))).fetch("roots")
+    types, = types_json(*roots)
+    built = types.flat_map { it["constructors"] || [it] }.select { it["new"] }.map do |t|
+      { "new" => t["new"], "fields" => t["fields"].map { it.values_at("name", "optional") } }
+    end
+    script = <<~RUBY
+      require "json"
+      require ARGV[0]
+      puts JSON.generate(JSON.parse($stdin.read).map { |t|
+        c = Object.const_get(t["new"].delete_suffix(".new"))
+        optional = c.instance_method(:initialize).parameters.to_h { |kind, name| [name, kind == :key] }
+        { "new" => "\#{c.name}.new", "fields" => c.members.map { |m| [m.to_s, optional.fetch(m, false)] } }
+      })
+    RUBY
+    out, err, status = Open3.capture3(RbConfig.ruby, "-e", script, File.join(OUT_DIR, "fixture.rb"), stdin_data: JSON.generate(built))
+    assert status.success?, err
+    assert_operator built.size, :>, 100
+    assert_equal JSON.parse(out), built
+  end
+
   def test_json_exports_carry_doc_comments
     out, status = Open3.capture2(LYDITE, "compile", "Fixture", "Fixture.Docs.distance", "Fixture.Docs.goal",
                                  "--check", "--json", chdir: FIXTURE_DIR)
@@ -754,6 +817,8 @@ class CompileTest < Minitest::Test
     distance, goal = JSON.parse(out)["exports"]
     assert_equal "The distance along streets.\n\n# not Ruby's `end`: \#{raise}", distance["doc"]
     refute goal.key?("doc")
+    point = JSON.parse(out)["types"].find { it["decl"] == "Fixture.Docs.Point" }
+    assert_equal ["A point on the map.", "Metres to the east."], [point["doc"], point["fields"][0]["doc"]]
   end
 
   def test_check_compiles_without_writing

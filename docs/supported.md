@@ -77,9 +77,17 @@ What a caller, human or agent, can rely on. `L` is the compiled module's `Lydite
 
 `L.backtrace(e)` gives a backtrace with Lean declaration names. Threads: see the last points of [Differences from native Lean](#differences-from-native-lean).
 
-**Doc comments.** The Lean doc comment of a function, structure, inductive or inductive's constructor becomes a comment above its Ruby and RBS definition; that of a structure field appears in the RBS only. An inductive that becomes Symbols has no definition in Ruby, so its doc comment is dropped.
+**Doc comments.** The Lean doc comment of a function, structure, inductive or inductive's constructor becomes a comment above its Ruby and RBS definition; that of a structure field appears in the RBS only. An inductive that becomes Symbols has no definition in Ruby, so its doc comment appears only in `--json`.
 
-**`--json`.** Check `ok` first; a failed run may still list `exports`. Each export's `method` is the Ruby call, `doc` is its Lean doc comment if it has one, `params` are positional in order, `optional` means it can be left out, and types are written as in the `.rbs` file. `raises` lists only what the result type raises (`IOError`, `L::Error`), and `error_value` is the type of `L::Error#value` for that method; any method may still raise `ArgumentError`, `IndexError`, `L::Panic` or `L::StackOverflow` as above. When `--verify` finds files missing or out of date, `stale` lists them. `unproved` lists the methods that depend on `sorry` (`sorryAx`) or an axiom; they are exported all the same, and `timed_out` names the axioms whose check ran out of time. A `skipped` or `unproved` entry has a `source` when Lean knows where the definition is.
+**`--json`.** Check `ok` first; a failed run may still list `exports`. Each export's `method` is the Ruby call, `doc` is its Lean doc comment if it has one, `params` are positional in order, `optional` means it can be left out, and types are written as in the `.rbs` file. `lean` is the Lean type with abbreviations unfolded, which tells `Nat`, `UInt8` and `Fin 7` apart where `type` says `Integer`, and `conditions` are the Lean propositions checked on the arguments, in Lean's names (`maxSize` for `max_size`; a constant keeps its name). A size that depends on another argument appears there, not in `lean`: `i : Fin xs.size` is a `Nat` with `i < xs.size`. `types` lists the module's classes and Symbols that the exports use; its `decl` is the name that `lean` mentions. An entry has one of:
+
+- `new`, the Ruby call (`Shop::Item.new`) that takes `fields` by keyword or in order (the same keys as `params`; an optional field before a required one can be left out only by keyword) and checks `conditions`
+- `constructors`, each an entry with its own `new`
+- `symbols`, the values without their colon
+
+In a class with type parameters (`"type": "Box[A]"`), its fields refer to them by those names, in both `type` and `lean`.
+
+`raises` lists only what the result type raises (`IOError`, `L::Error`), and `error_value` is the type of `L::Error#value` for that method; any method may still raise `ArgumentError`, `IndexError`, `L::Panic` or `L::StackOverflow` as above. When `--verify` finds files missing or out of date, `stale` lists them. `unproved` lists the methods that depend on `sorry` (`sorryAx`) or an axiom; they are exported all the same, and `timed_out` names the axioms whose check ran out of time. A `skipped` or `unproved` entry has a `source` when Lean knows where the definition is.
 
 ## Inside functions
 
