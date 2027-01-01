@@ -83,6 +83,7 @@ structure PubField where
   -- as Lean's `{ name := .., salary := .. }` does.
   inherited : Array PubField := #[]
   lean : Name := .anonymous
+  leanType : Expr := .bvar 0
   doc : Option String := none
   deriving Inhabited
 
@@ -101,11 +102,13 @@ structure PubStruct where
   conditions : Array (Name × String × Nat) := #[]
   -- Not always the class name: each instance of a parameterized structure has its own helpers.
   ident : String
-  -- Not the instance's field types: RBS declares the class once, over these parameter names.
-  generic : Option (List String × Array String) := none
+  -- Not the instance's field types (RBS, Lean): the class is declared once, over these parameter names.
+  generic : Option (List String × Array (String × Expr)) := none
   -- Not one class per instance: only the first instance of a parameterized structure defines it.
   emitClass : Bool := true
   doc : Option String := none
+
+def PubStruct.flat (s : PubStruct) : Array PubField := s.fields.flatMap (·.flat)
 
 structure PubVariant where
   decl : Name
@@ -119,6 +122,7 @@ structure PubVariant where
 structure PubParam where
   name : String
   ty : PubType
+  leanType : Expr := .bvar 0
   default : Option String := none
 
 -- Not a flag: an `IO` function takes the world and wraps its result only when it can fail.
@@ -246,6 +250,11 @@ partial def hiddenCode (env : Environment) (library : NameSet) (n : Name) : Stat
   code.forM (hiddenCode env library)
   info.getUsedConstantsAsSet.toArray.forM (hiddenCode env library)
 
+structure PubEnum where
+  decl : Name
+  ty : PubType
+  doc : Option String := none
+
 structure Api where
   mod : Name
   -- Not one check per use: the same subtype in two signatures shares its compiled condition.
@@ -256,12 +265,15 @@ structure Api where
   fns : Array PubFn := #[]
   structs : Array PubStruct := #[]
   variants : Array PubVariant := #[]
+  enums : Array PubEnum := #[]
+  leanTexts : Std.HashMap Expr String := {}
   skipped : Array Skip := #[]
   unproved : Array Unproved := #[]
   -- Not by name: a project module may be called `Lean.Extensions`; these come from Lean's own install.
   library : NameSet := {}
   -- Not thrown at once: a signature that turns out unsupported is only skipped, and must not stop compilation.
   clash : Option MessageData := none
+  deriving Inhabited
 
 def snakeCase (s : String) : String := Id.run do
   let mut out := ""
@@ -531,6 +543,39 @@ def fieldDefault (structs : Array PubStruct) (pt : PubType) (d : Name) : MetaM (
 -- Not `whnf`: only an `abbrev` is another name for its type; a plain `def` is meant to hide it.
 def unfoldAbbrev (ty : Expr) : PubM Expr := (Meta.whnfR ty).run'
 
+-- Not the type as written: `Shop.Qty` for `abbrev Qty := Fin maxQty` would hide the `Fin 7` a caller has to meet.
+partial def spellType (ty : Expr) : MetaM Expr :=
+  Meta.transform ty (pre := fun e => do
+    let t ← Meta.whnfR (← Meta.inferType e)
+    if t.isConstOf ``Nat then return .done ((← natValue? e).map mkNatLit |>.getD e)
+    -- Not inside a condition: `n > 0` is itself an abbreviation, of `0 < n`.
+    unless t.isSort && !t.isProp do return .done e
+    if e.isConstOf ``Unit then return .done e
+    -- Not the first argument alone: Lean prints the type that the condition's binder has.
+    if let .app (.app s@(.const ``Subtype _) base) (.lam x _ p bi) := e then
+      let base ← spellType base
+      return .done (mkApp2 s base (.lam x base p bi))
+    let unfolded ← Meta.whnfR e
+    return if unfolded == e then .continue else .visit unfolded)
+
+-- Not the parameter's plain name: a definition of the module may have it.
+def paramConst (name : String) : Expr := mkConst (.num (.mkSimple name) 0)
+
+-- Not the text yet: only `--json` shows it, and its cost must not count against the definition being read.
+def leanTypeOf (ty : Expr) : PubM Expr := do
+  let params := (← get).typeParams
+  return ty.cleanupAnnotations.replaceFVars (params.map (·.1)) (params.map (paramConst ·.2))
+
+def leanText (params : Array String) (ty : Expr) : MetaM String := do
+  let decls : Array (Name × (Array Expr → MetaM Expr)) := params.map fun n => (.mkSimple n, fun _ => pure (mkSort 1))
+  -- Not the default options: they print a subtype without the type it restricts.
+  withOptions (·.setBool `pp.funBinderTypes true) <| Meta.withLocalDeclsD decls fun xs => do
+    let ty := ty.replace fun e => (params.findIdx? (paramConst · == e)).map (xs[·]!)
+    -- Not failing the compile, nor `try`: a size that takes too long to compute stays as written.
+    tryCatchRuntimeEx
+      ((withTheReader Core.Context ({ · with maxHeartbeats := 10000 * 1000 }) <| withCurrHeartbeats do propText (← spellType ty)) : MetaM _)
+      fun _ => withCurrHeartbeats <| propText ty
+
 -- Not a Data per constructor: an inductive whose constructors carry no fields is a plain set of
 -- names, which Ruby spells as Symbols.
 def pubEnum (env : Environment) (n : Name) : Option PubType := do
@@ -781,7 +826,11 @@ partial def pubType (ty : Expr) : PubM (Option PubType) := do
     return (← pubType t).bind fun e => match e.reprBase with | .option _ | .unit => none | _ => some (.option e)
   | .const n [] =>
     if let some s ← pubStruct n then return some (.struct s.ruby)
-    if let some e := pubEnum (← getEnv) n then return some e
+    if let some e := pubEnum (← getEnv) n then
+      unless (← get).enums.any (·.decl == n) do
+        let doc ← docOf n
+        modify fun a => { a with enums := a.enums.push { decl := n, ty := e, doc } }
+      return some e
     if let some v ← pubVariant n then return some (.struct v)
     pubAlias ty
   | .fvar _ => return ((← get).typeParams.find? (·.1 == ty)).map (.param ·.2)
@@ -830,7 +879,7 @@ partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
   if flattens names argTypes decl then return none
   let ident := s!"g{saved.genericCount}_{structIdent ruby}"
   modify fun a => { a with genericCount := a.genericCount + 1 }
-  let some s ← pubCtor n c path trivial none args (some (ident, (names, decl.fields.map (·.ty.rbs)))) | return none
+  let some s ← pubCtor n c path trivial none args (some (ident, (names, decl.fields.map fun f => (f.ty.rbs, f.leanType)))) | return none
   -- Not the caller's object in a Data: its Arrays and Strings could change after the check.
   let copies := s.fields.filterMap fun f =>
     let v := s!"g.{f.name}"
@@ -866,7 +915,7 @@ partial def pubGenericVariant (ty : Expr) (i : InductiveVal) (args : Array Expr)
   for c in i.ctors do
     let some s ← pubCtor i.name c (ctorPath c) trivial (some ruby) fvars (some ("", (names, #[]))) levels | undo; return none
     if flattens names argTypes s then undo; return none
-    types := types.push (s.fields.map (·.ty.rbs))
+    types := types.push (s.fields.map fun f => (f.ty.rbs, f.leanType))
   undo
   let ident := s!"g{saved.genericCount}_{structIdent ruby}"
   let t := PubType.generic ruby ident (genericRbs path argTypes)
@@ -1016,7 +1065,7 @@ partial def pubVariant (n : Name) : PubM (Option String) := do
   return some ruby
 
 partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant : Option String)
-    (args : Array Expr := #[]) (generic : Option (String × List String × Array String) := none) (levels : List Level := []) :
+    (args : Array Expr := #[]) (generic : Option (String × List String × Array (String × Expr)) := none) (levels : List Level := []) :
     PubM (Option PubStruct) := do
   let ruby := "::".intercalate path
   let decl := if variant.isSome then c else n
@@ -1075,7 +1124,7 @@ partial def pubCtor (n c : Name) (path : List String) (trivial : Bool) (variant 
     let default ← match if variant.isNone then getEffectiveDefaultFnForField? env n b else none with
       | some d => (fieldDefault (← get).structs fty d).run'
       | none => pure none
-    fields := fields.push { name, ty := fty, slot, default, inherited, lean := b, doc := ← docOf (n ++ b) }
+    fields := fields.push { name, ty := fty, slot, default, inherited, lean := b, leanType := ← leanTypeOf t, doc := ← docOf (n ++ b) }
   unless path.all isConstName do nameClash m!"`{decl}` cannot be a Ruby constant name (`{ruby}`); rename it"
   let sameClass := (← get).structs.any fun o => o.ruby == ruby && o.decl == decl && generic.isSome
   if let some other := (← get).structs.find? fun o => o.ruby == ruby && !sameClass then
@@ -1201,7 +1250,7 @@ partial def signature (ty : Expr) (params : Array PubParam := #[]) :
     let default ← match t with
       | .app (.app (.const ``optParam _) _) v => (rubyLiteral (← get).structs pt v).run'
       | _ => pure none
-    signature b (params.push { name := paramName n params.size (params.map (·.name)), ty := pt, default })
+    signature b (params.push { name := paramName n params.size (params.map (·.name)), ty := pt, leanType := ← leanTypeOf t, default })
   | .app (.app (.const ``Except _) e) t =>
     let some error ← pubType e | return .error (← notPublic "error type" e)
     let some result ← pubType t | return .error (← notPublic "result type" t)
@@ -1381,6 +1430,15 @@ def Api.findUnproved (a : Api) : CoreM (Array Unproved) := do
     let axioms := axs.filter (!(having .trusted).contains ·)
     if axioms.isEmpty then none else some { decl, axioms, timedOut := axs.filter (having .timedOut).contains }
 
+def Api.spellTypes (a : Api) : MetaM (Std.HashMap Expr String) := do
+  let inFns := a.fns.flatMap (·.params.map fun p => (#[], p.leanType))
+  let inStructs := a.structs.filter (·.emitClass) |>.flatMap fun s => match s.generic with
+    | some (params, types) => types.map fun (_, t) => (params.toArray, t)
+    | none => s.flat.map fun f => (#[], f.leanType)
+  (inFns ++ inStructs).foldlM (init := {}) fun texts (params, t) => do
+    if texts.contains t then return texts
+    return texts.insert t (← leanText params t)
+
 -- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
 def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (SkipKind × String)) := do
   let reject (why : MessageData) : PubM (Option (SkipKind × String)) := do
@@ -1419,7 +1477,7 @@ def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (
 -- Not the Api alone: the compiled conditions live in the environment it was built in.
 -- Not always failing on a root Ruby cannot take: in a whole module nobody asked for that function.
 -- `accept` sees the root with the checks it added, so code the emitter rejects skips only that root.
-def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := false)
+def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := false) (spell := false)
     (accept : Environment → Array Name → Except String Unit := fun _ _ => .ok ()) :
     CoreM (Api × Environment) := do
   let run : PubM Unit := do
@@ -1445,7 +1503,7 @@ def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := 
         setEnv env
         set { saved with skipped := saved.skipped.push { decl := r, kind, why } }
     let api ← get
-    set { api with unproved := ← api.findUnproved }
+    set { api with unproved := ← api.findUnproved, leanTexts := ← if spell then api.spellTypes.run' else pure {} }
   return ((← run.run { mod, library }).2, ← getEnv)
 
 -- Not only the listed roots: a raised `IO.Error` is turned into its message by Lean's own function.
@@ -1661,8 +1719,6 @@ def PubType.hasCondition : PubType → Bool
   | _ => false
 
 def PubField.keyword (f : PubField) : String := s!"{f.name}:{(f.default.map (" " ++ ·)).getD ""}"
-
-def PubStruct.flat (s : PubStruct) : Array PubField := s.fields.flatMap (·.flat)
 
 def PubField.parentNew (f : PubField) (v : String) : String :=
   let r := match f.ty with | .struct r => r | _ => ""
@@ -2002,7 +2058,7 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   if let some (params, types) := s.generic then
     unless s.emitClass do return ""
     let ps := s!"[{", ".intercalate params}]"
-    let fields := s.fields.zip types
+    let fields := s.fields.zip (types.map (·.1))
     let pos := ", ".intercalate (fields.mapIdx fun i (f, t) => s!"{s.optionalAt i}{t} {f.name}").toList
     let kw := ", ".intercalate (fields.map fun (f, t) => s!"{if f.default.isSome then "?" else ""}{f.name}: {t}").toList
     let incl := match s.variant with | some v => s!"{ind}  include {v}{ps}\n" | none => ""
@@ -2020,6 +2076,11 @@ def PubStruct.rbs (s : PubStruct) (ind : String) : String := Id.run do
   unless s.flat.isEmpty do
     out := out ++ s!"{ind}              | ({kw}) -> instance\n"
   return out ++ s!"{ind}end\n"
+
+-- Not the structure's own conditions alone: its `new` also runs those of the parents it `extends`.
+partial def Api.conditionsOf (a : Api) (s : PubStruct) : Array String :=
+  let parents := s.fields.filterMap fun f => if f.inherited.isEmpty then none else a.structs.find? (.struct ·.ruby == f.ty)
+  parents.flatMap a.conditionsOf ++ s.conditions.map (·.2.1)
 
 def PubFn.rbs (f : PubFn) (ind : String) : String :=
   let ps := ", ".intercalate (f.params.map fun p => s!"{if p.default.isSome then "?" else ""}{p.ty.rbs} {p.name}").toList

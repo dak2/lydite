@@ -2678,4 +2678,16 @@ def sizes (i0 : Array Nat) (i1 : Array Nat × Array (Array Nat)) : Nat := i0.siz
 
 end Kept
 
+namespace Spelled
+
+abbrev limit := 7
+abbrev Qty := Fin limit
+structure Tag (α : Type) where
+  id : Nat
+
+def tagged (t : Tag Enums.Level) : Nat := t.id
+def small (q : { q : Qty // q.val > 0 }) (k : { k : Nat // k < limit }) : Nat := q.val.val + k
+
+end Spelled
+
 end Fixture
