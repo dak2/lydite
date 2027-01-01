@@ -1334,6 +1334,71 @@ class PublicTest < Minitest::Test
     Fixture::Kept::Sheet.new(title: "t", entries:)
   end
 
+  # Not through `new`: it checks the fields and freezes them.
+  def unchecked(type, **fields) = type.allocate.tap { Data.instance_method(:initialize).bind_call(_1, **fields) }
+
+  # Not `reload`: it freezes the fields, and `YAML.unsafe_load` or an old dump does not.
+  def thawed(value)
+    case value
+    when Data then unchecked(value.class, **value.to_h.transform_values { thawed(_1) })
+    when Array then value.map { thawed(_1) }
+    when String then value.dup
+    else value
+    end
+  end
+
+  def reload(value) = Marshal.load(Marshal.dump(value))
+
+  def test_marshal_gives_back_an_equal_frozen_value
+    plan = Fixture::Kept::Plan
+    [kept_sheet, item(1.0, "a"), Fixture::Staff::Employee.new(name: "ann", salary: 1000),
+     Fixture::Variants::Expr::Sum.new(terms: [Fixture::Variants::Expr::Num.new(arg0: 1)]),
+     Fixture::Generics::Crate.new(item: 1), Fixture::Generics::Box.new(val: plan::Done.new(n: 1, last: true))].each do |v|
+      loaded = reload(v)
+      assert_equal v, loaded
+      assert_same v.class, loaded.class
+      assert_predicate loaded, :frozen?
+    end
+    assert Ractor.shareable?(reload(kept_sheet))
+  end
+
+  def test_marshal_load_checks_what_new_checks
+    staff = Fixture::Staff
+    { unchecked(staff::Counted, n: 0, label: "c") => "Positive must satisfy n > 0",
+      unchecked(staff::Bounded, n: 6, cap: 5) => "Bounded must satisfy n ≤ cap",
+      unchecked(staff::Employee, name: 1, tag: 7, salary: 1) => "name must be a valid UTF-8 String" }.each do |bad, message|
+      [bad, [bad], { a: bad }].each do |v|
+        assert_includes assert_raises(ArgumentError) { reload(v) }.message, message
+      end
+    end
+  end
+
+  def test_marshal_load_fills_in_a_field_added_with_a_default
+    ann = Fixture::Staff::Employee.new(name: "ann", salary: 1)
+    dump = Marshal.dump(ann)
+    without = ->(field) { dump.sub(field, "").sub("{\b", "{\a") }
+    assert_equal ann, Marshal.load(without.(":\btagi\f"))
+    assert_match "missing keyword: :salary", assert_raises(ArgumentError) { Marshal.load(without.(":\vsalaryi\x06")) }.message
+  end
+
+  # Not only an error: Ruby can end the whole process when the stack runs out.
+  def test_marshal_raises_for_a_value_nested_too_deep
+    expr = Fixture::Variants::Expr
+    deep = (1..50_000).reduce(expr::Num.new(arg0: 1)) { |e, _| expr::Sum.new(terms: [e]) }
+    assert_raises(SystemStackError) { Marshal.dump(deep) }
+    assert_raises(SystemStackError) { Thread.new { Marshal.dump(deep) }.tap { _1.report_on_exception = false }.value }
+  end
+
+  def test_marshal_dump_does_not_call_the_class_to_h
+    label = Class.new(Fixture::Kept::Label) { def to_h = { "text" => text } }.new(text: "a", tags: [])
+    assert_equal({ text: "a", tags: [] }, label.send(:marshal_dump))
+  end
+
+  def test_a_dump_in_the_format_of_ruby_still_loads
+    dump = "\x04\bS:\x19Fixture::Kept::Label\a:\ttextI\"\x06a\x06:\x06ET:\ttags[\x06I\"\x06b\x06;\aT".b
+    assert_equal Fixture::Kept::Label.new(text: "a", tags: ["b"]), Marshal.load(dump)
+  end
+
   def test_a_value_lean_did_not_change_comes_back_as_the_same_object
     sheet = kept_sheet
     assert_same sheet, Fixture.kept_sheet_same(sheet)
@@ -1353,10 +1418,10 @@ class PublicTest < Minitest::Test
   end
 
   def test_a_value_that_can_still_change_is_not_shared_with_the_result
-    loaded = Marshal.load(Marshal.dump(kept_sheet))
-    result = Fixture.kept_sheet_same(loaded)
-    loaded.entries[0].name << "!"
-    loaded.entries.clear
+    sheet = thawed(kept_sheet)
+    result = Fixture.kept_sheet_same(sheet)
+    sheet.entries[0].name << "!"
+    sheet.entries.clear
     assert_equal kept_sheet, result
     assert_same result, Fixture.kept_sheet_same(result)
   end
@@ -1395,33 +1460,33 @@ class PublicTest < Minitest::Test
   end
 
   def test_a_value_that_can_still_change_is_converted_each_time
-    loaded = Marshal.load(Marshal.dump(kept_sheet))
-    Fixture.kept_sheet_same(loaded)
-    loaded.entries.pop
-    assert_equal 2, Fixture.kept_sheet_same(loaded).entries.size
+    sheet = thawed(kept_sheet)
+    Fixture.kept_sheet_same(sheet)
+    sheet.entries.pop
+    assert_equal 2, Fixture.kept_sheet_same(sheet).entries.size
   end
 
   def test_a_value_frozen_while_it_was_converted_is_converted_again
-    loaded = Marshal.load(Marshal.dump(kept_sheet))
+    sheet = thawed(kept_sheet)
     TracePoint.new(:return) do |tp|
       next unless tp.method_id == :encode_Kept_Sheet
 
-      loaded.entries.pop
-      Ractor.make_shareable(loaded)
-    end.enable { Fixture.kept_sheet_bump(loaded, 9) }
-    assert_equal 2, Fixture.kept_sheet_bump(loaded, 9).entries.size
+      sheet.entries.pop
+      Ractor.make_shareable(sheet)
+    end.enable { Fixture.kept_sheet_bump(sheet, 9) }
+    assert_equal 2, Fixture.kept_sheet_bump(sheet, 9).entries.size
   end
 
   def test_a_value_frozen_while_it_was_converted_is_not_the_result
-    loaded = Marshal.load(Marshal.dump(kept_sheet))
+    sheet = thawed(kept_sheet)
     encoded = 0
     result = nil
     TracePoint.new(:return) do |tp|
       next unless tp.method_id == :encode_Kept_Entry && (encoded += 1) == 3
 
-      loaded.entries.pop
-      Ractor.make_shareable(loaded)
-    end.enable { result = Fixture.kept_sheet_same(loaded) }
+      sheet.entries.pop
+      Ractor.make_shareable(sheet)
+    end.enable { result = Fixture.kept_sheet_same(sheet) }
     assert_equal 3, result.entries.size
     assert_equal 3, Fixture.kept_sheet_bump(result, 9).entries.size
   end
@@ -1849,14 +1914,14 @@ class PublicTest < Minitest::Test
   end
 
   def test_data_in_a_hash_that_can_still_change_is_converted_each_time
-    items = { 1 => item, 2 => Marshal.load(Marshal.dump(item(1.0, "a"))) }
+    items = { 1 => item, 2 => thawed(item(1.0, "a")) }
     assert_equal ["a"], Fixture.hashes_tags(items)
     items[2].tags << "b"
     assert_equal %w[a b], Fixture.hashes_tags(items)
   end
 
   def test_data_frozen_while_its_hash_was_converted_is_converted_again
-    items = { 1 => Marshal.load(Marshal.dump(item(1.0, "a"))) }
+    items = { 1 => thawed(item(1.0, "a")) }
     TracePoint.new(:return) do |tp|
       next unless tp.method_id == :encode_Hashes_Item
 
@@ -2265,14 +2330,14 @@ class PublicTest < Minitest::Test
     assert_equal %w[a!], Fixture.kept_loud([label.new(text: "b", tags: [])])
   end
 
-  def test_a_loaded_data_is_not_changed
-    label = Marshal.load(Marshal.dump(Fixture::Kept::Label.new(text: "abc", tags: [])))
+  def test_a_data_that_can_still_change_is_not_changed
+    label = thawed(Fixture::Kept::Label.new(text: "abc", tags: []))
     assert_equal "abc!?", Fixture.kept_label_shout(label).text
     assert_equal "abc", label.text
   end
 
-  def test_a_string_put_into_a_loaded_data_is_the_text_it_holds
-    label = Marshal.load(Marshal.dump(Fixture::Kept::Label.new(text: "a", tags: ["b"])))
+  def test_a_string_put_into_a_data_is_the_text_it_holds
+    label = thawed(Fixture::Kept::Label.new(text: "a", tags: ["b"]))
     odd = +"c"
     def odd.+(_) = "x"
     def odd.<<(_) = "x"

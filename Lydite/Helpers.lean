@@ -668,7 +668,7 @@ def code : Helper → String
 "
   | .heldText => "    # Not always a copy: it took most of the time spent converting a Data.
     # Not a subclass of String: Lean code would call its methods.
-    # Not trusting the encoding: a Data from `Marshal.load` can be given other Strings and then frozen.
+    # Not trusting the encoding: a Data from `YAML.unsafe_load` can be given other Strings and then frozen.
     def held_text(v, held) = held && v.instance_of?(::String) && v.encoding == ::Encoding::UTF_8 ? v : text(v)
 "
   | .bare => "    # Not a frozen String as it is: it would keep its own methods, and Lean code would call them.
