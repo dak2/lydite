@@ -183,11 +183,68 @@ def suggest (env : Environment) (r : Name) : Array Name :=
     if d ≤ limit then some (d, n) else none
   (scored.qsort (fun x y => x.1 < y.1 || (x.1 == y.1 && x.2.toString < y.2.toString))).toList.take 3 |>.toArray.map (·.2)
 
-def Skip.locate (s : Skip) : CoreM Skip := do
+def sourceOf (decl : Name) : CoreM (Option (Name × Position)) := do
   let env ← getEnv
-  let some idx := env.getModuleIdxFor? s.decl | return s
-  let some r ← findDeclarationRanges? s.decl | return s
-  return { s with source := some (env.header.moduleNames[idx.toNat]!, r.selectionRange.pos) }
+  let some idx := env.getModuleIdxFor? decl | return none
+  let some r ← findDeclarationRanges? decl | return none
+  return some (env.header.moduleNames[idx.toNat]!, r.selectionRange.pos)
+
+def Skip.locate (s : Skip) : CoreM Skip := return { s with source := ← sourceOf s.decl }
+
+structure Unproved where
+  decl : Name
+  axioms : Array Name
+  -- Not in `axioms` alone: such a proof may be fine, and a longer limit tells.
+  timedOut : Array Name := #[]
+  source : Option (Name × Position) := none
+
+def Unproved.locate (u : Unproved) : CoreM Unproved := return { u with source := ← sourceOf u.decl }
+
+def Unproved.why (u : Unproved) (mod : Name) : String :=
+  let mod := (u.source.map (·.1)).getD mod
+  let own := (u.axioms.filter (· != ``sorryAx)).toList.map fun ax =>
+    s!"the axiom `{ax}`" ++ if u.timedOut.contains ax then " (checking it ran out of time; see --proof-timeout)" else ""
+  let holes := if u.axioms.contains ``sorryAx then [s!"`sorry` (`lake build {mod}` shows where)"] else []
+  s!"depends on {", ".intercalate (holes ++ own)}"
+
+register_option lydite.proofTimeout : Nat := { defValue := 60, descr := "seconds to run one `native_decide` or `bv_decide` proof again" }
+
+inductive AxiomCheck where
+  | trusted | untrusted | timedOut
+  deriving BEq
+
+-- Not the axioms of `native_decide` and `bv_decide`: they trust Lean's compiler, as the generated Ruby does.
+-- Not their name or source range as proof: a project can make an axiom with the same, so what it states is run again.
+def checkAxiom (ax : Name) : CoreM AxiomCheck := do
+  if [``propext, ``Classical.choice, ``Quot.sound].contains ax then return .trusted
+  unless ax.components.contains `_native do return .untrusted
+  -- Not running a written `axiom`: the build never ran it, so it may not end. Its range starts before its name.
+  if (← findDeclarationRanges? ax).any fun r => r.range.pos != r.selectionRange.pos then return .untrusted
+  let some info := (← getEnv).find? ax | return .untrusted
+  let .app (.app (.app (.const ``Eq _) (.const ``Bool _)) e) (.const ``Bool.true _) := info.type | return .untrusted
+  let run : CoreM Bool := return (← (Meta.nativeEqTrue `lydite e).run') matches .success _
+  -- Not under the heartbeat limit: compiled code does not count them. Not in this thread: a loop there cannot be stopped.
+  let task ← (run.run { ← readThe Core.Context with maxHeartbeats := 0 } (← getThe Core.State)).toBaseIO.asTask .dedicated
+  let deadline := (← IO.monoMsNow) + 1000 * lydite.proofTimeout.get (← getOptions)
+  while !(← IO.hasFinished task) do
+    if (← IO.monoMsNow) ≥ deadline then return .timedOut
+    IO.sleep 5
+  return if task.get matches .ok (true, _) then .trusted else .untrusted
+
+def axiomsOf (names : Array Name) : CoreM (Array Name) :=
+  names.foldlM (init := #[]) fun acc n => return acc ++ (← collectAxioms n).filter (!acc.contains ·)
+
+-- Not found by `collectAxioms`: the kernel sees a `partial def` or an `initialize` as a constant without its code.
+partial def hiddenCode (env : Environment) (library : NameSet) (n : Name) : StateM (NameSet × Array Name) Unit := do
+  if (← get).1.contains n then return
+  modify fun (seen, hidden) => (seen.insert n, hidden)
+  if (env.getModuleIdxFor? n).any fun i => library.contains env.header.moduleNames[i.toNat]! then return
+  let some info := env.find? n | return
+  -- Not only for a recursive `n`: Lean compiles any `n._unsafe_rec` as the code of `n`, even one a user declared.
+  let code := (Compiler.mkUnsafeRecName n :: (getInitFnNameFor? env n).toList).filter env.contains
+  modify fun (seen, hidden) => (seen, hidden ++ code)
+  code.forM (hiddenCode env library)
+  info.getUsedConstantsAsSet.toArray.forM (hiddenCode env library)
 
 structure Api where
   mod : Name
@@ -200,6 +257,7 @@ structure Api where
   structs : Array PubStruct := #[]
   variants : Array PubVariant := #[]
   skipped : Array Skip := #[]
+  unproved : Array Unproved := #[]
   -- Not by name: a project module may be called `Lean.Extensions`; these come from Lean's own install.
   library : NameSet := {}
   -- Not thrown at once: a signature that turns out unsupported is only skipped, and must not stop compilation.
@@ -596,8 +654,10 @@ def updateTree : Elab.TermElabM (TSyntax `term) := `(fun m removed changed added
 -- Not for keys compared in a way of their own: an insert might add an entry, or replace another one.
 def updated (ty α β : Expr) (update : Elab.TermElabM (TSyntax `term)) (laws : List Name) (eq : Expr) : MetaM (Option (MetaM Expr)) := do
   for law in laws do
-    let lawful ← try pure (← Meta.synthInstance? (← Meta.mkAppOptM law #[α, eq])).isSome catch _ => pure false
-    unless lawful do return none
+    let some lawful ← try Meta.synthInstance? (← Meta.mkAppOptM law #[α, eq]) catch _ => pure none | return none
+    -- Not trusting laws proved by `sorry`: an update relies on them, and a wrong one gives another result.
+    let trusted ← (← axiomsOf (← instantiateMVars lawful).getUsedConstants).allM fun ax => return (← checkAxiom ax) == .trusted
+    unless trusted do return none
   return some do
     let pairs ← Meta.mkAppM ``Array #[← Meta.mkAppM ``Prod #[α, β]]
     let type ← mkArrow ty <| ← mkArrow (← Meta.mkAppM ``Array #[α]) <| ← mkArrow pairs <| ← mkArrow pairs (← Meta.mkAppM ``Option #[ty])
@@ -1274,6 +1334,53 @@ def stripProofs (ty : Expr) :
     let stripped := setBinders (← Meta.mkForallFVars data body') swaps
     return if stripped.hasFVar then none else some (stripped, proofs, bounds)
 
+mutual
+
+partial def Api.typeChecks (a : Api) : PubType → StateM (Array String × Array Name) Unit
+  | .subtype b check _ => do modify (fun (seen, cs) => (seen, cs.push check)); a.typeChecks b
+  | .map k v ofPairs _ update fresh => do
+    modify fun (seen, cs) => (seen, cs.push ofPairs ++ update.toArray ++ fresh.toArray)
+    a.typeChecks k
+    a.typeChecks v
+  | .set e ofElems _ update fresh => do
+    modify fun (seen, cs) => (seen, cs.push ofElems ++ update.toArray ++ fresh.toArray)
+    a.typeChecks e
+  | .option e | .list e | .array e | .vector e _ => a.typeChecks e
+  | .prod x y => do a.typeChecks x; a.typeChecks y
+  | .struct ruby => a.dataChecks (structIdent ruby)
+  | .generic _ ident .. => a.dataChecks ident
+  | .nat | .int | .bool | .string | .char | .unit | .float | .float32 | .rat | .date | .time | .slice | .bytes
+  | .uint .. | .sint .. | .fin _ | .bitvec _ | .enum .. | .param _ => pure ()
+
+partial def Api.dataChecks (a : Api) (ident : String) : StateM (Array String × Array Name) Unit := do
+  if (← get).1.contains ident then return
+  modify fun (seen, cs) => (seen.push ident, cs)
+  if let some s := a.structs.find? (·.ident == ident) then
+    modify fun (seen, cs) => (seen, cs ++ s.conditions.map (·.1))
+    s.fields.forM (a.typeChecks ·.ty)
+  if let some v := a.variants.find? (·.ident == ident) then v.ctors.forM (a.dataChecks ·.2)
+
+end
+
+-- Not the result's checks: Ruby runs none of them.
+def Api.checksOf (a : Api) (f : PubFn) : Array Name :=
+  f.proofs.map (·.2.1) ++ f.bounds.map (·.1) ++ ((f.params.forM (a.typeChecks ·.ty)).run (#[], #[])).2.2
+
+-- Not the function alone: a condition checked for it may rest on a `Decidable` instance with a `sorry`.
+def Api.fnAxioms (a : Api) (f : PubFn) : CoreM (Array Name) := do
+  let roots := #[f.decl] ++ a.checksOf f
+  let hidden := ((roots.forM (hiddenCode (← getEnv) a.library)).run ({}, #[])).2.2
+  axiomsOf (roots ++ hidden)
+
+def Api.findUnproved (a : Api) : CoreM (Array Unproved) := do
+  let found ← a.fns.mapM fun f => return (f.decl, ← a.fnAxioms f)
+  -- Not once per function: checking an axiom runs what it states.
+  let checks ← (found.foldl (fun s (_, axs) => axs.foldl NameSet.insert s) ({} : NameSet)).toArray.mapM fun ax => return (ax, ← checkAxiom ax)
+  let having (c : AxiomCheck) := (checks.filter (·.2 == c)).map (·.1)
+  return found.filterMap fun (decl, axs) =>
+    let axioms := axs.filter (!(having .trusted).contains ·)
+    if axioms.isEmpty then none else some { decl, axioms, timedOut := axs.filter (having .timedOut).contains }
+
 -- Not throwing for a skipped root: `none` adds it, `some why` leaves it out.
 def addFn (mod r : Name) (info : ConstantInfo) (lenient : Bool) : PubM (Option (SkipKind × String)) := do
   let reject (why : MessageData) : PubM (Option (SkipKind × String)) := do
@@ -1337,6 +1444,8 @@ def publicApi (mod : Name) (roots : Array Name) (library : NameSet) (lenient := 
         -- Not keeping the environment: a check compiled for a skipped root would take its name from the next one.
         setEnv env
         set { saved with skipped := saved.skipped.push { decl := r, kind, why } }
+    let api ← get
+    set { api with unproved := ← api.findUnproved }
   return ((← run.run { mod, library }).2, ← getEnv)
 
 -- Not only the listed roots: a raised `IO.Error` is turned into its message by Lean's own function.
