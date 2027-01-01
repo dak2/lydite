@@ -314,8 +314,8 @@ def isIdent (s : String) : Bool :=
 -- Not allowing these as field names: the Data reader would replace the method callers rely on.
 def dataMethods : List String :=
   ["clone", "deconstruct", "deconstruct_keys", "display", "dup", "freeze", "hash", "initialize",
-   "inspect", "instance_variables", "itself", "members", "method", "object_id", "public_send", "send",
-   "tap", "to_h", "to_s", "with"]
+   "inspect", "instance_variables", "itself", "marshal_dump", "marshal_load", "members", "method", "object_id",
+   "public_send", "send", "tap", "to_h", "to_s", "with"]
 
 -- Not accepting every Ruby identifier: RBS rejects non-ASCII method names such as `x₁`.
 def isMethodName (s : String) : Bool :=
@@ -1827,27 +1827,33 @@ def Api.recalled (a : Api) : List String := Id.run do
   return kept.filter (fun r => !flat.contains r && taken.contains r) ++
     (a.fns.toList.flatMap fun f => f.params.toList.filterMap (·.ty.table kept |>.map (·.name))).eraseDups
 
+-- Not Ruby's own dump of a Data: loading it skips `new`, and fails once the class has another field.
+-- Not `to_h` itself: an app may give the class another one, as for JSON.
+-- Not `to_h` at once: if the stack runs out there, Ruby ends the process; in a block call it raises SystemStackError.
+def marshalMethods : String :=
+  "    private def marshal_dump = [nil].each { } && ::Data.instance_method(:to_h).bind_call(self)\n" ++
+  "    private def marshal_load(fields) = initialize(**fields)\n"
+
 def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.run do
   let r := s.ruby
   let id := s.ident
   let names := s.flat.map (·.name)
   let mut out := ""
-  let incl := match s.variant with | some v => s!"    include {v}\n" | none => ""
+  let incl := (s.variant.elim "" fun v => s!"    include {v}\n") ++ marshalMethods
   if s.generic.isSome then
     -- Not checking in `new`: the class does not know which instance it holds, so each function
     -- that takes one checks its fields.
     if s.emitClass then
       let body := incl ++ if s.fields.any (·.default.isSome) then
         s!"    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList}) = super\n" else ""
-      out := s!"  {r} = ::Data.define{if names.isEmpty then "" else s!"({", ".intercalate (names.map (":" ++ ·)).toList})"}" ++
-        (if body.isEmpty then "\n\n" else s!" do\n{body}  end\n\n")
+      out := s!"  {r} = ::Data.define{if names.isEmpty then "" else s!"({", ".intercalate (names.map (":" ++ ·)).toList})"} do\n{body}  end\n\n"
     let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.name}" "    " s!"#\{label}.{f.name}").toList
     out := out ++ s!"  private def check_{id}(v, label)\n{checks}  end\n"
     if s.variant.isSome then
       let copies := s.fields.map fun f => s!"{f.name}: {f.ty.frozen s!"v.{f.name}"}"
       out := out ++ s!"\n  private def copy_{id}(v) = {if copies.isEmpty then "v" else s!"{r}.new({", ".intercalate copies.toList})"}\n"
   else if names.isEmpty then
-    out := if incl.isEmpty then s!"  {r} = ::Data.define\n" else s!"  {r} = ::Data.define do\n{incl}  end\n"
+    out := s!"  {r} = ::Data.define do\n{incl}  end\n"
   else
     out := s!"  {r} = ::Data.define({", ".intercalate (names.map (":" ++ ·)).toList}) do\n{incl}"
     out := out ++ s!"    def initialize({", ".intercalate (s.flat.map PubField.keyword).toList})\n"
@@ -1900,7 +1906,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
     f.ty.toLean v (held := useHeld)
   let shareable := if kept && !s.trivial then "fixed" else "::Ractor.shareable?(v)"
   -- Not a subclass: its readers may return any String.
-  -- Not one that can still change, such as one from `Marshal.load`: it may have been given other Strings since.
+  -- Not one that can still change, such as one from `YAML.unsafe_load`: it may have been given other Strings since.
   let held := if useHeld then s!"    held = {shareable} && v.instance_of?({r})\n" else ""
   if s.trivial then
     let value := field s.fields[0]!
@@ -1914,7 +1920,7 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
   let ctor := newCtor (toString s.tag) objs.toList
   if scalars.isEmpty && !kept && !useHeld then
     return out ++ s!"\n  private def encode_{id}(v) = {ctor}\n"
-  -- Not kept if it can still change, such as one from `Marshal.load`: a result would change with it.
+  -- Not kept if it can still change, such as one from `YAML.unsafe_load`: a result would change with it.
   -- Not checked after reading the fields: another thread may change it and then freeze it.
   let fixed := if kept then "    fixed = ::Ractor.shareable?(v)\n" else ""
   out := out ++ s!"\n  private def encode_{id}(v)\n{fixed}{held}    c = {ctor}\n"
