@@ -6,6 +6,10 @@ Lydite 0.1 reads modules built by **Lean 4.37.1** and writes Ruby for **Ruby 4.0
 
 Lydite reads `.olean` files, whose format changes between Lean releases, so one Lydite release works with exactly one Lean release. `lydite --version` prints it; a module built by another Lean release fails to load. Each new Lean release gets a new Lydite release.
 
+| Lydite | Lean | Ruby |
+|---|---|---|
+| 0.1.0 (not released yet) | 4.37.1 | 4.0+ |
+
 ## Public types
 
 A function gets a Ruby method when every parameter and its result has one of these types. Other functions still compile and can be called by the ones that do; `lydite` prints a warning naming the type that keeps a function internal.
