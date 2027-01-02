@@ -5,7 +5,7 @@ inductive Helper where
   | ctor | tag | listOf | arrayOf | rc | own | persist | some | panic | error
   | charStart | charAt | nextPos | prevPos | extract | stringSet | stringHash | mixHash | bucket | nextWhile | copySlice
   | floatStr | floatPow | floatPick | whole | domain | f32 | roundFloat | fma | sliceText | trimSlice | splitOn | splitSlices | reverseOnto | nameEq | quote | pretty
-  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | recall | recallTable | tables | snapshot | text | heldText | bare | date | time
+  | closure | apply | thunk | stream | ref | getLine | io | handle | metadata | once | trace | indexError | build | binary | recall | recallTable | tables | snapshot | text | heldText | bare | date | time
   deriving BEq, Repr
 
 def scalarKey (slot offset : Nat) : Nat := slot * 8 + offset
@@ -31,7 +31,7 @@ def formatTag (f : Format) : String := toString f.ctorIdx
 def all : List Helper :=
   [.ctor, .tag, .listOf, .arrayOf, .rc, .own, .persist, .some, .panic, .error, .charStart, .charAt, .nextPos,
    .prevPos, .extract, .stringSet, .stringHash, .mixHash, .bucket, .nextWhile, .copySlice, .floatStr, .floatPow, .floatPick, .whole, .domain, .f32, .roundFloat, .fma, .sliceText, .trimSlice, .splitOn, .splitSlices, .reverseOnto, .nameEq, .quote, .pretty,
-   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .recall, .recallTable, .tables, .snapshot, .text, .heldText, .bare, .date, .time]
+   .closure, .apply, .thunk, .stream, .ref, .getLine, .io, .handle, .metadata, .once, .trace, .indexError, .build, .binary, .recall, .recallTable, .tables, .snapshot, .text, .heldText, .bare, .date, .time]
 
 def deps : Helper → List Helper
   | .listOf | .rc | .date | .time => [.ctor]
@@ -53,7 +53,7 @@ def deps : Helper → List Helper
   | .stringSet => [.charStart, .nextPos]
   | .nextWhile => [.nextPos, .charAt, .apply]
   | .ctor | .tag | .closure | .arrayOf | .some | .panic | .error | .charStart | .charAt | .nextPos | .prevPos | .stringHash | .mixHash | .bucket
-  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .quote | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .recall | .tables | .text | .bare => []
+  | .floatStr | .floatPow | .floatPick | .whole | .domain | .f32 | .roundFloat | .sliceText | .quote | .copySlice | .handle | .once | .persist | .trace | .indexError | .build | .binary | .recall | .tables | .text | .bare => []
   | .recallTable => [.recall, .tables]
   | .snapshot => [.tables]
   | .heldText => [.text]
@@ -686,6 +686,16 @@ def code : Helper → String
       INITIALIZE.bind_call(v, fields)
       v
     end
+
+    # Not `v.class`: a class may define its own.
+    def rebuild(v, fields) = build(CLASS.bind_call(v), fields)
+    CLASS = ::Kernel.instance_method(:class)
+    private_constant :CLASS
+"
+  -- Not `\"#\{v}\"`: it copies every byte, where `b` shares them.
+  | .binary => "    def binary(v) = BYTES.bind_call(v)
+    BYTES = ::String.instance_method(:b)
+    private_constant :BYTES
 "
   | .charStart => "    def char_start?(s, i) = i < s.bytesize && s.getbyte(i) & 0xC0 != 0x80
 "

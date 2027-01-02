@@ -2100,6 +2100,7 @@ def byLast (m : @Std.HashMap Nat String lastBEq lastHash) (k : Nat) : Option Str
 
 def eighthHash : Hashable Nat := ⟨fun a => hash (a / 8)⟩
 def eighths (m : @Std.HashMap Nat Nat instBEqOfDecidableEq eighthHash) : List Nat := m.fold (fun ks k _ => k :: ks) []
+def sized (xs : Array Nat) (m : Std.HashMap Nat Nat) : Array Nat := xs.push m.size
 def totalPlus (m : Std.HashMap Nat Nat) (a : Nat) : Nat := m.fold (fun n _ v => n + v) a
 
 def neverBEq : BEq Nat := ⟨fun _ _ => false⟩

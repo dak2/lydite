@@ -87,6 +87,10 @@ structure PubField where
   doc : Option String := none
   deriving Inhabited
 
+-- Not the field's own reader: an app may override it, and Lean would get another value than `new` checked.
+-- Not a bound method: it takes twice as long. Not a lowercase name: a field may have it.
+def PubField.reader (f : PubField) : String := s!"Lean_{f.name}"
+
 def PubField.flat (f : PubField) : Array PubField := if f.inherited.isEmpty then #[f] else f.inherited
 
 structure PubStruct where
@@ -610,11 +614,13 @@ def PubType.elemParam (e : PubType) : String × Option Nat :=
 def PubType.frozen (t : PubType) (v : String) (tail : Option Nat := none) (decoded := false) : String :=
   match t, v with
   -- Not a second copy of what `decode` built: at every level of a deep value it would take quadratic time.
-  | .generic _ _ _ copy _, v => if decoded then v else v ++ copy
+  -- Not `{v}.then`: the value's class may define its own.
+  | .generic _ _ _ copy _, v => if decoded || copy.isEmpty then v else s!"{copy}({v}) }"
   -- Not the String in its own encoding: a kept Data comes back from Lean as it is, and results are UTF-8.
   | .string, v | .char, v | .slice, v =>
     if decoded then s!"-{v}" else s!"-({v}.encoding == ::Encoding::UTF_8 ? Lydite.bare({v}) : {v}.encode(::Encoding::UTF_8))"
-  | .bytes, v => s!"{v}.b.freeze"
+  -- Not `v.b`: a String may define its own.
+  | .bytes, v => if decoded then s!"{v}.b.freeze" else s!"Lydite.binary({v}).freeze"
   -- Not the caller's object: a Data rebuilt from Lean's result would differ from it in calendar, zone and precision.
   | .date, v => if decoded then s!"{v}.freeze" else s!"Lydite.gregorian({v}).freeze"
   | .time, v => if decoded then s!"{v}.freeze" else s!"Lydite.utc({v}).freeze"
@@ -761,6 +767,9 @@ def typeParamNames (n : Nat) : PubM (List String) := do
 def genericRbs (path : List String) (args : Array PubType) : String :=
   s!"{"::".intercalate path}[{", ".intercalate (args.map PubType.rbs).toList}]"
 
+-- Not a plain call: a Data makes it from its `initialize`, where the module's private methods are out of reach.
+def copier (mod : Name) (ident : String) : String := s!"::{rubyPath mod}.instance_exec \{ copy_{ident}"
+
 def PubType.tupleEnds : PubType → List String
   | .prod a b => a.tupleEnds ++ match b with | .param n => [n] | _ => b.tupleEnds
   | .option e | .list e | .array e | .vector e _ | .set e .. | .subtype e .. => e.tupleEnds
@@ -881,11 +890,7 @@ partial def pubGeneric (ty : Expr) : PubM (Option PubType) := do
   modify fun a => { a with genericCount := a.genericCount + 1 }
   let some s ← pubCtor n c path trivial none args (some (ident, (names, decl.fields.map fun f => (f.ty.rbs, f.leanType)))) | return none
   -- Not the caller's object in a Data: its Arrays and Strings could change after the check.
-  let copies := s.fields.filterMap fun f =>
-    let v := s!"g.{f.name}"
-    let c := f.ty.frozen v
-    if c == v then none else some s!"{f.name}: {c}"
-  let copy := if copies.isEmpty then "" else s!".then \{ |g| g.with({", ".intercalate copies.toList}) }"
+  let copy := if s.fields.all fun f => f.ty.frozen "v" == "v" then "" else copier saved.mod s.ident
   let t := PubType.generic ruby s.ident (genericRbs path argTypes) copy
   modify fun a => { a with generics := a.generics.push (ty, t) }
   return some t
@@ -919,7 +924,7 @@ partial def pubGenericVariant (ty : Expr) (i : InductiveVal) (args : Array Expr)
   undo
   let ident := s!"g{saved.genericCount}_{structIdent ruby}"
   let t := PubType.generic ruby ident (genericRbs path argTypes)
-    s!".then \{ |g| ::{rubyPath saved.mod}.instance_exec \{ copy_{ident}(g) } }"
+    (copier saved.mod ident)
   -- Not after the constructors: a recursive field has to find its own type already there.
   let doc ← docOf i.name
   modify fun a => { a with
@@ -1589,30 +1594,32 @@ def PubType.check (mod : Name) (t : PubType) (v : String) (ind : String) (label 
     s!"{ind}0.then do |{i}|\n{ind}  [*{v}].each do |{x}|\n{elem}{ind}    {i} += 1\n{ind}  end\n{ind}end\n"
   let unlessNil := if orNil then s!" unless nil.equal?({v})" else ""
   match t with
-  | .nat => fail s!"{v}.is_a?(::Integer) && {v} >= 0" "a non-negative Integer (Nat)"
-  | .int => fail s!"{v}.is_a?(::Integer)" "an Integer (Int)"
-  | .string | .slice => fail s!"{v}.is_a?(::String) && {utf8 v}" "a valid UTF-8 String"
-  | .char => fail s!"{v}.is_a?(::String) && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
-  | .uint l b => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
-  | .sint l b => fail s!"{v}.is_a?(::Integer) && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
-  | .fin n => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
+  -- Not `{v}.is_a?`: a proxy may pass the question on, and Lean would get the proxy.
+  | .nat => fail s!"::Integer === {v} && {v} >= 0" "a non-negative Integer (Nat)"
+  | .int => fail s!"::Integer === {v}" "an Integer (Int)"
+  | .string | .slice => fail s!"::String === {v} && {utf8 v}" "a valid UTF-8 String"
+  | .char => fail s!"::String === {v} && {utf8 v} && {v}.length == 1" "a one-character UTF-8 String (Char)"
+  | .uint l b => fail s!"::Integer === {v} && {v} >= 0 && {v} < 2**{b}" s!"an Integer in 0...2**{b} ({l})"
+  | .sint l b => fail s!"::Integer === {v} && {v} >= -2**{b - 1} && {v} < 2**{b - 1}" s!"an Integer in -2**{b - 1}...2**{b - 1} ({l})"
+  | .fin n => fail s!"::Integer === {v} && {v} >= 0 && {v} < {n}" s!"an Integer in 0...{n} (Fin {n})"
   -- Not `{v} < 2**{n}`: a wide BitVec would build a huge bound on every call.
-  | .bitvec n => fail s!"{v}.is_a?(::Integer) && {v} >= 0 && {v}.bit_length <= {n}" s!"an Integer in 0...2**{n} (BitVec {n})"
-  | .bool => fail s!"{v} == true || {v} == false" "true or false (Bool)"
+  | .bitvec n => fail s!"::Integer === {v} && {v} >= 0 && {v}.bit_length <= {n}" s!"an Integer in 0...2**{n} (BitVec {n})"
+  -- Not `{v} == true`: a `SimpleDelegator` of `false` equals `false`, and counts as true.
+  | .bool => fail s!"true.equal?({v}) || false.equal?({v})" "true or false (Bool)"
   | .unit => fail s!"nil.equal?({v})" "nil (Unit)"
   -- Not an Integer too: RBS says Float, and `1` for `1.0` is caught here instead of in a type check.
-  | .float => fail s!"{v}.is_a?(::Float)" "a Float"
-  | .float32 => fail s!"{v}.is_a?(::Float)" "a Float (Float32)"
+  | .float => fail s!"::Float === {v}" "a Float"
+  | .float32 => fail s!"::Float === {v}" "a Float (Float32)"
   -- Not an Integer too: `1` and `1r` are different Hash keys, and a field would keep what it was given.
-  | .rat => fail s!"{v}.is_a?(::Rational)" "a Rational (Rat)"
+  | .rat => fail s!"::Rational === {v}" "a Rational (Rat)"
   -- Not a DateTime or `date + 0.5`, though both are Dates: Lean would lose the time of day.
-  | .date => fail s!"{v}.is_a?(::Date) && !{v}.is_a?(::DateTime) && {v}.day_fraction == 0" "a Date without a time of day (PlainDate)"
-  | .time => fail s!"{v}.is_a?(::Time)" "a Time (Timestamp)"
+  | .date => fail s!"::Date === {v} && !(::DateTime === {v}) && {v}.day_fraction == 0" "a Date without a time of day (PlainDate)"
+  | .time => fail s!"::Time === {v}" "a Time (Timestamp)"
   -- Not only binary Strings: a ByteArray is the bytes of whatever String is given.
-  | .bytes => fail s!"{v}.is_a?(::String)" "a String (ByteArray)"
-  | .struct r => fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}"
+  | .bytes => fail s!"::String === {v}" "a String (ByteArray)"
+  | .struct r => fail s!"{r} === {v}" s!"a {rubyPath mod}::{r}"
   | .generic r id .. =>
-    fail s!"{v}.is_a?({r})" s!"a {rubyPath mod}::{r}" ++
+    fail s!"{r} === {v}" s!"a {rubyPath mod}::{r}" ++
       s!"{ind}check_{id}({v}, \"{label}\"){unlessNil}\n"
   | .param _ => ""
   -- Not the converted argument itself: the condition may take ownership of what it is given.
@@ -1700,6 +1707,7 @@ def PubType.helpers : PubType → List Helper
   | .string => [.text, .heldText, .bare]
   | .slice => [.ctor, .sliceText, .text, .bare]
   | .char => [.bare]
+  | .bytes => [.binary]
   | .rat => [.ctor]
   | .date => [.date]
   | .time => [.time]
@@ -1720,13 +1728,13 @@ def PubType.hasCondition : PubType → Bool
 
 def PubField.keyword (f : PubField) : String := s!"{f.name}:{(f.default.map (" " ++ ·)).getD ""}"
 
-def PubField.parentNew (f : PubField) (v : String) : String :=
+def PubField.parentNew (f : PubField) (bare := false) : String :=
   let r := match f.ty with | .struct r => r | _ => ""
-  s!"{r}.new({", ".intercalate (f.inherited.map fun g => s!"{g.name}: {v}{g.name}").toList})"
+  s!"{r}.new({", ".intercalate (f.inherited.map fun g => s!"{g.name}: {if bare then g.name else s!"v.{g.reader}"}").toList})"
 
-def PubField.parentBuild (f : PubField) (v : String) : String :=
+def PubField.parentBuild (f : PubField) : String :=
   let r := match f.ty with | .struct r => r | _ => ""
-  s!"Lydite.build({r}, \{ {", ".intercalate (f.inherited.map fun g => s!"{g.name}: {v}{g.name}").toList} })"
+  s!"Lydite.build({r}, \{ {", ".intercalate (f.inherited.map fun g => s!"{g.name}: v.{g.reader}").toList} })"
 
 -- Not Ruby's own message: it names neither what ran nor the setting that helps.
 def stackRescue (error what ind : String) : String :=
@@ -1839,7 +1847,8 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
   let id := s.ident
   let names := s.flat.map (·.name)
   let mut out := ""
-  let incl := (s.variant.elim "" fun v => s!"    include {v}\n") ++ marshalMethods
+  let incl := (s.variant.elim "" fun v => s!"    include {v}\n") ++
+    String.join (s.flat.map fun f => s!"    alias {f.reader} {f.name}\n").toList ++ marshalMethods
   if s.generic.isSome then
     -- Not checking in `new`: the class does not know which instance it holds, so each function
     -- that takes one checks its fields.
@@ -1847,11 +1856,13 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
       let body := incl ++ if s.fields.any (·.default.isSome) then
         s!"    def initialize({", ".intercalate (s.fields.map PubField.keyword).toList}) = super\n" else ""
       out := s!"  {r} = ::Data.define{if names.isEmpty then "" else s!"({", ".intercalate (names.map (":" ++ ·)).toList})"} do\n{body}  end\n\n"
-    let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.name}" "    " s!"#\{label}.{f.name}").toList
+    let checks := String.join (s.fields.map fun f => f.ty.check mod s!"v.{f.reader}" "    " s!"#\{label}.{f.name}").toList
     out := out ++ s!"  private def check_{id}(v, label)\n{checks}  end\n"
-    if s.variant.isSome then
-      let copies := s.fields.map fun f => s!"{f.name}: {f.ty.frozen s!"v.{f.name}"}"
-      out := out ++ s!"\n  private def copy_{id}(v) = {if copies.isEmpty then "v" else s!"{r}.new({", ".intercalate copies.toList})"}\n"
+    let copies := s.fields.map fun f => (f, f.ty.frozen s!"v.{f.reader}")
+    if s.variant.isSome || copies.any fun (f, c) => c != s!"v.{f.reader}" then
+      -- Not `new` or `with`: they run the `initialize` of a subclass again, after the check.
+      let copy := s!"Lydite.rebuild(v, \{ {", ".intercalate (copies.map fun (f, c) => s!"{f.name}: {c}").toList} })"
+      out := out ++ s!"\n  private def copy_{id}(v) = {if copies.isEmpty then "v" else copy}\n"
   else if names.isEmpty then
     out := s!"  {r} = ::Data.define do\n{incl}  end\n"
   else
@@ -1861,8 +1872,8 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
       -- Not checking inherited fields here: the parent's `new` checks them and runs its conditions.
       if !f.inherited.isEmpty then
         -- Not the bare subobject name: a field of the structure may have it.
-        out := out ++ s!"      __{f.name} = {f.parentNew ""}\n" ++
-          String.join (f.inherited.map fun g => s!"      {g.name} = __{f.name}.{g.name}\n").toList
+        out := out ++ s!"      __{f.name} = {f.parentNew (bare := true)}\n" ++
+          String.join (f.inherited.map fun g => s!"      {g.name} = __{f.name}.{g.reader}\n").toList
         continue
       -- Not in the Data itself: a condition is a method of the module, where conversions are private.
       out := out ++ if f.ty.hasCondition then
@@ -1899,15 +1910,14 @@ def PubStruct.ruby' (s : PubStruct) (mod : Name) (kept : Bool) : String := Id.ru
     else s!"Lydite.build({r}, \{ {decodeArgs} })"}\n"
   let useHeld := s.generic.isNone && s.fields.any fun f => !f.inherited.isEmpty || f.ty.hasText
   let field (f : PubField) :=
-    let v := if f.inherited.isEmpty then s!"v.{f.name}"
+    let v := if f.inherited.isEmpty then s!"v.{f.reader}"
       -- Not always `new`: the parent's fields were checked when `v` was made.
-      else if useHeld then s!"(held ? {f.parentBuild "v."} : {f.parentNew "v."})"
-      else f.parentNew "v."
+      else if useHeld then s!"(held ? {f.parentBuild} : {f.parentNew})"
+      else f.parentNew
     f.ty.toLean v (held := useHeld)
   let shareable := if kept && !s.trivial then "fixed" else "::Ractor.shareable?(v)"
-  -- Not a subclass: its readers may return any String.
   -- Not one that can still change, such as one from `YAML.unsafe_load`: it may have been given other Strings since.
-  let held := if useHeld then s!"    held = {shareable} && v.instance_of?({r})\n" else ""
+  let held := if useHeld then s!"    held = {shareable}\n" else ""
   if s.trivial then
     let value := field s.fields[0]!
     return out ++ if useHeld then s!"\n  private def encode_{id}(v)\n{held}    {value}\n  end\n"
@@ -1961,7 +1971,7 @@ def Api.helpers (a : Api) : List Helper :=
     (if a.variants.isEmpty then [] else [.tag]) ++
     (if a.fns.any (·.error.isSome) then [.error] else []) ++
     (if a.fns.isEmpty then [] else [.trace]) ++
-    (if a.structs.any (fun s => s.generic.isNone && !s.flat.isEmpty) then [.build] else []) ++
+    (if a.structs.any (!·.flat.isEmpty) then [.build] else []) ++
     (if a.recalled.isEmpty then [] else [.recall]) ++
     (if a.fns.any (fun f => f.params.any (·.ty.table kept |>.isSome)) then [.recallTable] else []) ++
     (if a.fns.any (fun f => f.params.any (·.ty.tableClass.isSome)) then [.snapshot] else []) ++
@@ -1969,9 +1979,11 @@ def Api.helpers (a : Api) : List Helper :=
 
 def PubFn.ruby (f : PubFn) (mod : Name) (kept recalled : List String) : String :=
   let name (t : PubType) := match t with | .struct r => if recalled.contains r then some r else none | _ => none
-  let checks := String.join (f.params.map fun p =>
-    (p.ty.tableClass.elim "" fun c => s!"    {p.name} = Lydite.snapshot({p.name}, {c}) \{ {p.ty.shape} }\n") ++
-      p.ty.check mod p.name "    " (snapshot := p.ty.tableClass.isSome)).toList
+  -- Not each one right before its check: the `each` of a later Hash may change an Array that was already checked.
+  let snapshots := f.params.filterMap fun p =>
+    p.ty.tableClass.map fun c => s!"    {p.name} = Lydite.snapshot({p.name}, {c}) \{ {p.ty.shape} }\n"
+  let checks := String.join (snapshots ++ f.params.map fun p =>
+    p.ty.check mod p.name "    " (snapshot := p.ty.tableClass.isSome)).toList
   -- Not a fixed name: a parameter may have it.
   let memo := (List.range (f.params.size + 1)).map ("memo" ++ "".pushn '_' ·) |>.find? (fun m => f.params.all (·.name != m)) |>.getD "memo"
   let table (t : PubType) := t.table kept |>.filter (recalled.contains ·.name)

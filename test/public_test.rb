@@ -3,6 +3,7 @@
 require "test_helper"
 require "rbs"
 require "timeout"
+require "delegate"
 require File.join(OUT_DIR, "fixture.rb")
 
 class PublicTest < Minitest::Test
@@ -2318,16 +2319,79 @@ class PublicTest < Minitest::Test
     end
   end
 
-  def test_a_string_from_a_reader_of_a_subclass_is_not_changed
-    text = +"a"
-    label = Class.new(Fixture::Kept::Label) { define_method(:text) { text } }
-    assert_equal %w[a!], Fixture.kept_loud([label.new(text: "b", tags: [])])
-    assert_equal "a", text
-    refute_predicate text, :frozen?
-    def text.+(_) = "x"
-    def text.<<(_) = "x"
-    text.freeze
-    assert_equal %w[a!], Fixture.kept_loud([label.new(text: "b", tags: [])])
+  def test_lean_gets_the_fields_of_a_data_not_what_its_readers_return
+    label = Class.new(Fixture::Kept::Label) { def text = :other }
+    assert_equal %w[b!], Fixture.kept_loud([label.new(text: "b", tags: [])])
+    range = Class.new(Fixture::Proofs::Range) { def hi = -5 }
+    assert_equal 2, Fixture.proofs_range_width(range.new(lo: 1, hi: 3))
+    employee = Class.new(Fixture::Staff::Employee) { def name = raise("read") }
+    assert_equal "a", Fixture.staff_employee_promote(employee.new(name: "a", salary: 1)).name
+    box = Class.new(Fixture::Generics::Box) { def val = [-1] }
+    assert_equal ["a", "x"], Fixture.generics_box_items(box.new(["a"])).val
+    shelf = Fixture::Generics::Shelf.new(name: "s", box: Fixture::Generics::Box.new(1), tags: box.new(["a"]))
+    assert_equal %w[a s], Fixture.generics_shelf_grow(shelf).tags.val
+    leaf = Fixture::Generics::Tree::Leaf.new
+    node = Class.new(Fixture::Generics::Tree::Node) { def v = -1 }
+    assert_equal [4], Fixture.generics_tree_items(node.new(l: leaf, v: 4, r: leaf))
+  end
+
+  def test_a_reader_replaced_in_the_class_itself_does_not_reach_lean
+    script = <<~RUBY
+      require #{File.join(OUT_DIR, "fixture.rb").dump}
+      Fixture::Proofs::Range.class_eval { def hi = -5 }
+      Fixture::Staff::Named.prepend(Module.new { def name = "other" })
+      print Fixture.proofs_range_width(Fixture::Proofs::Range.new(lo: 1, hi: 3)), Fixture::Staff::Employee.new(name: "a", salary: 1).name
+    RUBY
+    out, status = Open3.capture2e(RbConfig.ruby, "-W0", "-e", script)
+    assert_predicate status, :success?, out
+    assert_equal "2a", out
+  end
+
+  def test_a_subclass_in_a_field_is_not_initialized_again_after_the_check
+    box = Class.new(Fixture::Generics::Box) { def initialize(val:) = super(val: val.map { _1[1..] || 0 }) }
+    shelf = Fixture::Generics::Shelf.new(name: "s", box: Fixture::Generics::Box.new(1), tags: box.new(["a"]))
+    assert_equal [""], shelf.tags.val
+    assert_kind_of box, shelf.tags
+    assert_predicate shelf.tags, :frozen?
+    node = Class.new(Fixture::Generics::Tree::Node) { def initialize(l:, v:, r:) = super(l:, v: v[1..] || 0, r:) }
+    leaf = Fixture::Generics::Tree::Leaf.new
+    garden = Fixture::Generics::Garden.new(name: "g", tree: node.new(l: leaf, v: "a", r: leaf), beds: leaf)
+    assert_equal "", garden.tree.v
+  end
+
+  def test_the_methods_of_a_data_in_a_field_are_not_called
+    box = Class.new(Fixture::Generics::Box) do
+      def then = ["junk"]
+      def class = String
+      def with(**) = raise("called")
+    end
+    shelf = Fixture::Generics::Shelf.new(name: "s", box: Fixture::Generics::Box.new(1), tags: box.new(["a"]))
+    assert_equal %w[a s], Fixture.generics_shelf_grow(shelf).tags.val
+  end
+
+  def test_an_object_that_says_it_is_an_integer_is_not_one
+    proxy = Class.new(SimpleDelegator) { def is_a?(type) = __getobj__.is_a?(type) }.new(5)
+    assert_raises(ArgumentError) { Fixture.hashes_sized([proxy], {}) }
+  end
+
+  def test_the_each_of_a_hash_cannot_change_an_argument_that_was_checked
+    xs = [1]
+    m = { 1 => 2 }
+    m.define_singleton_method(:each) { |&b| (xs[0] = -1) && super(&b) }
+    assert_match "xs[0] must be", assert_raises(ArgumentError) { Fixture.hashes_sized(xs, m) }.message
+  end
+
+  def test_an_object_equal_to_false_is_not_a_bool
+    [true, false].each { |b| assert_raises(ArgumentError) { Fixture.strings_describe("a", 1, SimpleDelegator.new(b)) } }
+  end
+
+  def test_a_byte_array_field_does_not_call_the_b_of_a_string
+    body = +"a"
+    def body.b = self
+    packet = Fixture::Bytes::Packet.new(id: 1, body:)
+    refute_predicate body, :frozen?
+    body << "b"
+    assert_equal "a", packet.body
   end
 
   def test_a_data_that_can_still_change_is_not_changed
