@@ -88,15 +88,15 @@ def Lydite.Api.typesJson (a : Lydite.Api) : Array Json :=
 
 -- Not the warnings on stderr: a tool reads one JSON object on stdout instead of parsing English lines.
 def report (out : IO.FS.Stream) (mod : String) (ok : Bool) (files : List System.FilePath)
-    (api : Lydite.Api) (skipped : Array Lydite.Skip) (error : Option String := none) (stale : List System.FilePath := [])
-    (unproved : Array Lydite.Unproved := #[]) : IO Unit :=
+    (api : Lydite.Api) (skipped : Array Lydite.Skip) (error : Option String := none) (stale : List System.FilePath := []) : IO Unit :=
   out.putStrLn <| Json.compress <| Json.mkObj <|
     [("ok", toJson ok), ("module", toJson mod), ("files", toJson (files.map (·.toString))),
      ("methods", toJson api.fns.size),
      ("exports", Json.arr (api.fns.map (·.json api))),
      ("types", Json.arr api.typesJson),
      ("skipped", Json.arr (skipped.map (·.json))),
-     ("unproved", Json.arr (unproved.map (·.json)))] ++
+     ("unproved", Json.arr (api.unproved.map (·.json))),
+     ("unproved_theorems", (api.unprovedTheorems.map fun us => Json.arr (us.map (·.json))).getD .null)] ++
     (if stale.isEmpty then [] else [("stale", toJson (stale.map (·.toString)))]) ++
     (error.map fun e => [("error", Json.str e)]).getD []
 
@@ -168,9 +168,8 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     (json : Option IO.FS.Stream := none) (check := false) (verify := false)
     (with_ : Array Name := #[]) (proofTimeout : Option Nat := none) : IO UInt32 := do
   let mods := with_.foldl (fun ms m => if ms.contains m then ms else ms.push m) #[mod]
-  let fatal (msg : String) (written : List System.FilePath := []) (api := default) (skipped := #[])
-      (unproved := #[]) : IO UInt32 := do
-    if let some out := json then report out mod.toString false written api skipped msg (unproved := unproved) else IO.eprintln s!"lydite: {msg}"
+  let fatal (msg : String) (written : List System.FilePath := []) (api := default) (skipped := #[]) : IO UInt32 := do
+    if let some out := json then report out mod.toString false written api skipped msg else IO.eprintln s!"lydite: {msg}"
     return 1
   let sysroot ← try initProjectSearchPath mods catch e => return ← fatal (toString e)
   enableInitializersExecution
@@ -184,9 +183,11 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
   let whole := roots.isEmpty
   let mut roots := roots
   let mut left : Array Lydite.Skip := #[]
+  let mut theorems : Option (Array Lydite.Unproved) := none
   if whole then
     let found ← mods.foldlM (init := #[]) fun acc m => do
       return acc ++ (← (Lydite.moduleRoots m).run'.toIO' ctx { env }).filter (!acc.contains ·)
+    theorems := some (← mods.flatMapM fun m => do (Lydite.unprovedTheorems m).run'.toIO' ctx { env })
     roots := #[]
     for r in found do
       if (IR.findEnvDecl env r).isSome then roots := roots.push r
@@ -234,42 +235,47 @@ unsafe def compile (mod : Name) (roots : Array Name) (outDir : System.FilePath) 
     return (src, Lydite.emitRbs api)
   let found := left ++ api.skipped
   let missing ← try (found.mapM Lydite.Skip.locate).toIO' ctx { env } catch _ => pure found
-  let unproved ← try (api.unproved.mapM Lydite.Unproved.locate).toIO' ctx { env } catch _ => pure api.unproved
+  let locate (us : Array Lydite.Unproved) : IO (Array Lydite.Unproved) := do
+    try (us.mapM Lydite.Unproved.locate).toIO' ctx { env } catch _ => pure us
+  let api := { api with unproved := ← locate api.unproved, unprovedTheorems := ← theorems.mapM locate }
+  let unprovedThms := api.unprovedTheorems.getD #[]
   match result with
-  | .error e => fatal e [] api missing unproved
+  | .error e => fatal e [] api missing
   | .ok (src, rbs) =>
     let lines := missing.map (fun s => s!"`{s.decl}` gets no public method: {s.why}") ++
-      unproved.map fun u => s!"`{u.decl}` {u.why mod}"
+      api.unproved.map (fun u => s!"`{u.decl}` {u.why mod}") ++
+      unprovedThms.map fun u => s!"theorem `{u.decl}` {u.why mod}"
     -- Not writing a partial module: under `--strict` a caller relies on every definition being there.
     if strict && !lines.isEmpty then
       if let some out := json then
         let error := "; ".intercalate <|
           (if missing.isEmpty then [] else [s!"{missing.size} definitions get no public method (--strict)"]) ++
-          (if unproved.isEmpty then [] else [s!"{unproved.size} definitions depend on `sorry` or an axiom (--strict)"])
-        report out mod.toString false [] api missing error (unproved := unproved)
+          (if api.unproved.isEmpty then [] else [s!"{api.unproved.size} definitions depend on `sorry` or an axiom (--strict)"]) ++
+          (if unprovedThms.isEmpty then [] else [s!"{unprovedThms.size} theorems depend on `sorry` or an axiom (--strict)"])
+        report out mod.toString false [] api missing error
       else
         for l in lines do IO.eprintln s!"lydite: error: {l}"
       return 1
     let warn := lines.forM fun l => IO.eprintln s!"lydite: warning: {l}"
     -- Not writing under `--check`: the run only says whether the module compiles and what it exports.
     if check then
-      if let some out := json then report out mod.toString true [] api missing (unproved := unproved); return 0
+      if let some out := json then report out mod.toString true [] api missing; return 0
       IO.println s!"{mod} compiles: {api.fns.size} public methods"
       warn
       return 0
     let sig := file.withExtension "rbs"
     if verify then
-      let stale ← try outdated [(file, src), (sig, rbs)] catch e => return ← fatal (toString e) [] api missing unproved
+      let stale ← try outdated [(file, src), (sig, rbs)] catch e => return ← fatal (toString e) [] api missing
       let error := if stale.isEmpty then none
         else some s!"out of date: {", ".intercalate (stale.map toString)}; compile again without --verify"
-      if let some out := json then report out mod.toString stale.isEmpty [] api missing error stale unproved
+      if let some out := json then report out mod.toString stale.isEmpty [] api missing error stale
       else if let some e := error then IO.eprintln s!"lydite: {e}"
       else IO.println s!"{file} and {sig} are up to date"
       if json.isNone then warn
       return if stale.isEmpty then 0 else 1
     -- Not writing in place: a failure on the second file would leave new Ruby beside stale signatures.
-    if let some e ← publish [(file, src), (sig, rbs)] then return ← fatal e [] api missing unproved
-    if let some out := json then report out mod.toString true [file, sig] api missing (unproved := unproved); return 0
+    if let some e ← publish [(file, src), (sig, rbs)] then return ← fatal e [] api missing
+    if let some out := json then report out mod.toString true [file, sig] api missing; return 0
     IO.println s!"wrote {file} and {sig}"
     if whole then IO.println s!"{api.fns.size} public methods"
     warn

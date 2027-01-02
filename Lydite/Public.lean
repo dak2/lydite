@@ -202,9 +202,13 @@ structure Unproved where
   timedOut : Array Name := #[]
   source : Option (Name × Position) := none
 
-def Unproved.locate (u : Unproved) : CoreM Unproved := return { u with source := ← sourceOf u.decl }
+-- Not the name Lean gives a private declaration: nobody wrote it.
+def Unproved.locate (u : Unproved) : CoreM Unproved :=
+  return { decl := privateToUserName u.decl, axioms := u.axioms.map privateToUserName,
+           timedOut := u.timedOut.map privateToUserName, source := ← sourceOf u.decl }
 
 def Unproved.why (u : Unproved) (mod : Name) : String :=
+  if u.axioms.contains u.decl then "is an axiom: nothing proves it" else
   let mod := (u.source.map (·.1)).getD mod
   let own := (u.axioms.filter (· != ``sorryAx)).toList.map fun ax =>
     s!"the axiom `{ax}`" ++ if u.timedOut.contains ax then " (checking it ran out of time; see --proof-timeout)" else ""
@@ -234,6 +238,12 @@ def checkAxiom (ax : Name) : CoreM AxiomCheck := do
     if (← IO.monoMsNow) ≥ deadline then return .timedOut
     IO.sleep 5
   return if task.get matches .ok (true, _) then .trusted else .untrusted
+
+-- Not `checkAxiom`: the build just ran each `native_decide`, and no Ruby value rests on these, so running all
+-- of them again would only slow every compile down. A written axiom's range starts before its name.
+def builtAxiom (ax : Name) : CoreM Bool := do
+  if [``propext, ``Classical.choice, ``Quot.sound].contains ax then return true
+  return ax.components.contains `_native && (← findDeclarationRanges? ax).any fun r => r.range.pos == r.selectionRange.pos
 
 def axiomsOf (names : Array Name) : CoreM (Array Name) :=
   names.foldlM (init := #[]) fun acc n => return acc ++ (← collectAxioms n).filter (!acc.contains ·)
@@ -269,6 +279,8 @@ structure Api where
   leanTexts : Std.HashMap Expr String := {}
   skipped : Array Skip := #[]
   unproved : Array Unproved := #[]
+  -- Not `#[]` when nobody looked: a caller must not take an unchecked module for a proved one.
+  unprovedTheorems : Option (Array Unproved) := none
   -- Not by name: a project module may be called `Lean.Extensions`; these come from Lean's own install.
   library : NameSet := {}
   -- Not thrown at once: a signature that turns out unsupported is only skipped, and must not stop compilation.
@@ -1297,6 +1309,23 @@ def moduleRoots (mod : Name) : MetaM (Array Name) := do
     found := found.push (pos, n)
   return (found.qsort fun a b => a.1.lt b.1).map (·.2)
 
+-- Not every theorem of the module: Lean adds its own, without a source position. Not by name: a user may
+-- call a theorem `eq_1`, and in a file with `module` each one without `public` is private.
+def moduleTheorems (mod : Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? mod | return #[]
+  let mut found : Array (Position × Name) := #[]
+  for n in env.header.moduleData[idx]!.constNames do
+    let some info := env.find? n | continue
+    -- Not `theorem` alone: an `axiom` or a `def` can state a proposition too. Not constructors and recursors.
+    unless info matches .thmInfo _ | .axiomInfo _ | .defnInfo _ | .opaqueInfo _ do continue
+    if env.isProjectionFn n || isAuxRecursor env n then continue
+    let some range ← findDeclarationRanges? n | continue
+    if info matches .axiomInfo _ && (← builtAxiom n) then continue
+    unless ← Meta.isProp info.type do continue
+    found := found.push (range.selectionRange.pos, n)
+  return (found.qsort fun a b => a.1.lt b.1).map (·.2)
+
 -- Not the proofs themselves: Ruby has none to give. Each proof parameter leaves the type, with its
 -- position and condition, unless a later type mentions it.
 -- Not `Fin e` or `Vector α e` itself: at runtime they are a Nat and an Array, which Ruby passes,
@@ -1429,6 +1458,11 @@ def Api.findUnproved (a : Api) : CoreM (Array Unproved) := do
   return found.filterMap fun (decl, axs) =>
     let axioms := axs.filter (!(having .trusted).contains ·)
     if axioms.isEmpty then none else some { decl, axioms, timedOut := axs.filter (having .timedOut).contains }
+
+def unprovedTheorems (mod : Name) : MetaM (Array Unproved) := do
+  (← moduleTheorems mod).filterMapM fun t => do
+    let axioms ← (← collectAxioms t).filterM fun ax => return !(← builtAxiom ax)
+    return if axioms.isEmpty then none else some { decl := t, axioms }
 
 def Api.spellTypes (a : Api) : MetaM (Std.HashMap Expr String) := do
   let inFns := a.fns.flatMap (·.params.map fun p => (#[], p.leanType))
