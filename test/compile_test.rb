@@ -638,14 +638,19 @@ class CompileTest < Minitest::Test
                   "next" => hole, "next2" => hole, "first" => hole, "size" => hole, "bad" => "depends on the axiom `Holes._native.one`",
                   "forged" => "depends on the axiom `Holes._native.native_decide.ax_1`", "endless" => "depends on the axiom `Holes._native.check`", "search" => hole, "found" => hole, "limits" => hole, "limit" => hole,
                   "made" => "depends on the axiom `Holes.fake._native.bv_decide.ax_1`" }
-      lines = ->(kind) { reasons.map { |name, why| "lydite: #{kind}: `Holes.#{name}` #{why}\n" }.join }
+      axioms = %w[le _native.one _native.native_decide.ax_1 _native.check].to_h { [it, "is an axiom: nothing proves it"] }
+      theorems = { **axioms, "instTransCmpNatCyc" => hole, "instLawfulEqCmpNatCyc" => hole }
+      lines = ->(kind) do
+        (reasons.map { |name, why| "lydite: #{kind}: `Holes.#{name}` #{why}\n" } +
+          theorems.map { |name, why| "lydite: #{kind}: theorem `Holes.#{name}` #{why}\n" }).join
+      end
 
       _, err, status = run.("--strict")
       assert_equal [1, lines.("error")], [status.exitstatus, err]
       refute_path_exists File.join(dir, "lydite_out")
       out, _, status = run.("--strict", "--json")
       report = JSON.parse(out)
-      assert_equal [1, false, "16 definitions depend on `sorry` or an axiom (--strict)"], [status.exitstatus, *report.values_at("ok", "error")]
+      assert_equal [1, false, "16 definitions depend on `sorry` or an axiom (--strict); 6 theorems depend on `sorry` or an axiom (--strict)"], [status.exitstatus, *report.values_at("ok", "error")]
       assert_equal reasons.keys, report["unproved"].map { _1["decl"].delete_prefix("Holes.") }
       assert_equal [%w[sorryAx], %w[Holes.le]], report["unproved"].values_at(0, 2).map { _1["axioms"] }
       assert_equal({ "module" => "Holes", "line" => 10, "column" => 4 }, report["unproved"][0]["source"])
@@ -657,6 +662,88 @@ class CompileTest < Minitest::Test
       rb = File.read(File.join(dir, "lydite_out/holes.rb"))
       updates = %w[keys sorted].map { |m| rb[/^  def #{m}\(m\)$.*?^  end$/m].include?("update:") }
       assert_equal [false, true], updates, "a remembered map is updated only under proved laws"
+    end
+  end
+
+  def test_theorems_that_are_not_proved_are_reported
+    Dir.mktmpdir do |dir|
+      FileUtils.cp(File.join(FIXTURE_DIR, "lean-toolchain"), dir)
+      File.write(File.join(dir, "lakefile.toml"), %w[Coupon Spec Lemmas].map { "[[lean_lib]]\nname = \"#{it}\"\n" }.unshift("name = \"coupon\"\n").join("\n"))
+      File.write(File.join(dir, "Lemmas.lean"), "theorem Lemmas.hole : 1 = 1 := sorry\n")
+      File.write(File.join(dir, "Coupon.lean"), <<~LEAN)
+        import Lemmas
+        namespace Coupon
+        structure Percent where
+          n : Nat
+          ok : n ≤ 100
+          deriving DecidableEq, Repr
+        def off (price percent : Nat) : Nat := price + price * percent / 100
+        theorem off_le (price percent : Nat) : off price percent ≤ price := by sorry
+        theorem off_zero (price : Nat) : off price 0 = price := by simp [off]
+        theorem off_ten : off 100 10 = 110 := by native_decide
+        axiom off_pos (price percent : Nat) : 0 < off price percent
+        private theorem draft : off 1 1 = 1 := sorry
+        theorem eq_1 : off 0 1 = 0 := sorry
+        private def log (n : Nat) : Nat := if n < 2 then 0 else 1 + log (n / 2)
+        decreasing_by sorry
+        structure Small (n : Nat) : Prop where
+          le : log n ≤ 3
+        inductive Chain : Nat → Prop where
+          | base : Chain (log 1)
+          | next {n : Nat} : Chain n → Chain (n + 1)
+        private theorem step (n : Nat) : n ≤ n + 1 := sorry
+        theorem usesPrivate : 1 ≤ 2 := step 1
+        theorem usesImport : 1 = 1 := Lemmas.hole
+        def asDef : off 0 0 = 0 := sorry
+        instance : LawfulBEq Percent := sorry
+        mutual
+        theorem even : ∀ n : Nat, n = n | 0 => rfl | n + 1 => by have := odd n; rfl
+        theorem odd : ∀ n : Nat, n = n | 0 => sorry | n + 1 => by have := even n; rfl
+        end
+        end Coupon
+      LEAN
+      File.write(File.join(dir, "Spec.lean"), "import Coupon\ntheorem Spec.off_hundred : Coupon.off 1 100 = 0 := sorry\n")
+      run = ->(*args) { Open3.capture3(LYDITE, "compile", "Coupon", *args, chdir: dir) }
+      hole = "depends on `sorry` (`lake build Coupon` shows where)"
+      reasons = { "off_le" => hole, "off_pos" => "is an axiom: nothing proves it", "draft" => hole, "eq_1" => hole, "step" => hole, "usesPrivate" => hole, "usesImport" => hole,
+                  "asDef" => hole, "instLawfulBEqPercent" => hole, "even" => hole, "odd" => hole }
+      lines = ->(kind) { reasons.map { |name, why| "lydite: #{kind}: theorem `Coupon.#{name}` #{why}\n" }.join }
+
+      _, err, status = run.("--strict")
+      assert_equal [1, lines.("error")], [status.exitstatus, err]
+      refute_path_exists File.join(dir, "lydite_out")
+      _, err, status = run.()
+      assert_equal [0, lines.("warning")], [status.exitstatus, err]
+      _, err, status = run.("--verify")
+      assert_equal [0, lines.("warning")], [status.exitstatus, err]
+
+      out, _, status = run.("--strict", "--json")
+      report = JSON.parse(out)
+      assert_equal [1, false, "11 theorems depend on `sorry` or an axiom (--strict)", []], [status.exitstatus, *report.values_at("ok", "error", "unproved")]
+      assert_equal({ "decl" => "Coupon.off_le", "axioms" => %w[sorryAx], "source" => { "module" => "Coupon", "line" => 8, "column" => 8 } },
+                   report["unproved_theorems"][0])
+
+      _, err, = run.("--with", "Spec", "--check")
+      assert_equal "#{lines.("warning")}lydite: warning: theorem `Spec.off_hundred` depends on `sorry` (`lake build Spec` shows where)\n", err
+
+      File.write(File.join(dir, "Lemmas.lean"), <<~LEAN)
+        module
+        public def Lemmas.two : Nat := 2
+        theorem Lemmas.hole : 1 = 1 := sorry
+        theorem Lemmas.heavy : ((List.range 300000).all fun i => (List.range 501).length == 501 || i == 0) = true := by native_decide
+      LEAN
+      _, err, = Open3.capture3(LYDITE, "compile", "Lemmas", "--check", "--proof-timeout", "0", chdir: dir)
+      assert_equal "lydite: warning: theorem `Lemmas.hole` depends on `sorry` (`lake build Lemmas` shows where)\n", err
+      File.write(File.join(dir, "Lemmas.lean"), "theorem Lemmas.hole : 1 = 1 := rfl\n")
+      out, = Open3.capture3(LYDITE, "compile", "Lemmas", "--check", "--json", chdir: dir)
+      assert_equal [true, []], JSON.parse(out).values_at("ok", "unproved_theorems")
+      File.write(File.join(dir, "Lemmas.lean"), "theorem Lemmas.hole : 1 = 2 := rfl\n")
+      out, = Open3.capture3(LYDITE, "compile", "Lemmas", "--check", "--json", chdir: dir)
+      assert_equal [false, nil], JSON.parse(out).fetch_values("ok", "unproved_theorems")
+      File.write(File.join(dir, "Lemmas.lean"), "theorem Lemmas.hole : 1 = 1 := sorry\n")
+
+      out, err, status = run.("Coupon.off", "--strict", "--json")
+      assert_equal [0, "", nil], [status.exitstatus, err, JSON.parse(out).fetch("unproved_theorems")]
     end
   end
 
